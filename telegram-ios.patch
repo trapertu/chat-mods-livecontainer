@@ -201,10 +201,10 @@ index 00000000..24e9e1da
 +}
 diff --git a/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift b/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift
 new file mode 100644
-index 00000000..f8798ffe
+index 00000000..d53183cf
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,107 @@
 +import UIKit
 +import AccountContext
 +import Display
@@ -213,8 +213,40 @@ index 00000000..f8798ffe
 +import TelegramPresentationData
 +import TelegramUIPreferences
 +
++private enum ChatModsPluginChoice: Hashable {
++    case native(ChatModsMessagePlugin)
++    case python(ChatModsPythonPlugin)
++
++    var isEnabled: Bool {
++        switch self {
++        case let .native(plugin):
++            return plugin.isEnabled
++        case let .python(plugin):
++            return plugin.isEnabled
++        }
++    }
++
++    func setEnabled(_ enabled: Bool) {
++        switch self {
++        case let .native(plugin):
++            plugin.setEnabled(enabled)
++        case let .python(plugin):
++            plugin.setEnabled(enabled)
++        }
++    }
++
++    func title(languageCode: String) -> String {
++        switch self {
++        case let .native(plugin):
++            return plugin.title(languageCode: languageCode)
++        case let .python(plugin):
++            return plugin.name
++        }
++    }
++}
++
 +private enum ChatModsPluginsEntry: ItemListNodeEntry {
-+    case plugin(ChatModsMessagePlugin, String, Bool)
++    case plugin(Int32, ChatModsPluginChoice, String, Bool)
 +    case attribution(String)
 +
 +    var section: ItemListSectionId {
@@ -228,8 +260,8 @@ index 00000000..f8798ffe
 +
 +    var stableId: Int32 {
 +        switch self {
-+        case let .plugin(plugin, _, _):
-+            return plugin.rawValue
++        case let .plugin(index, _, _, _):
++            return index
 +        case .attribution:
 +            return Int32.max
 +        }
@@ -241,8 +273,8 @@ index 00000000..f8798ffe
 +
 +    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
 +        switch self {
-+        case let .plugin(plugin, title, enabled):
-+            let update = arguments as! (ChatModsMessagePlugin, Bool) -> Void
++        case let .plugin(_, plugin, title, enabled):
++            let update = arguments as! (ChatModsPluginChoice, Bool) -> Void
 +            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: enabled, sectionId: self.section, style: .blocks, updated: { enabled in
 +                update(plugin, enabled)
 +            })
@@ -257,18 +289,19 @@ index 00000000..f8798ffe
 +}
 +
 +func chatModsPluginsController(context: AccountContext) -> ViewController {
-+    let enabledPlugins = ValuePromise(Set(ChatModsMessagePlugin.allCases.filter { $0.isEnabled }), ignoreRepeated: true)
-+    let update: (ChatModsMessagePlugin, Bool) -> Void = { plugin, enabled in
++    let plugins = ChatModsMessagePlugin.allCases.map(ChatModsPluginChoice.native) + ChatModsPythonPlugin.installed.map(ChatModsPluginChoice.python)
++    let enabledPlugins = ValuePromise(Set(plugins.filter { $0.isEnabled }), ignoreRepeated: true)
++    let update: (ChatModsPluginChoice, Bool) -> Void = { plugin, enabled in
 +        plugin.setEnabled(enabled)
-+        enabledPlugins.set(Set(ChatModsMessagePlugin.allCases.filter { $0.isEnabled }))
++        enabledPlugins.set(Set(plugins.filter { $0.isEnabled }))
 +    }
 +
 +    let signal = combineLatest(context.sharedContext.presentationData, enabledPlugins.get())
 +    |> map { presentationData, enabled -> (ItemListControllerState, (ItemListNodeState, Any)) in
 +        let languageCode = presentationData.strings.baseLanguageCode
 +        let isRussian = languageCode == "ru"
-+        var entries = ChatModsMessagePlugin.allCases.map { plugin in
-+            ChatModsPluginsEntry.plugin(plugin, plugin.title(languageCode: languageCode), enabled.contains(plugin))
++        var entries = plugins.enumerated().map { index, plugin in
++            ChatModsPluginsEntry.plugin(Int32(index), plugin, plugin.title(languageCode: languageCode), enabled.contains(plugin))
 +        }
 +        entries.append(.attribution(isRussian ? "На основе exteraGram" : "Based on exteraGram"))
 +
@@ -800,10 +833,10 @@ index 6444271d..743d593e 100644
              let presentationDataPromise = Promise<PresentationData>()
              let appLockContext = AppLockContextImpl(rootPath: rootPath, window: self.mainWindow!, rootController: self.window?.rootViewController, applicationBindings: applicationBindings, accountManager: accountManager, presentationDataSignal: presentationDataPromise.get(), lockIconInitialFrame: {
 diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
-index 43adb0dd..c72f2428 100644
+index 43adb0dd..e8bb3b66 100644
 --- a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
 +++ b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
-@@ -1368,6 +1368,43 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1368,6 +1368,72 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          }
          
          let isCopyProtected = chatPresentationInterfaceState.copyProtectionEnabled || message.isCopyProtected()
@@ -844,10 +877,39 @@ index 43adb0dd..c72f2428 100644
 +                })
 +            })))
 +        }
++        if allowsChatModsMessageActions && message.id.namespace == Namespaces.Message.Cloud {
++            let strings = chatPresentationInterfaceState.strings
++            let messageID = String(message.id.id)
++            for plugin in ChatModsPythonPlugin.installed where plugin.isEnabled {
++                actions.append(.action(ContextMenuActionItem(text: plugin.menuTitle, icon: { theme in
++                    let iconName = plugin.operation == .copyMessageID ? "Chat/Context Menu/Copy" : "Chat/Context Menu/Info"
++                    return generateTintedImage(image: UIImage(bundleImageName: iconName), color: theme.actionSheet.primaryTextColor)
++                }, action: { controller, result in
++                    switch plugin.operation {
++                    case .copyMessageID:
++                        UIPasteboard.general.string = messageID
++                        result(.default)
++                        Queue.mainQueue().after(0.2, {
++                            let copied = strings.baseLanguageCode == "ru" ? "ID скопирован" : "ID Copied"
++                            controllerInteraction.displayUndo(.copy(text: copied))
++                        })
++                    case .showMessageID:
++                        controller?.dismiss(completion: {
++                            controllerInteraction.presentController(textAlertController(
++                                context: context,
++                                title: plugin.menuTitle,
++                                text: plugin.prefix + messageID,
++                                actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})]
++                            ), nil)
++                        })
++                    }
++                })))
++            }
++        }
          if !messageText.isEmpty || richMessageMarkdown != nil || (resourceAvailable && isImage) || diceEmoji != nil {
              if !isExpired {
                  if !isPoll {
-@@ -1473,6 +1510,27 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1473,6 +1539,27 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      }
                  }
                  
@@ -952,6 +1014,45 @@ index 00000000..560d1f71
 +                return "Words: \(wordCount)\nCharacters: \(text.count)"
 +            }
 +        }
++    }
++}
+diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsPythonPlugin.swift b/submodules/TelegramUIPreferences/Sources/ChatModsPythonPlugin.swift
+new file mode 100644
+index 00000000..6702de75
+--- /dev/null
++++ b/submodules/TelegramUIPreferences/Sources/ChatModsPythonPlugin.swift
+@@ -0,0 +1,33 @@
++import Foundation
++
++public struct ChatModsPythonPlugin: Decodable, Hashable {
++    public enum Operation: String, Decodable {
++        case copyMessageID
++        case showMessageID
++    }
++
++    public let id: String
++    public let name: String
++    public let menuTitle: String
++    public let operation: Operation
++    public let prefix: String
++
++    public static let installed: [ChatModsPythonPlugin] = {
++        guard let data = Data(base64Encoded: ChatModsPythonPluginCatalog.encoded) else {
++            return []
++        }
++        return (try? JSONDecoder().decode([ChatModsPythonPlugin].self, from: data)) ?? []
++    }()
++
++    private var preferenceKey: String {
++        return "ChatMods.pythonPlugins.\(self.id).enabled"
++    }
++
++    public var isEnabled: Bool {
++        return UserDefaults.standard.bool(forKey: self.preferenceKey)
++    }
++
++    public func setEnabled(_ enabled: Bool) {
++        UserDefaults.standard.set(enabled, forKey: self.preferenceKey)
 +    }
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/PresentationThemeSettings.swift b/submodules/TelegramUIPreferences/Sources/PresentationThemeSettings.swift

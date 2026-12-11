@@ -15,3 +15,7 @@ let originalAppearance = ChatModsAppearanceOption.hideGreetingSticker.isEnabled
 ChatModsAppearanceOption.hideGreetingSticker.setEnabled(!originalAppearance)
 precondition(ChatModsAppearanceOption.hideGreetingSticker.isEnabled == !originalAppearance)
 ChatModsAppearanceOption.hideGreetingSticker.setEnabled(originalAppearance)
+
+let imported = ChatModsPythonPlugin.installed.first { $0.id == "chatmods_copy_message_id" }
+precondition(imported?.menuTitle == "Copy Message ID")
+precondition(imported?.operation == .copyMessageID)

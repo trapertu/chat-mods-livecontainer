@@ -41,8 +41,11 @@ jobs:
 
       - name: Check appearance preferences and plugins
         run: |
+          python3 -m unittest discover -s checks -p 'test_*.py'
           preferences=Telegram-iOS/submodules/TelegramUIPreferences/Sources
-          swiftc "$preferences/ChatModsAppearance.swift" "$preferences/ChatModsMessagePlugin.swift" checks/main.swift -o "${RUNNER_TEMP}/chat-mods-check"
+          swiftc "$preferences/ChatModsAppearance.swift" "$preferences/ChatModsMessagePlugin.swift" \
+            "$preferences/ChatModsPythonPlugin.swift" "$preferences/ChatModsPythonPluginCatalog.swift" \
+            checks/main.swift -o "${RUNNER_TEMP}/chat-mods-check"
           "${RUNNER_TEMP}/chat-mods-check"
 
       - name: Build the iPhone IPA

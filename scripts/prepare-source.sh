@@ -25,3 +25,6 @@ git -C "$source_dir" apply --check "$port_dir/telegram-ios.patch"
 git -C "$source_dir" apply "$port_dir/telegram-ios.patch"
 git -c core.longpaths=true -c core.autocrlf=false -C "$source_dir" submodule update --init --recursive --depth=1 --jobs=4
 git -C "$source_dir/build-system/bazel-rules/rules_apple" apply "$port_dir/rules-apple.patch"
+
+python3 "$port_dir/scripts/compile-extera-plugins.py" "$port_dir/plugins" \
+    "$source_dir/submodules/TelegramUIPreferences/Sources/ChatModsPythonPluginCatalog.swift"
