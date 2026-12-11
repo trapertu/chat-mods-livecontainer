@@ -53,6 +53,7 @@ Path(sys.argv[1]).write_text(json.dumps(config), encoding="utf-8")
 PY
 
 python3 build-system/Make/Make.py build \
+    --continueOnError \
     --configurationPath "$temp_dir/telegram-config.json" \
     --xcodeManagedCodesigning \
     --unsignedDeviceIPA \
