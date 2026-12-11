@@ -12,6 +12,7 @@ if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then
 fi
 
 archive="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+scripts_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 temp_dir="$(mktemp -d)"
 trap 'rm -rf -- "$temp_dir"' EXIT
 
@@ -79,4 +80,4 @@ fi
 xcrun lipo -verify_arch arm64 "$app/$executable"
 xcrun vtool -show-build "$app/$executable" | tee "$temp_dir/build-version.txt"
 grep -Eq '^[[:space:]]*platform[[:space:]]+IOS[[:space:]]*$' "$temp_dir/build-version.txt"
-cp "$ipa" "$archive"
+python3 "$scripts_dir/compress-ipa.py" "$ipa" "$archive"
