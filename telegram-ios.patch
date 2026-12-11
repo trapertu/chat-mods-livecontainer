@@ -140,6 +140,57 @@ index 2c266a1a..aa04b6b7 100644
      buildParser.add_argument(
          '--configuration',
          choices=[
+diff --git a/submodules/ChatListUI/Sources/ChatListController.swift b/submodules/ChatListUI/Sources/ChatListController.swift
+index 044aa755..a9aca4f2 100644
+--- a/submodules/ChatListUI/Sources/ChatListController.swift
++++ b/submodules/ChatListUI/Sources/ChatListController.swift
+@@ -297,6 +297,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
+     private var shouldFixStorySubscriptionOrder: Bool = false
+     private var fixedStorySubscriptionOrder: [EnginePeer.Id] = []
+     private(set) var orderedStorySubscriptions: EngineStorySubscriptions?
++    private var hidesChatListStories = ChatModsAppearanceOption.hideChatListStories.isEnabled
+     private var displayedStoriesTooltip: Bool = false
+     
+     public var hasStorySubscriptions: Bool {
+@@ -2174,6 +2175,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
+     
+     private weak var storyTooltip: TooltipScreen?
+     fileprivate func maybeDisplayStoryTooltip() {
++        guard !ChatModsAppearanceOption.hideChatListStories.isEnabled else {
++            return
++        }
+         let content = self.updateHeaderContent()
+         if content.secondaryContent != nil {
+             return
+@@ -2259,6 +2263,14 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
+     
+     override public func viewDidAppear(_ animated: Bool) {
+         super.viewDidAppear(animated)
++        let hidesChatListStories = ChatModsAppearanceOption.hideChatListStories.isEnabled
++        if self.hidesChatListStories != hidesChatListStories {
++            self.hidesChatListStories = hidesChatListStories
++            self.requestLayout(transition: .immediate)
++            if hidesChatListStories {
++                self.chatListDisplayNode.scrollToTopIfStoriesAreExpanded()
++            }
++        }
+         if case .chatList(.root) = self.location, !self.previewing, !self.isSideList {
+             self.isOnScreenForListViews = true
+             if self.inForegroundDisposable == nil {
+diff --git a/submodules/ChatListUI/Sources/ChatListControllerNode.swift b/submodules/ChatListUI/Sources/ChatListControllerNode.swift
+index 12600a57..8c90c78d 100644
+--- a/submodules/ChatListUI/Sources/ChatListControllerNode.swift
++++ b/submodules/ChatListUI/Sources/ChatListControllerNode.swift
+@@ -2749,6 +2749,9 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
+ }
+ 
+ public func shouldDisplayStoriesInChatListHeader(storySubscriptions: EngineStorySubscriptions, isHidden: Bool) -> Bool {
++    if ChatModsAppearanceOption.hideChatListStories.isEnabled {
++        return false
++    }
+     if !storySubscriptions.items.isEmpty {
+         return true
+     }
 diff --git a/submodules/SettingsUI/Sources/Themes/ChatModsAppearanceController.swift b/submodules/SettingsUI/Sources/Themes/ChatModsAppearanceController.swift
 new file mode 100644
 index 00000000..24e9e1da
@@ -730,6 +781,28 @@ index 846c1f22..6b312d67 100644
                      var tailOnLeft: Bool?
                      if drawsTail && !showsPill {
                          if case .Tail = corners.bottomLeft {
+diff --git a/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2Screen.swift b/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2Screen.swift
+index 2166c081..5a0e6a5d 100644
+--- a/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2Screen.swift
++++ b/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2Screen.swift
+@@ -388,6 +388,17 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
+ 
+     override public func viewDidAppear(_ animated: Bool) {
+         super.viewDidAppear(animated)
++        if let subscriptions = self.shared.rawStorySubscriptions {
++            let isArchive = self.location == .chatList(groupId: .archive)
++            let showsStories = shouldDisplayStoriesInChatListHeader(storySubscriptions: subscriptions, isHidden: isArchive)
++            if showsStories != self.shared.storiesShown {
++                self.applyStorySubscriptions(subscriptions)
++                self.shared.onStoriesUpdated?(.immediate)
++                if !showsStories {
++                    self.componentView?.storiesVanished()
++                }
++            }
++        }
+         // The server's top icons follow the forum's topics (cached there for up to five minutes): fetched again on
+         // every open of the side list (CLC:2246-2248).
+         self.updateSideListTopicIcons()
 diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
 index 6444271d..743d593e 100644
 --- a/submodules/TelegramUI/Sources/AppDelegate.swift
@@ -939,15 +1012,16 @@ index 43adb0dd..e8bb3b66 100644
                      showTranslateIfTopical = true
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..65faa90f
+index 00000000..853c3b97
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,31 @@
 +import Foundation
 +
 +public enum ChatModsAppearanceOption: Int32, CaseIterable {
 +    case hideGreetingSticker = 0
 +    case showMessageDetails = 1
++    case hideChatListStories = 2
 +
 +    private var preferenceKey: String {
 +        return "ChatMods.appearance.\(self.rawValue)"
@@ -968,6 +1042,8 @@ index 00000000..65faa90f
 +            return isRussian ? "Скрыть стикер-приветствие" : "Hide Suggested Greeting Sticker"
 +        case .showMessageDetails:
 +            return isRussian ? "Показывать сведения о сообщении" : "Show Message Details"
++        case .hideChatListStories:
++            return isRussian ? "Скрыть истории над чатами" : "Hide Stories Above Chats"
 +        }
 +    }
 +}
