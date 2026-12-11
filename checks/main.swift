@@ -10,3 +10,8 @@ plugin.setEnabled(!wasEnabled)
 precondition(plugin.isEnabled == !wasEnabled)
 plugin.setEnabled(wasEnabled)
 precondition(plugin.isEnabled == wasEnabled)
+
+let originalAppearance = ChatModsAppearanceOption.hideGreetingSticker.isEnabled
+ChatModsAppearanceOption.hideGreetingSticker.setEnabled(!originalAppearance)
+precondition(ChatModsAppearanceOption.hideGreetingSticker.isEnabled == !originalAppearance)
+ChatModsAppearanceOption.hideGreetingSticker.setEnabled(originalAppearance)

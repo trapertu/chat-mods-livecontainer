@@ -39,9 +39,10 @@ jobs:
           xcodebuild -version
           df -h .
 
-      - name: Check the sample plugin
+      - name: Check appearance preferences and plugins
         run: |
-          swiftc Telegram-iOS/submodules/TelegramUIPreferences/Sources/ChatModsMessagePlugin.swift checks/main.swift -o "${RUNNER_TEMP}/chat-mods-check"
+          preferences=Telegram-iOS/submodules/TelegramUIPreferences/Sources
+          swiftc "$preferences/ChatModsAppearance.swift" "$preferences/ChatModsMessagePlugin.swift" checks/main.swift -o "${RUNNER_TEMP}/chat-mods-check"
           "${RUNNER_TEMP}/chat-mods-check"
 
       - name: Build the iPhone IPA
