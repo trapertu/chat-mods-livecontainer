@@ -1,0 +1,16 @@
+diff --git a/apple/internal/ios_rules.bzl b/apple/internal/ios_rules.bzl
+index 7d2f703..9958e42 100644
+--- a/apple/internal/ios_rules.bzl
++++ b/apple/internal/ios_rules.bzl
+@@ -449,7 +449,10 @@ def _ios_application_impl(ctx):
+         ),
+     )
+ 
+-    if platform_prerequisites.platform.is_device:
++    # A device bundle prepared for later signing can be packaged without a profile.
++    if platform_prerequisites.platform.is_device and (
++        provisioning_profile or "disable_legacy_signing" not in features
++    ):
+         processor_partials.append(
+             partials.provisioning_profile_partial(
+                 actions = actions,
