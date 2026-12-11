@@ -1,0 +1,36 @@
+# Chat Mods для LiveContainer
+
+Первый этап переноса функций [exteraGram](https://github.com/exteraSquad/exteraGram) на основе [Telegram-iOS](https://github.com/TelegramMessenger/Telegram-iOS). Chat Mods — рабочее название независимого проекта.
+
+## Что вошло
+
+- **Настройки → Оформление → Скрыть хвостики сообщений.** Переключатель сохраняется между запусками. Он управляет хвостиками входящих и исходящих сообщений в режиме с пузырями.
+- **Настройки → Оформление → Плагины Chat Mods.** Здесь включается встроенная «Статистика текста». После включения зажмите обычное текстовое сообщение, чтобы посчитать слова и символы. Настройка сохраняется, а текст обрабатывается в приложении.
+
+Плагины этой версии компилируются вместе с приложением. Загрузка файлов Python и совместимость с Android SDK exteraGram пока требуют отдельной реализации.
+
+## Сборка на GitHub
+
+1. Добавьте содержимое архива в свой репозиторий, включая скрытый каталог `.github`.
+2. Откройте **Actions → iOS IPA for LiveContainer → Run workflow** в репозитории. Workflow загрузит Telegram-iOS на ревизии из `upstream-revision.txt` и применит `telegram-ios.patch`.
+3. После успешного запуска скачайте **Chat-Mods-LiveContainer** из **Artifacts** и извлеките `Chat-Mods-LiveContainer.ipa`.
+4. Сохраните IPA в «Файлы» на iPhone. В LiveContainer нажмите **+** и выберите IPA. В режиме JIT-Less приложение подписывается в LiveContainer сертификатом, настроенным через AltStore или SideStore. [Инструкция LiveContainer](https://livecontainer.github.io/docs/installation/standalone)
+
+Для входа в Telegram задайте секреты `TELEGRAM_API_ID` и `TELEGRAM_API_HASH` в **Settings → Secrets and variables → Actions**. Используйте данные своего приложения из [my.telegram.org](https://my.telegram.org/apps). Запуск без секретов предназначен для проверки компиляции.
+
+Этот вариант собирается для iPhone (arm64) и хранит базу данных в Application Support. LiveContainer не поддерживает удалённые push-уведомления и расширения запускаемых внутри него приложений. [Ограничения LiveContainer](https://github.com/LiveContainer/LiveContainer#limitations)
+
+Workflow использует GitHub runner `xcode-27` и версию Xcode из `versions.json` Telegram-iOS. Для собственного macOS runner или runner с большим диском задайте его метку переменной репозитория `CHAT_MODS_MACOS_RUNNER`.
+
+## Проверка на Mac
+
+```bash
+bash scripts/prepare-source.sh Telegram-iOS
+bash scripts/build-ipa.sh Telegram-iOS Chat-Mods-LiveContainer.ipa
+```
+
+Для проверки интерфейса переключите хвостики в «Оформлении», просмотрите образцы входящего и исходящего сообщения и откройте обычный чат. Форма основной части пузыря и положение текста должны сохраняться. Проверьте переключатель в светлой и тёмной темах и после перезапуска приложения. Затем включите и выключите «Статистику текста» и проверьте, что пункт появляется и исчезает в меню сообщения.
+
+Локально проверено применение патча. Сборку IPA нужно подтвердить первым запуском на macOS, а вход и сохранение сессии — первым запуском на iPhone в LiveContainer.
+
+Патч доступен по GPL-3.0-or-later. Исходные материалы сохраняют свои лицензии. Условия использования имени и значков приведены в [репозитории exteraGram](https://github.com/exteraSquad/exteraGram/blob/main/ADDITIONAL_TERMS.md).
