@@ -24,14 +24,21 @@ from pathlib import Path
 import re
 import sys
 
-api_id = os.environ.get("TELEGRAM_API_ID", "")
-api_hash = os.environ.get("TELEGRAM_API_HASH", "")
-if api_id or api_hash:
-    if not re.fullmatch(r"[1-9][0-9]{0,9}", api_id) or int(api_id) > 2_147_483_647 or not re.fullmatch(r"[0-9a-fA-F]{32}", api_hash):
-        sys.exit("Set both TELEGRAM_API_ID and TELEGRAM_API_HASH to valid app credentials.")
+login_mode = os.environ.get("CHAT_MODS_LOGIN_MODE", "registered-app")
+if login_mode == "test-login":
+    example = Path("build-system/example-configuration/variables.bzl").read_text(encoding="utf-8")
+    values = dict(re.findall(r'^telegram_(api_id|api_hash)\s*=\s*"([^"]+)"\s*$', example, re.MULTILINE))
+    api_id = values.get("api_id", "")
+    api_hash = values.get("api_hash", "")
+    print("Using the upstream Telegram sample app for a private login test.")
+elif login_mode == "registered-app":
+    api_id = os.environ.get("TELEGRAM_API_ID", "")
+    api_hash = os.environ.get("TELEGRAM_API_HASH", "")
 else:
-    print("Using placeholders for a compile-only build. Telegram login requires app credentials.")
-    api_id, api_hash = "0", "0" * 32
+    sys.exit("Set CHAT_MODS_LOGIN_MODE to test-login or registered-app.")
+
+if not re.fullmatch(r"[1-9][0-9]{0,9}", api_id) or int(api_id) > 2_147_483_647 or not re.fullmatch(r"[0-9a-fA-F]{32}", api_hash) or not any(c != "0" for c in api_hash):
+    sys.exit("Missing or invalid Telegram application credentials for the selected login mode.")
 
 config = json.loads(Path("build-system/template_minimal_development_configuration.json").read_text())
 config.update(

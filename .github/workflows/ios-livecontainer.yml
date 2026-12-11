@@ -2,6 +2,14 @@ name: iOS IPA for LiveContainer
 
 on:
   workflow_dispatch:
+    inputs:
+      login_mode:
+        description: Telegram login configuration
+        type: choice
+        default: test-login
+        options:
+          - test-login
+          - registered-app
 
 permissions:
   contents: read
@@ -33,6 +41,7 @@ jobs:
 
       - name: Build the iPhone IPA
         env:
+          CHAT_MODS_LOGIN_MODE: ${{ inputs.login_mode }}
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
         run: bash scripts/build-ipa.sh Telegram-iOS "Chat-Mods-LiveContainer.ipa"

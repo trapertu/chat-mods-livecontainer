@@ -12,11 +12,13 @@
 ## Сборка на GitHub
 
 1. Добавьте содержимое архива в свой репозиторий, включая скрытый каталог `.github`.
-2. Откройте **Actions → iOS IPA for LiveContainer → Run workflow** в репозитории. Workflow загрузит Telegram-iOS на ревизии из `upstream-revision.txt` и применит `telegram-ios.patch`.
+2. Откройте **Actions → iOS IPA for LiveContainer → Run workflow** в репозитории. Выберите `test-login` для пробного входа или `registered-app` для сборки со своим приложением Telegram. Workflow загрузит Telegram-iOS на ревизии из `upstream-revision.txt` и применит патчи.
 3. После успешного запуска скачайте **Chat-Mods-LiveContainer** из **Artifacts** и извлеките `Chat-Mods-LiveContainer.ipa`.
 4. Сохраните IPA в «Файлы» на iPhone. В LiveContainer нажмите **+** и выберите IPA. В режиме JIT-Less приложение подписывается в LiveContainer сертификатом, настроенным через AltStore или SideStore. [Инструкция LiveContainer](https://livecontainer.github.io/docs/installation/standalone)
 
-Для входа в Telegram задайте секреты `TELEGRAM_API_ID` и `TELEGRAM_API_HASH` в **Settings → Secrets and variables → Actions**. Используйте данные своего приложения из [my.telegram.org](https://my.telegram.org/apps). Запуск без секретов предназначен для проверки компиляции.
+В обоих режимах используется штатный вход Telegram по номеру и коду. `test-login` берёт данные тестового приложения из исходников Telegram-iOS. Telegram ограничивает их на сервере и разрешает использовать для тестирования. [Документация Telegram](https://core.telegram.org/api/obtaining_api_id)
+
+Для `registered-app` задайте секреты `TELEGRAM_API_ID` и `TELEGRAM_API_HASH` в **Settings → Secrets and variables → Actions**. Используйте данные своего приложения из [my.telegram.org](https://my.telegram.org/apps).
 
 Этот вариант собирается для iPhone (arm64) и хранит базу данных в Application Support. LiveContainer не поддерживает удалённые push-уведомления и расширения запускаемых внутри него приложений. [Ограничения LiveContainer](https://github.com/LiveContainer/LiveContainer#limitations)
 
@@ -26,7 +28,7 @@ Workflow использует GitHub runner `xcode-27` и версию Xcode и�
 
 ```bash
 bash scripts/prepare-source.sh Telegram-iOS
-bash scripts/build-ipa.sh Telegram-iOS Chat-Mods-LiveContainer.ipa
+CHAT_MODS_LOGIN_MODE=test-login bash scripts/build-ipa.sh Telegram-iOS Chat-Mods-LiveContainer.ipa
 ```
 
 Для проверки интерфейса переключите хвостики в «Оформлении», просмотрите образцы входящего и исходящего сообщения и откройте обычный чат. Форма основной части пузыря и положение текста должны сохраняться. Проверьте переключатель в светлой и тёмной темах и после перезапуска приложения. Затем включите и выключите «Статистику текста» и проверьте, что пункт появляется и исчезает в меню сообщения.
