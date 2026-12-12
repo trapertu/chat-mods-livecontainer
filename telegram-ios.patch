@@ -191,6 +191,61 @@ index 12600a57..8c90c78d 100644
      if !storySubscriptions.items.isEmpty {
          return true
      }
+diff --git a/submodules/ChatSendMessageActionUI/Sources/ChatSendMessageActionSheetController.swift b/submodules/ChatSendMessageActionUI/Sources/ChatSendMessageActionSheetController.swift
+index 760f94b1..ca07c239 100644
+--- a/submodules/ChatSendMessageActionUI/Sources/ChatSendMessageActionSheetController.swift
++++ b/submodules/ChatSendMessageActionUI/Sources/ChatSendMessageActionSheetController.swift
+@@ -40,6 +40,7 @@ public enum SendMessageActionSheetControllerParams {
+         public let sendPaidMessageStars: StarsAmount?
+         public let isMonoforum: Bool
+         public let aiRewrite: AIRewrite?
++        public let toggleDraftQuote: (title: String, action: () -> Void)?
+         
+         public init(
+             isScheduledMessages: Bool,
+@@ -54,7 +55,8 @@ public enum SendMessageActionSheetControllerParams {
+             hasTimers: Bool,
+             sendPaidMessageStars: StarsAmount?,
+             isMonoforum: Bool,
+-            aiRewrite: AIRewrite? = nil
++            aiRewrite: AIRewrite? = nil,
++            toggleDraftQuote: (title: String, action: () -> Void)? = nil
+         ) {
+             self.isScheduledMessages = isScheduledMessages
+             self.mediaPreview = mediaPreview
+@@ -69,6 +71,7 @@ public enum SendMessageActionSheetControllerParams {
+             self.sendPaidMessageStars = sendPaidMessageStars
+             self.isMonoforum = isMonoforum
+             self.aiRewrite = aiRewrite
++            self.toggleDraftQuote = toggleDraftQuote
+         }
+     }
+     
+diff --git a/submodules/ChatSendMessageActionUI/Sources/ChatSendMessageContextScreen.swift b/submodules/ChatSendMessageActionUI/Sources/ChatSendMessageContextScreen.swift
+index 3f74df21..91c3aabf 100644
+--- a/submodules/ChatSendMessageActionUI/Sources/ChatSendMessageContextScreen.swift
++++ b/submodules/ChatSendMessageActionUI/Sources/ChatSendMessageContextScreen.swift
+@@ -581,6 +581,20 @@ final class ChatSendMessageContextScreenComponent: Component {
+                 items.append(.separator)
+             }
+             
++            if case let .sendMessage(sendMessage) = component.params, let quote = sendMessage.toggleDraftQuote {
++                items.append(.action(ContextMenuActionItem(
++                    id: AnyHashable("toggleDraftQuote"),
++                    text: quote.title,
++                    icon: { theme in
++                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Quote"), color: theme.contextMenu.primaryColor)
++                    },
++                    action: { [weak self] _, _ in
++                        self?.environment?.controller()?.dismiss(completion: quote.action)
++                    }
++                )))
++                items.append(.separator)
++            }
++
+             switch component.params {
+             case let.sendMessage(sendMessage):
+                 if !reminders {
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
 index 00000000..1ce93772
@@ -300,10 +355,10 @@ index 00000000..1ce93772
 +}
 diff --git a/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift b/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift
 new file mode 100644
-index 00000000..e88f4676
+index 00000000..37188896
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,123 @@
 +import UIKit
 +import AccountContext
 +import Display
@@ -349,10 +404,17 @@ index 00000000..e88f4676
 +            return plugin.name
 +        }
 +    }
++
++    func details(languageCode: String) -> String? {
++        if case let .ported(plugin) = self {
++            return plugin.details(languageCode: languageCode)
++        }
++        return nil
++    }
 +}
 +
 +private enum ChatModsPluginsEntry: ItemListNodeEntry {
-+    case plugin(Int32, ChatModsPluginChoice, String, Bool)
++    case plugin(Int32, ChatModsPluginChoice, String, String?, Bool)
 +    case attribution(String)
 +
 +    var section: ItemListSectionId {
@@ -366,7 +428,7 @@ index 00000000..e88f4676
 +
 +    var stableId: Int32 {
 +        switch self {
-+        case let .plugin(index, _, _, _):
++        case let .plugin(index, _, _, _, _):
 +            return index
 +        case .attribution:
 +            return Int32.max
@@ -379,9 +441,9 @@ index 00000000..e88f4676
 +
 +    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
 +        switch self {
-+        case let .plugin(_, plugin, title, enabled):
++        case let .plugin(_, plugin, title, details, enabled):
 +            let update = arguments as! (ChatModsPluginChoice, Bool) -> Void
-+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: enabled, sectionId: self.section, style: .blocks, updated: { enabled in
++            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, text: details, value: enabled, sectionId: self.section, style: .blocks, updated: { enabled in
 +                update(plugin, enabled)
 +            })
 +        case let .attribution(title):
@@ -409,7 +471,7 @@ index 00000000..e88f4676
 +        let languageCode = presentationData.strings.baseLanguageCode
 +        let isRussian = languageCode == "ru"
 +        var entries = plugins.enumerated().map { index, plugin in
-+            ChatModsPluginsEntry.plugin(Int32(index), plugin, plugin.title(languageCode: languageCode), enabled.contains(plugin))
++            ChatModsPluginsEntry.plugin(Int32(index), plugin, plugin.title(languageCode: languageCode), plugin.details(languageCode: languageCode), enabled.contains(plugin))
 +        }
 +        entries.append(.attribution(isRussian ? "На основе exteraGram" : "Based on exteraGram"))
 +
@@ -913,6 +975,67 @@ index 6444271d..743d593e 100644
              
              let presentationDataPromise = Promise<PresentationData>()
              let appLockContext = AppLockContextImpl(rootPath: rootPath, window: self.mainWindow!, rootController: self.window?.rootViewController, applicationBindings: applicationBindings, accountManager: accountManager, presentationDataSignal: presentationDataPromise.get(), lockIconInitialFrame: {
+diff --git a/submodules/TelegramUI/Sources/Chat/ChatMessageDisplaySendMessageOptions.swift b/submodules/TelegramUI/Sources/Chat/ChatMessageDisplaySendMessageOptions.swift
+index 1001ce26..6fb03f86 100644
+--- a/submodules/TelegramUI/Sources/Chat/ChatMessageDisplaySendMessageOptions.swift
++++ b/submodules/TelegramUI/Sources/Chat/ChatMessageDisplaySendMessageOptions.swift
+@@ -34,6 +34,46 @@ private func makeRichTextSendPreview(context: AccountContext, content: ChatInput
+     return ChatSendMessageRichTextPreview(context: context, instantPage: instantPage(from: content))
+ }
+ 
++private func toggleLogQuoteAction(for controller: ChatControllerImpl) -> (title: String, action: () -> Void)? {
++    guard ChatModsPortedPlugin.logQuote.isEnabled,
++          controller.chatLocation.peerId?.namespace != Namespaces.Peer.SecretChat,
++          controller.presentationInterfaceState.interfaceState.editMessage == nil,
++          let draft = controller.chatDisplayNode.textInputPanelNode?.inputTextState.content else {
++        return nil
++    }
++
++    let updatedDraft: ChatInputContent
++    let title: String
++    let isRussian = controller.presentationData.strings.baseLanguageCode == "ru"
++    if draft.blocks.count == 1, case let .blockQuote(quote) = draft.blocks[0], quote.author.isEmpty, draft.isEntityExpressible() {
++        updatedDraft = quote.content
++        title = isRussian ? "Убрать цитату из черновика" : "Unquote Draft"
++    } else {
++        guard draft.plainText.contains(where: { !$0.isWhitespace }), draft.isEntityExpressible(),
++              draft.blocks.allSatisfy({ block in
++                  if case .paragraph = block {
++                      return true
++                  }
++                  return false
++              }) else {
++            return nil
++        }
++        updatedDraft = ChatInputContent(schemaVersion: draft.schemaVersion, blocks: [.blockQuote(ChatInputBlockQuote(content: draft, collapsed: true))])
++        title = isRussian ? "Свернуть черновик в цитату" : "Fold Draft into a Quote"
++    }
++    return (title, { [weak controller] in
++        guard let controller, controller.presentationInterfaceState.interfaceState.editMessage == nil,
++              controller.chatDisplayNode.textInputPanelNode?.inputTextState.content == draft else {
++            return
++        }
++        controller.updateChatPresentationInterfaceState(animated: true, interactive: true, { state in
++            state.updatedInterfaceState { interfaceState in
++                interfaceState.withUpdatedEffectiveInputState(ChatTextInputState(content: updatedDraft, selectionRange: updatedDraft.length ..< updatedDraft.length))
++            }
++        })
++    })
++}
++
+ func chatMessageDisplaySendMessageOptions(selfController: ChatControllerImpl, node: ASDisplayNode, gesture: ContextGesture) {
+     guard let peerId = selfController.chatLocation.peerId, let textInputView = selfController.chatDisplayNode.textInputView(), let layout = selfController.validLayout else {
+         return
+@@ -284,7 +324,8 @@ func chatMessageDisplaySendMessageOptions(selfController: ChatControllerImpl, no
+                     hasTimers: false,
+                     sendPaidMessageStars: selfController.presentationInterfaceState.sendPaidMessageStars,
+                     isMonoforum: selfController.presentationInterfaceState.renderedPeer?.peer?.isMonoForum ?? false,
+-                    aiRewrite: aiRewrite
++                    aiRewrite: aiRewrite,
++                    toggleDraftQuote: mediaPreview == nil ? toggleLogQuoteAction(for: selfController) : nil
+                 )),
+                 hasEntityKeyboard: hasEntityKeyboard,
+                 gesture: gesture,
 diff --git a/submodules/TelegramUI/Sources/ChatControllerNode.swift b/submodules/TelegramUI/Sources/ChatControllerNode.swift
 index ea9b3ab6..428c337d 100644
 --- a/submodules/TelegramUI/Sources/ChatControllerNode.swift
@@ -1316,19 +1439,32 @@ index 00000000..560d1f71
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsPortedPlugin.swift b/submodules/TelegramUIPreferences/Sources/ChatModsPortedPlugin.swift
 new file mode 100644
-index 00000000..1f67568e
+index 00000000..26a3a330
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsPortedPlugin.swift
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,37 @@
 +import Foundation
 +
 +public enum ChatModsPortedPlugin: String, CaseIterable {
 +    case clearURLs = "clearURLs"
++    case logQuote = "log_quote"
 +
 +    public var name: String {
 +        switch self {
 +        case .clearURLs:
 +            return "ClearURLs"
++        case .logQuote:
++            return "Log Quote"
++        }
++    }
++
++    public func details(languageCode: String) -> String {
++        let isRussian = languageCode == "ru"
++        switch self {
++        case .clearURLs:
++            return isRussian ? "Убирает метки отслеживания из отправляемых ссылок" : "Removes tracking parameters from outgoing links"
++        case .logQuote:
++            return isRussian ? "Зажмите кнопку отправки, чтобы свернуть черновик в цитату" : "Hold Send to fold the draft into a quote"
 +        }
 +    }
 +
