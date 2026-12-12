@@ -255,7 +255,7 @@ index caf06427..c965ba54 100644
                              case .bubble:
                                  let rect = CGRect(origin: CGPoint(), size: displayDimensions).insetBy(dx: inset, dy: inset)
 diff --git a/submodules/ChatListUI/Sources/ChatListController.swift b/submodules/ChatListUI/Sources/ChatListController.swift
-index 044aa755..1e41fe37 100644
+index 044aa755..98585fc6 100644
 --- a/submodules/ChatListUI/Sources/ChatListController.swift
 +++ b/submodules/ChatListUI/Sources/ChatListController.swift
 @@ -238,6 +238,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
@@ -387,15 +387,16 @@ index 044aa755..1e41fe37 100644
                          filterItems.append(.filter(id: id, text: title, unread: ChatListFilterTabEntryUnreadCount(value: unreadCount, hasUnmuted: hasUnmutedUnread)))
                  }
              }
-@@ -7151,6 +7210,19 @@ public func chatListDownloadsSearchAccessory(state: ChatListDownloadsState, them
+@@ -7151,6 +7210,20 @@ public func chatListDownloadsSearchAccessory(state: ChatListDownloadsState, them
      ))
  }
  
 +public func chatModsChatListButtons(_ buttons: [NavigationBarComponent.Button]) -> [NavigationBarComponent.Button] {
++    let composeId = AnyHashable("compose")
 +    if ChatModsAppearanceOption.hideChatListCompose.isEnabled {
-+        return buttons.filter { $0.id != "compose" }
++        return buttons.filter { $0.id != composeId }
 +    }
-+    if ChatModsAppearanceOption.squareChatListCompose.isEnabled, let index = buttons.firstIndex(where: { $0.id == "compose" }) {
++    if ChatModsAppearanceOption.squareChatListCompose.isEnabled, let index = buttons.firstIndex(where: { $0.id == composeId }) {
 +        var buttons = buttons
 +        buttons[index].requiresOwnSection = true
 +        buttons[index].glassCornerRadius = 12.0
@@ -407,7 +408,7 @@ index 044aa755..1e41fe37 100644
  public func chatListHeaderOverflowInfo(strings: PresentationStrings) -> [AnyHashable: NavigationBarComponent.OverflowInfo] {
      return [
          "compose": NavigationBarComponent.OverflowInfo(title: strings.Compose_NewMessage, iconName: "Chat List/ComposeIcon", priority: 3),
-@@ -7177,6 +7249,7 @@ private final class ChatListLocationContext {
+@@ -7177,6 +7250,7 @@ private final class ChatListLocationContext {
      private(set) var title: String = ""
      private(set) var chatTitleComponent: ChatTitleComponent?
      private(set) var chatListTitle: NetworkStatusTitle?
@@ -415,7 +416,7 @@ index 044aa755..1e41fe37 100644
      
      var leftButton: NavigationBarComponent.Button?
      var rightButton: NavigationBarComponent.Button?
-@@ -7247,25 +7320,13 @@ private final class ChatListLocationContext {
+@@ -7247,25 +7321,13 @@ private final class ChatListLocationContext {
              return (data.isLockable, false)
          }
          
@@ -444,7 +445,7 @@ index 044aa755..1e41fe37 100644
          }
          
          let networkState: Signal<AccountNetworkState, NoError>
-@@ -7314,10 +7375,10 @@ private final class ChatListLocationContext {
+@@ -7314,10 +7376,10 @@ private final class ChatListLocationContext {
                      passcode,
                      containerNode.currentItemState,
                      isReorderingTabs,
@@ -457,7 +458,7 @@ index 044aa755..1e41fe37 100644
                      guard let self else {
                          return
                      }
-@@ -7328,7 +7389,7 @@ private final class ChatListLocationContext {
+@@ -7328,7 +7390,7 @@ private final class ChatListLocationContext {
                          passcode: passcode,
                          stateAndFilterId: stateAndFilterId,
                          isReorderingTabs: isReorderingTabs,
@@ -466,7 +467,7 @@ index 044aa755..1e41fe37 100644
                          presentationData: presentationData,
                          storyPostingAvailable: storyPostingAvailable
                      )
-@@ -7598,10 +7659,19 @@ private final class ChatListLocationContext {
+@@ -7598,10 +7660,19 @@ private final class ChatListLocationContext {
          passcode: (Bool, Bool),
          stateAndFilterId: (state: ChatListNodeState, filterId: Int32?),
          isReorderingTabs: Bool,
