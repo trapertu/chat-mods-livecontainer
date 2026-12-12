@@ -23,14 +23,43 @@ class CompileExteraPluginsTests(unittest.TestCase):
     def test_bundled_python_example_compiles(self):
         plugin = self.compile_source(EXAMPLE)
         self.assertEqual(plugin["id"], "chatmods_copy_message_id")
-        self.assertEqual(plugin["menuTitle"], "Copy Message ID")
-        self.assertEqual(plugin["operation"], "copyMessageID")
+        self.assertEqual(plugin["menuItems"], [{
+            "title": "Copy Message ID", "operation": "copy", "field": "messageID",
+            "prefix": "", "suffix": "", "transforms": [],
+        }])
 
     def test_plugin_suffix_and_documented_log_callback(self):
         source = EXAMPLE.replace('copy_to_clipboard(str(message.getId()))', 'self.log(f"ID: {message.getId()}")')
         plugin = self.compile_source(source, ".plugin")
-        self.assertEqual(plugin["operation"], "showMessageID")
-        self.assertEqual(plugin["prefix"], "ID: ")
+        self.assertEqual(plugin["menuItems"][0]["operation"], "show")
+        self.assertEqual(plugin["menuItems"][0]["prefix"], "ID: ")
+
+    def test_multiple_menu_actions_and_modern_sdk_metadata(self):
+        source = EXAMPLE.replace('    def copy_id(self, context):', '''
+        self.second = self.add_menu_item(MenuItemData(
+            menu_type=MenuItemType.MESSAGE_CONTEXT_MENU,
+            text="Show formatted text",
+            on_click=self.display_text,
+            priority=3,
+        ))
+
+    def display_text(self, context):
+        """A callback with an early return."""
+        message = context.get("message")
+        if message is None:
+            return
+        self.logger.info(f"Text: {str(message.messageOwner.message).strip().upper()!s}.")
+
+    def copy_id(self, context):''').replace(
+            '__version__ = "1.0"',
+            '__version__ = "1.0"\n__sdk_version__ = ">=1.4.4.3"\n__category__ = ["chats", "tools"]\n__requirements__ = []',
+        )
+        plugin = self.compile_source(source, ".plugin")
+        self.assertEqual(len(plugin["menuItems"]), 2)
+        self.assertEqual(plugin["menuItems"][1], {
+            "title": "Show formatted text", "operation": "show", "field": "messageText",
+            "prefix": "Text: ", "suffix": ".", "transforms": ["trim", "uppercase"],
+        })
 
     def test_other_menus_and_actions_are_rejected(self):
         substitutions = (
@@ -47,6 +76,8 @@ class CompileExteraPluginsTests(unittest.TestCase):
             self.compile_source(EXAMPLE + '\nprint("unexpected")\n')
         with self.assertRaises(compiler.UnsupportedPlugin):
             self.compile_source(EXAMPLE.replace('"Copy Message ID"', 'get_title()', 1))
+        with self.assertRaises(compiler.UnsupportedPlugin):
+            self.compile_source(EXAMPLE + '\n__requirements__ = ["external-module"]\n')
 
     def test_generated_catalog_contains_data_only(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -56,7 +87,7 @@ class CompileExteraPluginsTests(unittest.TestCase):
             encoded = swift.split('"')[1]
             plugins = json.loads(base64.b64decode(encoded, validate=True))
             demo = next(plugin for plugin in plugins if plugin["id"] == "chatmods_copy_message_id")
-            self.assertEqual(demo["operation"], "copyMessageID")
+            self.assertEqual(demo["menuItems"][0]["operation"], "copy")
             rules = json.loads(base64.b64decode(swift.split('"')[3], validate=True))
             self.assertIn("utm_source", rules)
             self.assertIn("si@*.youtube.com", rules)

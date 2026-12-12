@@ -17,8 +17,14 @@ precondition(ChatModsAppearanceOption.hideGreetingSticker.isEnabled == !original
 ChatModsAppearanceOption.hideGreetingSticker.setEnabled(originalAppearance)
 
 let imported = ChatModsPythonPlugin.installed.first { $0.id == "chatmods_copy_message_id" }
-precondition(imported?.menuTitle == "Copy Message ID")
-precondition(imported?.operation == .copyMessageID)
+let copyID = imported?.menuItems.first
+precondition(copyID?.title == "Copy Message ID")
+precondition(copyID?.operation == .copy)
+precondition(copyID?.output(messageID: 42, messageText: nil) == "42")
+let showTextJSON = #"{"title":"Show","operation":"show","field":"messageText","prefix":"[","suffix":"]","transforms":["trim","uppercase"]}"#
+let showText = try JSONDecoder().decode(ChatModsPythonPlugin.MenuItem.self, from: Data(showTextJSON.utf8))
+precondition(showText.output(messageID: 42, messageText: "  Привет  ") == "[ПРИВЕТ]")
+precondition(showText.output(messageID: 42, messageText: nil) == nil)
 
 precondition(ChatModsClearURLs.cleanedURL("https://example.com/a?utm_source=feed&id=1#part") == "https://example.com/a?id=1#part")
 precondition(ChatModsClearURLs.cleanedURL("https://m.youtube.com/watch?v=abc&si=ref&t=25") == "https://m.youtube.com/watch?v=abc&t=25")

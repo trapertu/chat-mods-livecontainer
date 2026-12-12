@@ -378,10 +378,10 @@ index 00000000..1ce93772
 +}
 diff --git a/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift b/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift
 new file mode 100644
-index 00000000..37188896
+index 00000000..68ebbb07
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,127 @@
 +import UIKit
 +import AccountContext
 +import Display
@@ -429,10 +429,14 @@ index 00000000..37188896
 +    }
 +
 +    func details(languageCode: String) -> String? {
-+        if case let .ported(plugin) = self {
++        switch self {
++        case .native:
++            return nil
++        case let .ported(plugin):
 +            return plugin.details(languageCode: languageCode)
++        case let .python(plugin):
++            return plugin.description.split(whereSeparator: \.isNewline).first.map { String($0.prefix(160)) }
 +        }
-+        return nil
 +    }
 +}
 +
@@ -1236,10 +1240,10 @@ index ea9b3ab6..0b7d07c4 100644
                                  } else {
                                      attributes.append(WebpagePreviewMessageAttribute(leadingPreview: !urlPreview.positionBelowText, forceLargeMedia: urlPreview.largeMedia, isManuallyAdded: true, isSafe: false))
 diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
-index 43adb0dd..e8bb3b66 100644
+index 43adb0dd..53aed529 100644
 --- a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
 +++ b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
-@@ -1368,6 +1368,72 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1368,6 +1368,82 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          }
          
          let isCopyProtected = chatPresentationInterfaceState.copyProtectionEnabled || message.isCopyProtected()
@@ -1282,37 +1286,47 @@ index 43adb0dd..e8bb3b66 100644
 +        }
 +        if allowsChatModsMessageActions && message.id.namespace == Namespaces.Message.Cloud {
 +            let strings = chatPresentationInterfaceState.strings
-+            let messageID = String(message.id.id)
++            let pluginText = !isPoll && richMessageInstantPage == nil ? message.text : nil
 +            for plugin in ChatModsPythonPlugin.installed where plugin.isEnabled {
-+                actions.append(.action(ContextMenuActionItem(text: plugin.menuTitle, icon: { theme in
-+                    let iconName = plugin.operation == .copyMessageID ? "Chat/Context Menu/Copy" : "Chat/Context Menu/Info"
-+                    return generateTintedImage(image: UIImage(bundleImageName: iconName), color: theme.actionSheet.primaryTextColor)
-+                }, action: { controller, result in
-+                    switch plugin.operation {
-+                    case .copyMessageID:
-+                        UIPasteboard.general.string = messageID
-+                        result(.default)
-+                        Queue.mainQueue().after(0.2, {
-+                            let copied = strings.baseLanguageCode == "ru" ? "ID скопирован" : "ID Copied"
-+                            controllerInteraction.displayUndo(.copy(text: copied))
-+                        })
-+                    case .showMessageID:
-+                        controller?.dismiss(completion: {
-+                            controllerInteraction.presentController(textAlertController(
-+                                context: context,
-+                                title: plugin.menuTitle,
-+                                text: plugin.prefix + messageID,
-+                                actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})]
-+                            ), nil)
-+                        })
++                for item in plugin.menuItems {
++                    guard let output = item.output(messageID: message.id.id, messageText: pluginText) else {
++                        continue
 +                    }
-+                })))
++                    actions.append(.action(ContextMenuActionItem(text: item.title, icon: { theme in
++                        let iconName = item.operation == .copy ? "Chat/Context Menu/Copy" : "Chat/Context Menu/Info"
++                        return generateTintedImage(image: UIImage(bundleImageName: iconName), color: theme.actionSheet.primaryTextColor)
++                    }, action: { controller, result in
++                        switch item.operation {
++                        case .copy:
++                            UIPasteboard.general.string = output
++                            result(.default)
++                            Queue.mainQueue().after(0.2, {
++                                let copied: String
++                                if item.field == .messageID {
++                                    copied = strings.baseLanguageCode == "ru" ? "ID скопирован" : "ID Copied"
++                                } else {
++                                    copied = strings.Conversation_MessageCopied
++                                }
++                                controllerInteraction.displayUndo(.copy(text: copied))
++                            })
++                        case .show:
++                            controller?.dismiss(completion: {
++                                controllerInteraction.presentController(textAlertController(
++                                    context: context,
++                                    title: item.title,
++                                    text: output,
++                                    actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})]
++                                ), nil)
++                            })
++                        }
++                    })))
++                }
 +            }
 +        }
          if !messageText.isEmpty || richMessageMarkdown != nil || (resourceAvailable && isImage) || diceEmoji != nil {
              if !isExpired {
                  if !isPoll {
-@@ -1473,6 +1539,27 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1473,6 +1549,27 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      }
                  }
                  
@@ -1599,23 +1613,67 @@ index 00000000..69da88ef
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsPythonPlugin.swift b/submodules/TelegramUIPreferences/Sources/ChatModsPythonPlugin.swift
 new file mode 100644
-index 00000000..6702de75
+index 00000000..c3e1a341
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsPythonPlugin.swift
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,77 @@
 +import Foundation
 +
-+public struct ChatModsPythonPlugin: Decodable, Hashable {
-+    public enum Operation: String, Decodable {
-+        case copyMessageID
-+        case showMessageID
++public struct ChatModsPythonPlugin: Codable, Hashable {
++    public struct MenuItem: Codable, Hashable {
++        public enum Operation: String, Codable {
++            case copy
++            case show
++        }
++
++        public enum Field: String, Codable {
++            case messageID
++            case messageText
++        }
++
++        public enum Transform: String, Codable {
++            case trim
++            case uppercase
++            case lowercase
++        }
++
++        public let title: String
++        public let operation: Operation
++        public let field: Field
++        public let prefix: String
++        public let suffix: String
++        public let transforms: [Transform]
++
++        public func output(messageID: Int32, messageText: String?) -> String? {
++            let input: String
++            switch self.field {
++            case .messageID:
++                input = String(messageID)
++            case .messageText:
++                guard let messageText, !messageText.isEmpty else {
++                    return nil
++                }
++                input = messageText
++            }
++            let output = self.transforms.reduce(input) { result, transform in
++                switch transform {
++                case .trim:
++                    return result.trimmingCharacters(in: .whitespacesAndNewlines)
++                case .uppercase:
++                    return result.uppercased()
++                case .lowercase:
++                    return result.lowercased()
++                }
++            }
++            return self.prefix + output + self.suffix
++        }
 +    }
 +
 +    public let id: String
 +    public let name: String
-+    public let menuTitle: String
-+    public let operation: Operation
-+    public let prefix: String
++    public let author: String
++    public let description: String
++    public let menuItems: [MenuItem]
 +
 +    public static let installed: [ChatModsPythonPlugin] = {
 +        guard let data = Data(base64Encoded: ChatModsPythonPluginCatalog.encoded) else {

@@ -38,9 +38,15 @@ def only_parameter_names(method):
     return [arg.arg for arg in args.args]
 
 
-def parse_menu(loader):
-    require(only_parameter_names(loader) == ["self"] and len(loader.body) == 1, "Expected one menu registration in on_plugin_load")
-    statement = loader.body[0]
+def without_docstring(statements):
+    if statements and isinstance(statements[0], ast.Expr):
+        first = statements[0].value
+        if isinstance(first, ast.Constant) and isinstance(first.value, str):
+            return statements[1:]
+    return statements
+
+
+def parse_menu(statement):
     if isinstance(statement, ast.Assign):
         require(len(statement.targets) == 1 and member_name(statement.targets[0], "self") is not None, "Unsupported menu registration assignment")
     else:
@@ -62,29 +68,71 @@ def parse_menu(loader):
     return title, callback
 
 
+def parse_message_value(argument, message):
+    if isinstance(argument, ast.JoinedStr):
+        values = argument.values
+        formatted = [index for index, value in enumerate(values) if isinstance(value, ast.FormattedValue)]
+        require(len(formatted) == 1, "Expected one message field in the formatted string")
+        field_index = formatted[0]
+        value = values[field_index]
+        require(value.conversion in {-1, ord("s")} and value.format_spec is None, "Unsupported message formatting")
+        prefix = "".join(literal(node, str) for node in values[:field_index])
+        suffix = "".join(literal(node, str) for node in values[field_index + 1:])
+        argument = value.value
+    else:
+        prefix = suffix = ""
+    require(len(prefix) <= 80 and len(suffix) <= 80, "Message labels exceed 80 characters")
+
+    transforms = {"strip": "trim", "upper": "uppercase", "lower": "lowercase"}
+    steps = []
+    while isinstance(argument, ast.Call) and not argument.keywords:
+        if isinstance(argument.func, ast.Name) and argument.func.id == "str" and len(argument.args) == 1:
+            argument = argument.args[0]
+        elif isinstance(argument.func, ast.Attribute) and argument.func.attr in transforms and not argument.args:
+            steps.append(transforms[argument.func.attr])
+            argument = argument.func.value
+        else:
+            break
+    require(len(steps) <= 3, "At most three text transforms are supported")
+    if expression_is(argument, f"{message}.getId()"):
+        field = "messageID"
+    elif any(expression_is(argument, value) for value in (f"{message}.messageText", f"{message}.messageOwner.message")):
+        field = "messageText"
+    else:
+        raise UnsupportedPlugin("Only the selected message ID and text are available")
+    return {"field": field, "prefix": prefix, "suffix": suffix, "transforms": list(reversed(steps))}
+
+
 def parse_callback(method, imports):
     parameters = only_parameter_names(method)
     require(len(parameters) == 2 and parameters[0] == "self", "Expected callback with one context argument")
-    require(len(method.body) == 2 and isinstance(method.body[0], ast.Assign), "Expected message lookup and one guarded action")
-    binding, guard = method.body
+    statements = without_docstring(method.body)
+    require(len(statements) in {2, 3} and isinstance(statements[0], ast.Assign), "Expected message lookup and one guarded action")
+    binding, guard, *rest = statements
     require(len(binding.targets) == 1 and isinstance(binding.targets[0], ast.Name), "Expected a local message variable")
     message = binding.targets[0].id
     require(expression_is(binding.value, f"{parameters[1]}.get('message')"), "Only the selected message is available")
-    require(isinstance(guard, ast.If) and expression_is(guard.test, message) and len(guard.body) == 1 and not guard.orelse, "Expected an action guarded by a selected message")
-    require(isinstance(guard.body[0], ast.Expr) and isinstance(guard.body[0].value, ast.Call), "Expected one supported action")
-    call = guard.body[0].value
-    require(len(call.args) == 1 and not call.keywords, "Expected one literal message field")
-    argument = call.args[0]
+    require(isinstance(guard, ast.If) and len(guard.body) == 1 and not guard.orelse, "Expected an action guarded by a selected message")
+    if rest:
+        require(
+            (expression_is(guard.test, f"not {message}") or expression_is(guard.test, f"{message} is None"))
+            and isinstance(guard.body[0], ast.Return) and guard.body[0].value is None,
+            "Expected an early return when the selected message is missing",
+        )
+        action = rest[0]
+    else:
+        require(expression_is(guard.test, message) or expression_is(guard.test, f"{message} is not None"), "Expected a selected message")
+        action = guard.body[0]
+    require(isinstance(action, ast.Expr) and isinstance(action.value, ast.Call), "Expected one supported action")
+    call = action.value
+    require(len(call.args) == 1 and not call.keywords, "Expected one message value")
     if isinstance(call.func, ast.Name) and call.func.id == "copy_to_clipboard" and ("android_utils", "copy_to_clipboard") in imports:
-        require(expression_is(argument, f"str({message}.getId())"), "Only copying the selected message ID is supported")
-        return "copyMessageID", ""
-    if member_name(call.func, "self") == "log" and isinstance(argument, ast.JoinedStr):
-        require(len(argument.values) == 2, "Expected a literal prefix followed by the message ID")
-        prefix, value = argument.values
-        prefix = literal(prefix, str)
-        require(len(prefix) <= 80 and isinstance(value, ast.FormattedValue) and value.conversion == -1 and value.format_spec is None and expression_is(value.value, f"{message}.getId()"), "Only displaying the selected message ID is supported")
-        return "showMessageID", prefix
-    raise UnsupportedPlugin("Unsupported message action")
+        operation = "copy"
+    elif member_name(call.func, "self") == "log" or expression_is(call.func, "self.logger.info"):
+        operation = "show"
+    else:
+        raise UnsupportedPlugin("Unsupported message action")
+    return {"operation": operation, **parse_message_value(call.args[0], message)}
 
 
 def compile_plugin(path):
@@ -93,12 +141,12 @@ def compile_plugin(path):
     metadata = {}
     imports = set()
     plugin_class = None
-    for statement in module.body:
+    for statement in without_docstring(module.body):
         if isinstance(statement, ast.ImportFrom):
             allowed = {
                 "android_utils": {"copy_to_clipboard"},
                 "base_plugin": {"BasePlugin", "MenuItemData", "MenuItemType"},
-                "typing": {"Any", "Dict"},
+                "typing": {"Any", "Dict", "List", "Mapping", "Optional"},
             }
             require(statement.level == 0 and statement.module in allowed, "Unsupported import")
             for name in statement.names:
@@ -106,8 +154,15 @@ def compile_plugin(path):
                 imports.add((statement.module, name.name))
         elif isinstance(statement, ast.Assign) and len(statement.targets) == 1 and isinstance(statement.targets[0], ast.Name):
             key = statement.targets[0].id
-            require(key in {"__id__", "__name__", "__description__", "__author__", "__version__", "__icon__", "__min_version__"} and key not in metadata, "Unsupported or repeated metadata")
-            metadata[key] = literal(statement.value, str)
+            allowed = {"__id__", "__name__", "__description__", "__author__", "__version__", "__icon__", "__min_version__", "__app_version__", "__sdk_version__", "__category__", "__requirements__"}
+            require(key in allowed and key not in metadata, "Unsupported or repeated metadata")
+            if key == "__requirements__":
+                require(isinstance(statement.value, (ast.List, ast.Tuple)) and not statement.value.elts, "External Python dependencies are unavailable")
+                metadata[key] = []
+            elif key == "__category__" and isinstance(statement.value, (ast.List, ast.Tuple)):
+                metadata[key] = [literal(element, str) for element in statement.value.elts]
+            else:
+                metadata[key] = literal(statement.value, str)
         elif isinstance(statement, ast.ClassDef) and plugin_class is None:
             plugin_class = statement
         else:
@@ -115,17 +170,31 @@ def compile_plugin(path):
 
     plugin_id = metadata.get("__id__", "")
     name = metadata.get("__name__", "").strip()
-    require(re.fullmatch(r"[a-z][a-z0-9_]{2,63}", plugin_id) and 0 < len(name) <= 80, "Expected a valid plugin ID and name")
+    require(re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{1,63}", plugin_id) and 0 < len(name) <= 80, "Expected a valid plugin ID and name")
     require({("base_plugin", name) for name in ("BasePlugin", "MenuItemData", "MenuItemType")} <= imports, "Expected imports from base_plugin")
     require(plugin_class is not None and len(plugin_class.bases) == 1 and expression_is(plugin_class.bases[0], "BasePlugin") and not (plugin_class.keywords or plugin_class.decorator_list), "Expected one undecorated BasePlugin class")
-    for method in plugin_class.body:
+    body = without_docstring(plugin_class.body)
+    for method in body:
         require(isinstance(method, ast.FunctionDef) and not method.decorator_list, "Only undecorated plugin methods are supported")
-    methods = {method.name: method for method in plugin_class.body}
-    require(len(methods) == len(plugin_class.body) == 2 and "on_plugin_load" in methods, "Expected one menu loader and one callback")
-    title, callback = parse_menu(methods.pop("on_plugin_load"))
-    require(callback in methods, "Menu callback is missing")
-    operation, prefix = parse_callback(methods[callback], imports)
-    return {"id": plugin_id, "name": name, "menuTitle": title, "operation": operation, "prefix": prefix}
+    methods = {method.name: method for method in body}
+    require(len(methods) == len(body) and "on_plugin_load" in methods, "Expected one menu loader")
+    loader = methods.pop("on_plugin_load")
+    registrations = without_docstring(loader.body)
+    require(only_parameter_names(loader) == ["self"] and 1 <= len(registrations) <= 8, "Expected one to eight menu registrations")
+    menus = [parse_menu(statement) for statement in registrations]
+    require(len({title for title, _ in menus}) == len(menus), "Each menu item needs a different title")
+    require({callback for _, callback in menus} == methods.keys(), "Only registered menu callbacks are supported")
+    callbacks = {name: parse_callback(method, imports) for name, method in methods.items()}
+    author = metadata.get("__author__", "").strip()
+    description = metadata.get("__description__", "").strip()
+    require(len(author) <= 80 and len(description) <= 800, "Plugin author or description is too long")
+    return {
+        "id": plugin_id,
+        "name": name,
+        "author": author,
+        "description": description,
+        "menuItems": [{"title": title, **callbacks[callback]} for title, callback in menus],
+    }
 
 
 def clear_urls_rules(path):
