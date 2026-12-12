@@ -63,3 +63,12 @@ for edit in edits.reversed() {
     cleanedDraft.replaceCharacters(in: edit.range, with: edit.replacement)
 }
 precondition(cleanedDraft as String == "🧪 (https://example.com/foo(bar)). https://example.com/b#z")
+
+let archive = ChatModsHTMLArchive.render(title: "<Archive>", languageCode: "ru", entries: [
+    .init(id: 73, author: "A & B", timestamp: Date(timeIntervalSince1970: 0), text: "<script>alert(1)</script>\nПривет"),
+])
+precondition(archive.contains("&lt;Archive&gt;"))
+precondition(archive.contains("A &amp; B"))
+precondition(archive.contains("&lt;script&gt;alert(1)&lt;/script&gt;\nПривет"))
+precondition(!archive.contains("<script>"))
+precondition(archive.contains("datetime=\"1970-01-01T00:00:00Z\""))

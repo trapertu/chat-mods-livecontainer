@@ -1263,6 +1263,54 @@ index 6444271d..743d593e 100644
              
              let presentationDataPromise = Promise<PresentationData>()
              let appLockContext = AppLockContextImpl(rootPath: rootPath, window: self.mainWindow!, rootController: self.window?.rootViewController, applicationBindings: applicationBindings, accountManager: accountManager, presentationDataSignal: presentationDataPromise.get(), lockIconInitialFrame: {
+diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift b/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
+index bacb57f8..c13fd642 100644
+--- a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
++++ b/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
+@@ -2022,12 +2022,38 @@ extension ChatControllerImpl {
+                 }
+                 |> deliverOnMainQueue).startStandalone(next: { messages in
+                     if let strongSelf = self, !messages.isEmpty {
+-                        strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, { $0.updatedInterfaceState({ $0.withoutSelectionState() }) })
+-                        
+-                        strongSelf.chatDisplayNode.dismissInput()
+-                        strongSelf.context.sharedContext.presentExternalShare(context: strongSelf.context, subject: .messages(messages.sorted(by: { lhs, rhs in
++                        let sortedMessages = messages.sorted(by: { lhs, rhs in
+                             return lhs.index < rhs.index
+-                        }).map { $0._asMessage() }), shareAsLink: false)
++                        }).map { $0._asMessage() }
++                        let share: () -> Void = { [weak strongSelf] in
++                            guard let strongSelf else {
++                                return
++                            }
++                            strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, { $0.updatedInterfaceState({ $0.withoutSelectionState() }) })
++                            strongSelf.chatDisplayNode.dismissInput()
++                            strongSelf.context.sharedContext.presentExternalShare(context: strongSelf.context, subject: .messages(sortedMessages), shareAsLink: false)
++                        }
++                        if sortedMessages.count == selectedIds.count,
++                           chatModsCanExportMessages(sortedMessages, copyProtected: strongSelf.presentationInterfaceState.copyProtectionEnabled) {
++                            let strings = strongSelf.presentationData.strings
++                            let isRussian = strings.baseLanguageCode == "ru"
++                            strongSelf.present(textAlertController(context: strongSelf.context, title: "Msg2HTML", text: isRussian ? "Выбранные сообщения" : "Selected Messages", actions: [
++                                TextAlertAction(type: .genericAction, title: isRussian ? "Поделиться" : "Share", action: share),
++                                TextAlertAction(type: .genericAction, title: isRussian ? "Сохранить в HTML" : "Save as HTML", action: { [weak strongSelf] in
++                                    guard let strongSelf,
++                                          strongSelf.presentationInterfaceState.interfaceState.selectionState?.selectedIds == selectedIds,
++                                          chatModsCanExportMessages(sortedMessages, copyProtected: strongSelf.presentationInterfaceState.copyProtectionEnabled) else {
++                                        return
++                                    }
++                                    chatModsExportMessages(context: strongSelf.context, messages: sortedMessages, present: { child in
++                                        strongSelf.present(child, in: .window(.root))
++                                    })
++                                }),
++                                TextAlertAction(type: .defaultAction, title: strings.Common_Cancel, action: {}),
++                            ], actionLayout: .vertical), in: .window(.root))
++                        } else {
++                            share()
++                        }
+                     }
+                 })
+             }
 diff --git a/submodules/TelegramUI/Sources/Chat/ChatMessageDisplaySendMessageOptions.swift b/submodules/TelegramUI/Sources/Chat/ChatMessageDisplaySendMessageOptions.swift
 index 1001ce26..70c5f25e 100644
 --- a/submodules/TelegramUI/Sources/Chat/ChatMessageDisplaySendMessageOptions.swift
@@ -1352,6 +1400,71 @@ index 1001ce26..70c5f25e 100644
                  )),
                  hasEntityKeyboard: hasEntityKeyboard,
                  gesture: gesture,
+diff --git a/submodules/TelegramUI/Sources/Chat/ChatModsExportMessages.swift b/submodules/TelegramUI/Sources/Chat/ChatModsExportMessages.swift
+new file mode 100644
+index 00000000..54fc7bb5
+--- /dev/null
++++ b/submodules/TelegramUI/Sources/Chat/ChatModsExportMessages.swift
+@@ -0,0 +1,59 @@
++import Foundation
++import AccountContext
++import Display
++import LegacyMediaPickerUI
++import LocalizedPeerData
++import Postbox
++import PresentationDataUtils
++import TelegramCore
++import TelegramPresentationData
++import TelegramUIPreferences
++
++func chatModsCanExportMessages(_ messages: [Message], copyProtected: Bool) -> Bool {
++    return ChatModsPortedPlugin.msg2HTML.isEnabled
++        && !copyProtected
++        && !messages.isEmpty
++        && messages.contains(where: { !$0.text.isEmpty })
++        && messages.allSatisfy { message in
++            message.id.namespace == Namespaces.Message.Cloud
++                && message.id.peerId.namespace != Namespaces.Peer.SecretChat
++                && !message.isCopyProtected()
++                && !message.containsSecretMedia
++                && !message.hasMediaViewTimer
++                && message.adAttribute == nil
++                && !message.attributes.contains(where: { $0 is RestrictedContentMessageAttribute })
++                && !message.media.contains(where: {
++                    $0 is TelegramMediaExpiredContent || $0 is TelegramMediaAction
++                        || $0 is TelegramMediaPaidContent || $0 is TelegramMediaInvoice || $0 is TelegramMediaStory
++                })
++        }
++}
++
++func chatModsExportMessages(context: AccountContext, messages: [Message], present: (ViewController) -> Void) {
++    let presentation = context.sharedContext.currentPresentationData.with { $0 }
++    let strings = presentation.strings
++    let isRussian = strings.baseLanguageCode == "ru"
++    let title = isRussian ? "Сообщения Telegram" : "Telegram Messages"
++    let entries = messages.filter { !$0.text.isEmpty }.map { message in
++        ChatModsHTMLArchive.Entry(
++            id: message.id.id,
++            author: message.author.map { EnginePeer($0).displayTitle(strings: strings, displayOrder: presentation.nameDisplayOrder) } ?? "",
++            timestamp: Date(timeIntervalSince1970: TimeInterval(message.timestamp)),
++            text: message.text
++        )
++    }
++    let file = TempBox.shared.tempFile(fileName: "messages.html")
++    let url = URL(fileURLWithPath: file.path)
++    do {
++        let html = ChatModsHTMLArchive.render(title: title, languageCode: strings.baseLanguageCode, entries: entries)
++        try Data(html.utf8).write(to: url, options: .atomic)
++        present(legacyICloudFilePicker(theme: presentation.theme, mode: .export, url: url, completion: { _ in
++            TempBox.shared.dispose(file)
++        }))
++    } catch {
++        TempBox.shared.dispose(file)
++        present(textAlertController(context: context, title: nil, text: isRussian ? "Не удалось создать HTML-файл." : "Couldn't create the HTML file.", actions: [
++            TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})
++        ]))
++    }
++}
 diff --git a/submodules/TelegramUI/Sources/ChatControllerNode.swift b/submodules/TelegramUI/Sources/ChatControllerNode.swift
 index ea9b3ab6..0b7d07c4 100644
 --- a/submodules/TelegramUI/Sources/ChatControllerNode.swift
@@ -1501,10 +1614,10 @@ index ea9b3ab6..0b7d07c4 100644
                                  } else {
                                      attributes.append(WebpagePreviewMessageAttribute(leadingPreview: !urlPreview.positionBelowText, forceLargeMedia: urlPreview.largeMedia, isManuallyAdded: true, isSafe: false))
 diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
-index 43adb0dd..53aed529 100644
+index 43adb0dd..b4f310a2 100644
 --- a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
 +++ b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
-@@ -1368,6 +1368,82 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1368,6 +1368,94 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          }
          
          let isCopyProtected = chatPresentationInterfaceState.copyProtectionEnabled || message.isCopyProtected()
@@ -1584,10 +1697,22 @@ index 43adb0dd..53aed529 100644
 +                }
 +            }
 +        }
++        if chatModsCanExportMessages(messages, copyProtected: chatPresentationInterfaceState.copyProtectionEnabled) {
++            let title = chatPresentationInterfaceState.strings.baseLanguageCode == "ru" ? "Сохранить в HTML" : "Save as HTML"
++            actions.append(.action(ContextMenuActionItem(text: title, icon: { theme in
++                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Save"), color: theme.actionSheet.primaryTextColor)
++            }, action: { controller, _ in
++                controller?.dismiss(completion: {
++                    chatModsExportMessages(context: context, messages: messages.sorted { $0.index < $1.index }, present: { child in
++                        controllerInteraction.presentController(child, nil)
++                    })
++                })
++            })))
++        }
          if !messageText.isEmpty || richMessageMarkdown != nil || (resourceAvailable && isImage) || diceEmoji != nil {
              if !isExpired {
                  if !isPoll {
-@@ -1473,6 +1549,27 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1473,6 +1561,27 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      }
                  }
                  
@@ -1779,6 +1904,73 @@ index 00000000..741e794b
 +        return String(value[..<queryStart]) + query + String(value[fragmentStart...])
 +    }
 +}
+diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsHTMLArchive.swift b/submodules/TelegramUIPreferences/Sources/ChatModsHTMLArchive.swift
+new file mode 100644
+index 00000000..87785149
+--- /dev/null
++++ b/submodules/TelegramUIPreferences/Sources/ChatModsHTMLArchive.swift
+@@ -0,0 +1,61 @@
++import Foundation
++
++public enum ChatModsHTMLArchive {
++    public struct Entry {
++        public let id: Int32
++        public let author: String
++        public let timestamp: Date
++        public let text: String
++
++        public init(id: Int32, author: String, timestamp: Date, text: String) {
++            self.id = id
++            self.author = author
++            self.timestamp = timestamp
++            self.text = text
++        }
++    }
++
++    public static func render(title: String, languageCode: String, entries: [Entry]) -> String {
++        let dateFormat = DateFormatter()
++        dateFormat.locale = Locale(identifier: languageCode)
++        dateFormat.dateStyle = .medium
++        dateFormat.timeStyle = .medium
++        let isoFormat = ISO8601DateFormatter()
++        let articles = entries.map { entry in
++            let iso = isoFormat.string(from: entry.timestamp)
++            let displayDate = dateFormat.string(from: entry.timestamp)
++            return "<article id=\"message-\(entry.id)\"><header><strong>\(escape(entry.author))</strong> <time datetime=\"\(iso)\">\(escape(displayDate))</time></header><p>\(escape(entry.text))</p></article>"
++        }.joined(separator: "\n")
++
++        return """
++        <!doctype html>
++        <html lang="\(escape(languageCode))">
++        <head>
++        <meta charset="utf-8">
++        <meta name="viewport" content="width=device-width, initial-scale=1">
++        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
++        <title>\(escape(title))</title>
++        <style>
++        :root { color-scheme: light dark; font: 16px system-ui, sans-serif; }
++        body { margin: 2rem auto; max-width: 46rem; padding: 0 1rem; }
++        article { border-block-start: 1px solid GrayText; margin-block-start: 1rem; padding-block-start: 1rem; }
++        time { color: GrayText; margin-inline-start: .5em; }
++        p { overflow-wrap: anywhere; white-space: pre-wrap; }
++        </style>
++        </head>
++        <body><main>
++        <h1>\(escape(title))</h1>
++        \(articles)
++        </main></body>
++        </html>
++        """
++    }
++
++    private static func escape(_ value: String) -> String {
++        return value.replacingOccurrences(of: "&", with: "&amp;")
++            .replacingOccurrences(of: "<", with: "&lt;")
++            .replacingOccurrences(of: ">", with: "&gt;")
++            .replacingOccurrences(of: "\"", with: "&quot;")
++            .replacingOccurrences(of: "'", with: "&#39;")
++    }
++}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsMessagePlugin.swift b/submodules/TelegramUIPreferences/Sources/ChatModsMessagePlugin.swift
 new file mode 100644
 index 00000000..560d1f71
@@ -1826,10 +2018,10 @@ index 00000000..560d1f71
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsPortedPlugin.swift b/submodules/TelegramUIPreferences/Sources/ChatModsPortedPlugin.swift
 new file mode 100644
-index 00000000..120e7e0b
+index 00000000..b2db05e1
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsPortedPlugin.swift
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,52 @@
 +import Foundation
 +
 +public enum ChatModsPortedPlugin: String, CaseIterable {
@@ -1837,6 +2029,7 @@ index 00000000..120e7e0b
 +    case logQuote = "log_quote"
 +    case fileText = "send_file_text"
 +    case linkKit = "tg_linkkit"
++    case msg2HTML = "msg2html"
 +
 +    public var name: String {
 +        switch self {
@@ -1848,6 +2041,8 @@ index 00000000..120e7e0b
 +            return "FileText"
 +        case .linkKit:
 +            return "TG LinkKit"
++        case .msg2HTML:
++            return "Msg2HTML"
 +        }
 +    }
 +
@@ -1862,6 +2057,8 @@ index 00000000..120e7e0b
 +            return isRussian ? "Зажмите кнопку отправки, чтобы отправить текст файлом" : "Hold Send to send your draft as a text file"
 +        case .linkKit:
 +            return isRussian ? "Ссылки, упоминания и QR-код в меню профиля" : "Links, mentions and a QR code in the profile menu"
++        case .msg2HTML:
++            return isRussian ? "Сохраняет текст выбранных сообщений в HTML" : "Saves the selected message text as an HTML file"
 +        }
 +    }
 +
