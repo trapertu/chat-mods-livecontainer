@@ -22,6 +22,10 @@ def literal(node, expected):
     return node.value
 
 
+def valid_title(text):
+    return 0 < len(text) <= 80 and len(text.splitlines()) == 1
+
+
 def expression_is(node, source):
     return ast.dump(node) == ast.dump(ast.parse(source, mode="eval").body)
 
@@ -64,7 +68,7 @@ def parse_menu(statement):
         literal(fields[field], int if field == "priority" else str)
     title = literal(fields["text"], str).strip()
     callback = member_name(fields["on_click"], "self")
-    require(0 < len(title) <= 80 and callback is not None, "Expected a short menu title and a plugin callback")
+    require(valid_title(title) and callback is not None, "Expected a short menu title and a plugin callback")
     return title, callback
 
 
@@ -170,7 +174,7 @@ def compile_plugin(path):
 
     plugin_id = metadata.get("__id__", "")
     name = metadata.get("__name__", "").strip()
-    require(re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{1,63}", plugin_id) and 0 < len(name) <= 80, "Expected a valid plugin ID and name")
+    require(re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{1,63}", plugin_id) and valid_title(name), "Expected a valid plugin ID and name")
     require({("base_plugin", name) for name in ("BasePlugin", "MenuItemData", "MenuItemType")} <= imports, "Expected imports from base_plugin")
     require(plugin_class is not None and len(plugin_class.bases) == 1 and expression_is(plugin_class.bases[0], "BasePlugin") and not (plugin_class.keywords or plugin_class.decorator_list), "Expected one undecorated BasePlugin class")
     body = without_docstring(plugin_class.body)
@@ -220,8 +224,21 @@ def encode(value):
 
 
 def main(argv):
+    if len(argv) == 4 and argv[1] == "--package":
+        source, output = map(Path, argv[2:])
+        try:
+            require(source.suffix.lower() in {".py", ".plugin"}, "Select a .py or .plugin source file")
+            require(output.suffix.lower() == ".chatmods-plugin", "Use the .chatmods-plugin extension for the package")
+            plugin = compile_plugin(source)
+            output.write_text(json.dumps({"version": 1, "plugin": plugin}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        except (UnsupportedPlugin, OSError, UnicodeError, SyntaxError, RecursionError) as error:
+            sys.exit(f"{source.name}: {error}")
+        return
     if len(argv) != 3:
-        sys.exit("Usage: compile-extera-plugins.py PLUGIN_DIRECTORY OUTPUT_SWIFT")
+        sys.exit(
+            "Usage: compile-extera-plugins.py PLUGIN_DIRECTORY OUTPUT_SWIFT\n"
+            "       compile-extera-plugins.py --package SOURCE OUTPUT.chatmods-plugin"
+        )
     directory, output = map(Path, argv[1:])
     entries = []
     ids = set()
@@ -230,10 +247,10 @@ def main(argv):
             continue
         try:
             plugin = compile_plugin(source)
-            require(plugin["id"] not in ids, "Repeated plugin ID")
+            require(plugin["id"].lower() not in ids, "Repeated plugin ID")
         except (UnsupportedPlugin, OSError, UnicodeError, SyntaxError, RecursionError) as error:
             sys.exit(f"{source.name}: {error}")
-        ids.add(plugin["id"])
+        ids.add(plugin["id"].lower())
         entries.append(plugin)
     original = directory / "ports" / "clearURLs.plugin"
     try:

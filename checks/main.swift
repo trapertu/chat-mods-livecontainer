@@ -26,6 +26,28 @@ let showText = try JSONDecoder().decode(ChatModsPythonPlugin.MenuItem.self, from
 precondition(showText.output(messageID: 42, messageText: "  Привет  ") == "[ПРИВЕТ]")
 precondition(showText.output(messageID: 42, messageText: nil) == nil)
 
+let pluginSuite = "ChatModsChecks.\(UUID().uuidString)"
+let pluginPreferences = UserDefaults(suiteName: pluginSuite)!
+defer { pluginPreferences.removePersistentDomain(forName: pluginSuite) }
+let package = #"{"version":1,"plugin":{"id":"imported-test","name":"Imported Plugin","author":"Test","description":"Example","menuItems":["#
+    + showTextJSON + "]}}"
+let installedPlugin = try ChatModsPythonPlugin.install(package: Data(package.utf8), preferences: pluginPreferences)
+precondition(ChatModsPythonPlugin.imported(preferences: pluginPreferences) == [installedPlugin])
+precondition(!pluginPreferences.bool(forKey: "ChatMods.pythonPlugins.imported-test.enabled"))
+pluginPreferences.set(true, forKey: "ChatMods.pythonPlugins.imported-test.enabled")
+let updatedPackage = package.replacingOccurrences(of: "Imported Plugin", with: "New Version")
+try ChatModsPythonPlugin.install(package: Data(updatedPackage.utf8), preferences: pluginPreferences)
+precondition(ChatModsPythonPlugin.imported(preferences: pluginPreferences).first?.name == "New Version")
+precondition(!pluginPreferences.bool(forKey: "ChatMods.pythonPlugins.imported-test.enabled"))
+do {
+    let reservedPackage = package.replacingOccurrences(of: "imported-test", with: "CLEARURLS")
+    try ChatModsPythonPlugin.install(package: Data(reservedPackage.utf8), preferences: pluginPreferences)
+    preconditionFailure("An imported plugin must not replace a bundled plugin")
+} catch ChatModsPythonPlugin.PackageError.reservedID {
+}
+try ChatModsPythonPlugin.removeImported(id: "imported-test", preferences: pluginPreferences)
+precondition(ChatModsPythonPlugin.imported(preferences: pluginPreferences).isEmpty)
+
 precondition(ChatModsClearURLs.cleanedURL("https://example.com/a?utm_source=feed&id=1#part") == "https://example.com/a?id=1#part")
 precondition(ChatModsClearURLs.cleanedURL("https://m.youtube.com/watch?v=abc&si=ref&t=25") == "https://m.youtube.com/watch?v=abc&t=25")
 precondition(ChatModsClearURLs.cleanedURL("https://example.com/?si=useful") == nil)

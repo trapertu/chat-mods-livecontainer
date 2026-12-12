@@ -378,14 +378,16 @@ index 00000000..1ce93772
 +}
 diff --git a/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift b/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift
 new file mode 100644
-index 00000000..68ebbb07
+index 00000000..bf8a68f8
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,231 @@
 +import UIKit
 +import AccountContext
++import AlertUI
 +import Display
 +import ItemListUI
++import LegacyMediaPickerUI
 +import SwiftSignalKit
 +import TelegramPresentationData
 +import TelegramUIPreferences
@@ -394,6 +396,17 @@ index 00000000..68ebbb07
 +    case native(ChatModsMessagePlugin)
 +    case ported(ChatModsPortedPlugin)
 +    case python(ChatModsPythonPlugin)
++
++    var stableId: String {
++        switch self {
++        case let .native(plugin):
++            return "native.\(plugin.rawValue)"
++        case let .ported(plugin):
++            return "ported.\(plugin.rawValue)"
++        case let .python(plugin):
++            return "python.\(plugin.id.lowercased())"
++        }
++    }
 +
 +    var isEnabled: Bool {
 +        switch self {
@@ -440,39 +453,83 @@ index 00000000..68ebbb07
 +    }
 +}
 +
++private struct ChatModsPluginRow: Equatable {
++    let plugin: ChatModsPluginChoice
++    let enabled: Bool
++    let imported: Bool
++
++    static func current() -> [ChatModsPluginRow] {
++        let importedIDs = Set(ChatModsPythonPlugin.imported().map(\.id))
++        let builtIn = ChatModsMessagePlugin.allCases.map(ChatModsPluginChoice.native)
++            + ChatModsPortedPlugin.allCases.map(ChatModsPluginChoice.ported)
++        return builtIn.map { ChatModsPluginRow(plugin: $0, enabled: $0.isEnabled, imported: false) }
++            + ChatModsPythonPlugin.installed.map { ChatModsPluginRow(plugin: .python($0), enabled: $0.isEnabled, imported: importedIDs.contains($0.id)) }
++    }
++}
++
++private struct ChatModsPluginArguments {
++    let update: (ChatModsPluginChoice, Bool) -> Void
++    let importFile: () -> Void
++    let details: (ChatModsPythonPlugin) -> Void
++}
++
 +private enum ChatModsPluginsEntry: ItemListNodeEntry {
-+    case plugin(Int32, ChatModsPluginChoice, String, String?, Bool)
++    case importFile(String)
++    case plugin(Int, ChatModsPluginRow, title: String, details: String?)
 +    case attribution(String)
 +
 +    var section: ItemListSectionId {
 +        switch self {
-+        case .plugin:
++        case .importFile:
 +            return 0
-+        case .attribution:
++        case .plugin:
 +            return 1
++        case .attribution:
++            return 2
 +        }
 +    }
 +
-+    var stableId: Int32 {
++    var stableId: String {
 +        switch self {
-+        case let .plugin(index, _, _, _, _):
++        case .importFile:
++            return "import"
++        case let .plugin(_, row, _, _):
++            return row.plugin.stableId
++        case .attribution:
++            return "attribution"
++        }
++    }
++
++    private var order: Int {
++        switch self {
++        case .importFile:
++            return -1
++        case let .plugin(index, _, _, _):
 +            return index
 +        case .attribution:
-+            return Int32.max
++            return Int.max
 +        }
 +    }
 +
 +    static func < (lhs: ChatModsPluginsEntry, rhs: ChatModsPluginsEntry) -> Bool {
-+        return lhs.stableId < rhs.stableId
++        return lhs.order < rhs.order
 +    }
 +
 +    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
++        let arguments = arguments as! ChatModsPluginArguments
 +        switch self {
-+        case let .plugin(_, plugin, title, details, enabled):
-+            let update = arguments as! (ChatModsPluginChoice, Bool) -> Void
-+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, text: details, value: enabled, sectionId: self.section, style: .blocks, updated: { enabled in
-+                update(plugin, enabled)
-+            })
++        case let .importFile(title):
++            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: arguments.importFile)
++        case let .plugin(_, row, title, details):
++            let showDetails: (() -> Void)?
++            if row.imported, case let .python(plugin) = row.plugin {
++                showDetails = { arguments.details(plugin) }
++            } else {
++                showDetails = nil
++            }
++            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, text: details, value: row.enabled, sectionId: self.section, style: .blocks, updated: { enabled in
++                arguments.update(row.plugin, enabled)
++            }, action: showDetails)
 +        case let .attribution(title):
 +            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: "", labelStyle: .text, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
 +                if let url = URL(string: "https://github.com/exteraSquad/exteraGram") {
@@ -484,30 +541,77 @@ index 00000000..68ebbb07
 +}
 +
 +func chatModsPluginsController(context: AccountContext) -> ViewController {
-+    let plugins = ChatModsMessagePlugin.allCases.map(ChatModsPluginChoice.native)
-+        + ChatModsPortedPlugin.allCases.map(ChatModsPluginChoice.ported)
-+        + ChatModsPythonPlugin.installed.map(ChatModsPluginChoice.python)
-+    let enabledPlugins = ValuePromise(Set(plugins.filter { $0.isEnabled }), ignoreRepeated: true)
-+    let update: (ChatModsPluginChoice, Bool) -> Void = { plugin, enabled in
-+        plugin.setEnabled(enabled)
-+        enabledPlugins.set(Set(plugins.filter { $0.isEnabled }))
-+    }
++    let pluginRows = ValuePromise(ChatModsPluginRow.current(), ignoreRepeated: true)
++    var present: ((ViewController) -> Void)?
 +
-+    let signal = combineLatest(context.sharedContext.presentationData, enabledPlugins.get())
-+    |> map { presentationData, enabled -> (ItemListControllerState, (ItemListNodeState, Any)) in
++    let arguments = ChatModsPluginArguments(update: { plugin, enabled in
++        plugin.setEnabled(enabled)
++        pluginRows.set(ChatModsPluginRow.current())
++    }, importFile: {
++        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
++        let strings = presentationData.strings
++        let isRussian = strings.baseLanguageCode == "ru"
++        present?(legacyICloudFilePicker(theme: presentationData.theme, mode: .import, completion: { urls in
++            guard let url = urls.first else {
++                return
++            }
++
++            let feedback: String
++            do {
++                guard url.pathExtension.lowercased() == "chatmods-plugin" else {
++                    throw ChatModsPythonPlugin.PackageError.invalid
++                }
++                let file = try FileHandle(forReadingFrom: url)
++                defer { try? file.close() }
++                let data = try file.read(upToCount: ChatModsPythonPlugin.maxPackageSize + 1) ?? Data()
++                let plugin = try ChatModsPythonPlugin.install(package: data)
++                pluginRows.set(ChatModsPluginRow.current())
++                feedback = isRussian ? "«\(plugin.name)» добавлен. Включите его переключателем." : "\(plugin.name) was imported. Turn it on with the switch."
++            } catch ChatModsPythonPlugin.PackageError.reservedID {
++                feedback = isRussian ? "Этот ID занят встроенным плагином." : "A bundled plugin already uses this ID."
++            } catch ChatModsPythonPlugin.PackageError.unsupportedVersion {
++                feedback = isRussian ? "Эта версия файла плагина пока не поддерживается." : "This plugin file version is unsupported."
++            } catch ChatModsPythonPlugin.PackageError.tooManyPlugins {
++                feedback = isRussian ? "Удалите один из загруженных плагинов и повторите импорт." : "Remove an imported plugin and try again."
++            } catch {
++                feedback = isRussian ? "Выберите совместимый файл .chatmods-plugin." : "Select a valid .chatmods-plugin file."
++            }
++            Queue.mainQueue().after(0.35) {
++                present?(textAlertController(context: context, title: nil, text: feedback, actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})]))
++            }
++        }))
++    }, details: { plugin in
++        let strings = context.sharedContext.currentPresentationData.with { $0.strings }
++        let details = [plugin.author, plugin.description].filter { !$0.isEmpty }.joined(separator: "\n\n")
++        present?(textAlertController(context: context, title: plugin.name, text: details.isEmpty ? plugin.id : details, actions: [
++            TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {}),
++            TextAlertAction(type: .destructiveAction, title: strings.Common_Delete, action: {
++                try? ChatModsPythonPlugin.removeImported(id: plugin.id)
++                pluginRows.set(ChatModsPluginRow.current())
++            }),
++        ]))
++    })
++
++    let signal = combineLatest(context.sharedContext.presentationData, pluginRows.get())
++    |> map { presentationData, rows -> (ItemListControllerState, (ItemListNodeState, Any)) in
 +        let languageCode = presentationData.strings.baseLanguageCode
 +        let isRussian = languageCode == "ru"
-+        var entries = plugins.enumerated().map { index, plugin in
-+            ChatModsPluginsEntry.plugin(Int32(index), plugin, plugin.title(languageCode: languageCode), plugin.details(languageCode: languageCode), enabled.contains(plugin))
++        var entries: [ChatModsPluginsEntry] = [.importFile(isRussian ? "Импортировать из «Файлов»" : "Import from Files")]
++        entries += rows.enumerated().map { index, row in
++            .plugin(index, row, title: row.plugin.title(languageCode: languageCode), details: row.plugin.details(languageCode: languageCode))
 +        }
 +        entries.append(.attribution(isRussian ? "На основе exteraGram" : "Based on exteraGram"))
 +
 +        let presentation = ItemListPresentationData(presentationData)
 +        let controllerState = ItemListControllerState(presentationData: presentation, title: .text(isRussian ? "Плагины" : "Plugins"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
 +        let listState = ItemListNodeState(presentationData: presentation, entries: entries, style: .blocks, animateChanges: false)
-+        return (controllerState, (listState, update))
++        return (controllerState, (listState, arguments))
 +    }
-+    return ItemListController(context: context, state: signal)
++    let controller = ItemListController(context: context, state: signal)
++    present = { [weak controller] child in
++        controller?.present(child, in: .window(.root))
++    }
++    return controller
 +}
 diff --git a/submodules/TelegramPresentationData/Sources/PresentationData.swift b/submodules/TelegramPresentationData/Sources/PresentationData.swift
 index 48fb69ed..17164480 100644
@@ -1613,10 +1717,10 @@ index 00000000..69da88ef
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsPythonPlugin.swift b/submodules/TelegramUIPreferences/Sources/ChatModsPythonPlugin.swift
 new file mode 100644
-index 00000000..c3e1a341
+index 00000000..ec94f324
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsPythonPlugin.swift
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,171 @@
 +import Foundation
 +
 +public struct ChatModsPythonPlugin: Codable, Hashable {
@@ -1675,12 +1779,106 @@ index 00000000..c3e1a341
 +    public let description: String
 +    public let menuItems: [MenuItem]
 +
-+    public static let installed: [ChatModsPythonPlugin] = {
++    public enum PackageError: Error, Equatable {
++        case invalid
++        case unsupportedVersion
++        case reservedID
++        case tooManyPlugins
++    }
++
++    private struct Package: Decodable {
++        let version: Int
++        let plugin: ChatModsPythonPlugin
++    }
++
++    public static let maxPackageSize = 32 * 1024
++    private static let installedKey = "ChatMods.importedPlugins.v1"
++    private static let maxImportedPlugins = 24
++    private static let bundled: [ChatModsPythonPlugin] = {
 +        guard let data = Data(base64Encoded: ChatModsPythonPluginCatalog.encoded) else {
 +            return []
 +        }
-+        return (try? JSONDecoder().decode([ChatModsPythonPlugin].self, from: data)) ?? []
++        return ((try? JSONDecoder().decode([ChatModsPythonPlugin].self, from: data)) ?? []).filter(\.isValid)
 +    }()
++
++    public static var installed: [ChatModsPythonPlugin] {
++        return self.bundled + self.imported()
++    }
++
++    public static func imported(preferences: UserDefaults = .standard) -> [ChatModsPythonPlugin] {
++        guard let data = preferences.data(forKey: self.installedKey) else {
++            return []
++        }
++        return ((try? JSONDecoder().decode([ChatModsPythonPlugin].self, from: data)) ?? []).filter(\.isValid)
++    }
++
++    @discardableResult
++    public static func install(package data: Data, preferences: UserDefaults = .standard) throws -> ChatModsPythonPlugin {
++        guard !data.isEmpty, data.count <= self.maxPackageSize,
++              let package = try? JSONDecoder().decode(Package.self, from: data) else {
++            throw PackageError.invalid
++        }
++        guard package.version == 1 else {
++            throw PackageError.unsupportedVersion
++        }
++        let plugin = package.plugin
++        guard plugin.isValid else {
++            throw PackageError.invalid
++        }
++
++        let id = plugin.id.lowercased()
++        guard !self.bundled.contains(where: { $0.id.lowercased() == id }),
++              !ChatModsPortedPlugin.allCases.contains(where: { $0.rawValue.lowercased() == id }) else {
++            throw PackageError.reservedID
++        }
++        var plugins = self.imported(preferences: preferences)
++        let previousKey: String?
++        if let index = plugins.firstIndex(where: { $0.id.lowercased() == id }) {
++            previousKey = plugins[index].preferenceKey
++            plugins[index] = plugin
++        } else {
++            guard plugins.count < self.maxImportedPlugins else {
++                throw PackageError.tooManyPlugins
++            }
++            previousKey = nil
++            plugins.append(plugin)
++        }
++        let catalog = try JSONEncoder().encode(plugins)
++        if let previousKey {
++            preferences.removeObject(forKey: previousKey)
++        }
++        preferences.set(false, forKey: plugin.preferenceKey)
++        preferences.set(catalog, forKey: self.installedKey)
++        return plugin
++    }
++
++    public static func removeImported(id: String, preferences: UserDefaults = .standard) throws {
++        var plugins = self.imported(preferences: preferences)
++        guard let index = plugins.firstIndex(where: { $0.id == id }) else {
++            return
++        }
++        let removed = plugins.remove(at: index)
++        preferences.set(try JSONEncoder().encode(plugins), forKey: self.installedKey)
++        preferences.removeObject(forKey: removed.preferenceKey)
++    }
++
++    private var isValid: Bool {
++        guard self.id.range(of: "^[A-Za-z][A-Za-z0-9_-]{1,63}$", options: .regularExpression) == (self.id.startIndex..<self.id.endIndex),
++              Self.isValidTitle(self.name), self.author.count <= 80, self.description.count <= 800,
++              (1...8).contains(self.menuItems.count),
++              Set(self.menuItems.map(\.title)).count == self.menuItems.count else {
++            return false
++        }
++        return self.menuItems.allSatisfy {
++            Self.isValidTitle($0.title) && $0.prefix.count <= 80 && $0.suffix.count <= 80 && $0.transforms.count <= 3
++        }
++    }
++
++    private static func isValidTitle(_ value: String) -> Bool {
++        return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
++            && value.count <= 80
++            && !value.contains(where: \.isNewline)
++    }
 +
 +    private var preferenceKey: String {
 +        return "ChatMods.pythonPlugins.\(self.id).enabled"

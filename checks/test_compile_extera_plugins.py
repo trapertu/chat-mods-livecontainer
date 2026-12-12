@@ -92,6 +92,15 @@ class CompileExteraPluginsTests(unittest.TestCase):
             self.assertIn("utm_source", rules)
             self.assertIn("si@*.youtube.com", rules)
 
+    def test_create_installable_package_from_original_source(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "copy-id.chatmods-plugin"
+            original = ROOT / "plugins" / "copy_message_id.py"
+            compiler.main(["compile", "--package", str(original), str(path)])
+            package = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(package["version"], 1)
+            self.assertEqual(package["plugin"], compiler.compile_plugin(original))
+
     def test_extract_real_clear_urls_rules_without_execution(self):
         source = ROOT / "plugins" / "ports" / "clearURLs.plugin"
         original_rules = compiler.clear_urls_rules(source)
