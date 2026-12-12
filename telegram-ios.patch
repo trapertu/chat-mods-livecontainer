@@ -1085,7 +1085,7 @@ index 939eafa5..65e74abd 100644
      case stickers
      case premium
 diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift
-index d0857f9b..c34bed21 100644
+index d0857f9b..9c700d80 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift
 +++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift
 @@ -15,6 +15,7 @@ import AlertComponent
@@ -1100,8 +1100,8 @@ index d0857f9b..c34bed21 100644
                  guard let strongSelf = self else {
                      return .single(items)
                  }
-+                if data.threadData == nil, let linkKit = chatModsLinkKitMenuItem(context: strongSelf.context, peer: chatPeer, present: { [weak controller] child in
-+                    controller?.present(child, in: .window(.root))
++                if data.threadData == nil, let linkKit = chatModsLinkKitMenuItem(context: strongSelf.context, peer: chatPeer, present: { [weak node = strongSelf] child in
++                    node?.controller?.present(child, in: .window(.root))
 +                }) {
 +                    items.append(linkKit)
 +                }
