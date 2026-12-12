@@ -16,6 +16,14 @@ ChatModsAppearanceOption.hideGreetingSticker.setEnabled(!originalAppearance)
 precondition(ChatModsAppearanceOption.hideGreetingSticker.isEnabled == !originalAppearance)
 ChatModsAppearanceOption.hideGreetingSticker.setEnabled(originalAppearance)
 
+precondition(ChatModsFolderBadgeMode.all.count(total: 9, unmuted: 4) == 9)
+precondition(ChatModsFolderBadgeMode.unmuted.count(total: 9, unmuted: 4) == 4)
+precondition(ChatModsFolderBadgeMode.hidden.count(total: 9, unmuted: 4) == 0)
+precondition(ChatModsFolderBadgeMode.unmuted.count(total: 3, unmuted: -1) == 0)
+precondition(ChatModsChatListTitleMode.username.resolved(standard: "Chats", username: "test", accountName: "Tester", folder: nil) == "@test")
+precondition(ChatModsChatListTitleMode.accountName.resolved(standard: "Chats", username: nil, accountName: " ", folder: nil) == "Chats")
+precondition(ChatModsChatListTitleMode.folder.resolved(standard: "Chats", username: nil, accountName: nil, folder: "Work") == "Work")
+
 let imported = ChatModsPythonPlugin.installed.first { $0.id == "chatmods_copy_message_id" }
 let copyID = imported?.menuItems.first
 precondition(copyID?.title == "Copy Message ID")
