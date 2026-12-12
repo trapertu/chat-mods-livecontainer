@@ -337,6 +337,91 @@ index 00000000..33a6e17c
 +        })
 +    }))
 +}
+diff --git a/submodules/SettingsUI/Sources/ChatModsCommandSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsCommandSettingsController.swift
+new file mode 100644
+index 00000000..56f731a0
+--- /dev/null
++++ b/submodules/SettingsUI/Sources/ChatModsCommandSettingsController.swift
+@@ -0,0 +1,79 @@
++import Foundation
++import AccountContext
++import Display
++import ItemListUI
++import SwiftSignalKit
++import TelegramPresentationData
++import TelegramUIPreferences
++
++private struct ChatModsCommandSettingsArguments {
++    let update: (String) -> Void
++    let save: (String) -> Void
++}
++
++private enum ChatModsCommandSettingsEntry: ItemListNodeEntry {
++    case template(value: String, placeholder: String)
++    case help(String)
++
++    var section: ItemListSectionId {
++        return 0
++    }
++
++    var stableId: Int32 {
++        switch self {
++        case .template:
++            return 0
++        case .help:
++            return 1
++        }
++    }
++
++    static func < (lhs: ChatModsCommandSettingsEntry, rhs: ChatModsCommandSettingsEntry) -> Bool {
++        return lhs.stableId < rhs.stableId
++    }
++
++    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
++        let arguments = arguments as! ChatModsCommandSettingsArguments
++        switch self {
++        case let .template(value, placeholder):
++            return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(string: ""), text: value, placeholder: placeholder, type: .regular(capitalization: false, autocorrection: false), returnKeyType: .done, maxLength: 160, sectionId: self.section, textUpdated: arguments.update, action: {
++                arguments.save(value)
++            })
++        case let .help(text):
++            return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
++        }
++    }
++}
++
++func chatModsCommandSettingsController(context: AccountContext, plugin: ChatModsPythonPlugin, command: ChatModsPythonPlugin.Command) -> ViewController {
++    let template = ValuePromise(plugin.commandTemplate ?? command.template, ignoreRepeated: true)
++    var pop: (() -> Void)?
++    let arguments = ChatModsCommandSettingsArguments(update: { value in
++        template.set(value)
++    }, save: { value in
++        guard ChatModsPythonPlugin.Command.isValidTemplate(value) else {
++            return
++        }
++        plugin.setCommandTemplate(value)
++        pop?()
++    })
++    let signal = combineLatest(context.sharedContext.presentationData, template.get())
++    |> map { presentation, value -> (ItemListControllerState, (ItemListNodeState, Any)) in
++        let strings = presentation.strings
++        let isRussian = strings.baseLanguageCode == "ru"
++        let help = isRussian ? "Вставьте {name} в то место, где должен появиться текст после команды \(command.trigger)." : "Put {name} where the text after \(command.trigger) should appear."
++        let itemPresentation = ItemListPresentationData(presentation)
++        let done = ItemListNavigationButton(content: .text(strings.Common_Done), style: .bold, enabled: ChatModsPythonPlugin.Command.isValidTemplate(value), action: {
++            arguments.save(value)
++        })
++        let controllerState = ItemListControllerState(presentationData: itemPresentation, title: .text(command.settingTitle), leftNavigationButton: nil, rightNavigationButton: done, backNavigationButton: ItemListBackButton(title: strings.Common_Back))
++        let entries: [ChatModsCommandSettingsEntry] = [.template(value: value, placeholder: command.template), .help(help)]
++        let listState = ItemListNodeState(presentationData: itemPresentation, entries: entries, style: .blocks, animateChanges: false)
++        return (controllerState, (listState, arguments))
++    }
++    let controller = ItemListController(context: context, state: signal)
++    pop = { [weak controller] in
++        let _ = controller?.navigationController?.popViewController(animated: true)
++    }
++    return controller
++}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
 index 00000000..1ce93772
@@ -446,10 +531,10 @@ index 00000000..1ce93772
 +}
 diff --git a/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift b/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift
 new file mode 100644
-index 00000000..6a108dbb
+index 00000000..d07cdc59
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift
-@@ -0,0 +1,232 @@
+@@ -0,0 +1,245 @@
 +import UIKit
 +import AccountContext
 +import AlertUI
@@ -539,7 +624,7 @@ index 00000000..6a108dbb
 +private struct ChatModsPluginArguments {
 +    let update: (ChatModsPluginChoice, Bool) -> Void
 +    let importFile: () -> Void
-+    let details: (ChatModsPythonPlugin) -> Void
++    let details: (ChatModsPythonPlugin, Bool) -> Void
 +}
 +
 +private enum ChatModsPluginsEntry: ItemListNodeEntry {
@@ -591,8 +676,8 @@ index 00000000..6a108dbb
 +            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: arguments.importFile)
 +        case let .plugin(_, row, title, details):
 +            let showDetails: (() -> Void)?
-+            if row.imported, case let .python(plugin) = row.plugin {
-+                showDetails = { arguments.details(plugin) }
++            if case let .python(plugin) = row.plugin, row.imported || plugin.command != nil {
++                showDetails = { arguments.details(plugin, row.imported) }
 +            } else {
 +                showDetails = nil
 +            }
@@ -612,6 +697,7 @@ index 00000000..6a108dbb
 +func chatModsPluginsController(context: AccountContext) -> ViewController {
 +    let pluginRows = ValuePromise(ChatModsPluginRow.current(), ignoreRepeated: true)
 +    var present: ((ViewController) -> Void)?
++    var push: ((ViewController) -> Void)?
 +
 +    let arguments = ChatModsPluginArguments(update: { plugin, enabled in
 +        plugin.setEnabled(enabled)
@@ -649,16 +735,25 @@ index 00000000..6a108dbb
 +                present?(textAlertController(context: context, title: nil, text: feedback, actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})]))
 +            }
 +        }))
-+    }, details: { plugin in
++    }, details: { plugin, imported in
 +        let strings = context.sharedContext.currentPresentationData.with { $0.strings }
 +        let details = [plugin.author, plugin.description].filter { !$0.isEmpty }.joined(separator: "\n\n")
-+        present?(textAlertController(context: context, title: plugin.name, text: details.isEmpty ? plugin.id : details, actions: [
-+            TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {}),
-+            TextAlertAction(type: .destructiveAction, title: strings.Common_Delete, action: {
++        var actions: [TextAlertAction] = []
++        if let command = plugin.command {
++            actions.append(TextAlertAction(type: .genericAction, title: command.settingTitle, action: {
++                Queue.mainQueue().after(0.25) {
++                    push?(chatModsCommandSettingsController(context: context, plugin: plugin, command: command))
++                }
++            }))
++        }
++        if imported {
++            actions.append(TextAlertAction(type: .destructiveAction, title: strings.Common_Delete, action: {
 +                try? ChatModsPythonPlugin.removeImported(id: plugin.id)
 +                pluginRows.set(ChatModsPluginRow.current())
-+            }),
-+        ]))
++            }))
++        }
++        actions.append(TextAlertAction(type: .defaultAction, title: strings.Common_Cancel, action: {}))
++        present?(textAlertController(context: context, title: plugin.name, text: details.isEmpty ? plugin.id : details, actions: actions, actionLayout: .vertical))
 +    })
 +
 +    let signal = combineLatest(context.sharedContext.presentationData, pluginRows.get())
@@ -679,6 +774,9 @@ index 00000000..6a108dbb
 +    let controller = ItemListController(context: context, state: signal)
 +    present = { [weak controller] child in
 +        controller?.present(child, in: .window(.root))
++    }
++    push = { [weak controller] child in
++        (controller?.navigationController as? NavigationController)?.pushViewController(child)
 +    }
 +    return controller
 +}
@@ -1466,7 +1564,7 @@ index 00000000..54fc7bb5
 +    }
 +}
 diff --git a/submodules/TelegramUI/Sources/ChatControllerNode.swift b/submodules/TelegramUI/Sources/ChatControllerNode.swift
-index ea9b3ab6..0b7d07c4 100644
+index ea9b3ab6..68ccff40 100644
 --- a/submodules/TelegramUI/Sources/ChatControllerNode.swift
 +++ b/submodules/TelegramUI/Sources/ChatControllerNode.swift
 @@ -5543,10 +5543,34 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
@@ -1505,22 +1603,52 @@ index ea9b3ab6..0b7d07c4 100644
          self.historyNode.justSentTextMessage = true
          
          if let richTextInputNode = textInputPanelNode.richTextInputNode, richTextInputNode.isInputFirstResponder {
-@@ -5647,6 +5671,32 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+@@ -5647,6 +5671,62 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                  content: composeContent,
                  isNewMessage: effectivePresentationInterfaceState.interfaceState.editMessage == nil,
                  sendWithoutFormatting: sendWithoutFormatting) == .rich
 +
 +            var inputTextToSend = effectiveInputText
 +            var cleanedURLs: Set<String> = []
-+            if ChatModsPortedPlugin.clearURLs.isEnabled, isNewMessage, !isSecretChat, !sendAsRichMessage, !asTextFile,
-+               effectivePresentationInterfaceState.chatLocation.peerId != nil,
-+               effectivePresentationInterfaceState.interfaceState.postSuggestionState == nil {
-+                let edits = ChatModsClearURLs.edits(in: effectiveInputText.string)
++            let canUseTextPlugins = isNewMessage && !isSecretChat && !sendAsRichMessage && !asTextFile
++                && effectivePresentationInterfaceState.chatLocation.peerId != nil
++                && effectivePresentationInterfaceState.interfaceState.postSuggestionState == nil
++            if canUseTextPlugins, let command = ChatModsPythonPlugin.commandResult(for: inputTextToSend.string) {
++                var hasFormatting = false
++                inputTextToSend.enumerateAttributes(in: NSRange(location: 0, length: inputTextToSend.length), options: []) { attributes, _, stop in
++                    if ChatTextInputAttributes.allAttributes.contains(where: { attributes[$0] != nil }) {
++                        hasFormatting = true
++                        stop.pointee = true
++                    }
++                }
++                if !hasFormatting {
++                    switch command.result {
++                    case let .send(text):
++                        inputTextToSend = NSAttributedString(string: text)
++                    case .usage, .tooLong:
++                        if let controller = self.controller {
++                            let strings = controller.presentationData.strings
++                            let text: String
++                            if case let .usage(usage) = command.result {
++                                text = usage
++                            } else {
++                                text = strings.baseLanguageCode == "ru" ? "Результат команды длиннее 4096 символов." : "The command result is longer than 4096 characters."
++                            }
++                            controller.present(textAlertController(context: self.context, title: command.plugin.name, text: text, actions: [
++                                TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})
++                            ]), in: .window(.root))
++                        }
++                        return
++                    }
++                }
++            }
++            if canUseTextPlugins && ChatModsPortedPlugin.clearURLs.isEnabled {
++                let edits = ChatModsClearURLs.edits(in: inputTextToSend.string)
 +                if !edits.isEmpty {
-+                    let updatedText = NSMutableAttributedString(attributedString: effectiveInputText)
++                    let updatedText = NSMutableAttributedString(attributedString: inputTextToSend)
 +                    for edit in edits.reversed() {
 +                        var run = NSRange(location: 0, length: 0)
-+                        let attributes = effectiveInputText.attributes(at: edit.range.location, effectiveRange: &run)
++                        let attributes = inputTextToSend.attributes(at: edit.range.location, effectiveRange: &run)
 +                        guard NSIntersectionRange(run, edit.range) == edit.range,
 +                              attributes[ChatTextInputAttributes.textUrl] == nil,
 +                              attributes[ChatTextInputAttributes.monospace] == nil else {
@@ -1538,7 +1666,7 @@ index ea9b3ab6..0b7d07c4 100644
              
              var inlineStickers: [MediaId: Media] = [:]
              var firstLockedPremiumEmoji: TelegramMediaFile?
-@@ -5764,17 +5814,37 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+@@ -5764,17 +5844,37 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
              
              let trimmedInputText = effectiveInputText.string.trimmingCharacters(in: .whitespacesAndNewlines)
              let peerId = effectivePresentationInterfaceState.chatLocation.peerId
@@ -1582,7 +1710,7 @@ index ea9b3ab6..0b7d07c4 100644
                  }
                  mediaReference = webpage.flatMap(AnyMediaReference.standalone)
                  
-@@ -5796,8 +5866,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+@@ -5796,8 +5896,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                      var attributes: [MessageAttribute] = [RichTextMessageAttribute(instantPage: instantPage(from: composeContent), fullInstantPage: nil)]
  
                      // url-preview attribute parity (duplicated, not shared, to keep the text loop byte-identical)
@@ -1593,7 +1721,7 @@ index ea9b3ab6..0b7d07c4 100644
                              attributes.append(OutgoingContentInfoMessageAttribute(flags: [.disableLinkPreviews]))
                          } else {
                              attributes.append(WebpagePreviewMessageAttribute(leadingPreview: !urlPreview.positionBelowText, forceLargeMedia: urlPreview.largeMedia, isManuallyAdded: true, isSafe: false))
-@@ -5825,7 +5895,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+@@ -5825,7 +5925,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                      }
                      // Markdown conversion, trim, the 4096 split and each piece's entities:
                      // `chatComposerTextMessages` (TextFormat), shared with the composer harness's send-path oracle.
@@ -1602,7 +1730,7 @@ index ea9b3ab6..0b7d07c4 100644
                      for (text, entities) in textMessages.pieces {
                          do {
                              var attributes: [MessageAttribute] = []
-@@ -5833,8 +5903,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+@@ -5833,8 +5933,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                                  attributes.append(TextEntitiesMessageAttribute(entities: entities))
                              }
                              
@@ -2076,13 +2204,54 @@ index 00000000..b2db05e1
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsPythonPlugin.swift b/submodules/TelegramUIPreferences/Sources/ChatModsPythonPlugin.swift
 new file mode 100644
-index 00000000..ec94f324
+index 00000000..67b83f31
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsPythonPlugin.swift
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,249 @@
 +import Foundation
 +
 +public struct ChatModsPythonPlugin: Codable, Hashable {
++    public struct Command: Codable, Hashable {
++        public enum Result: Equatable {
++            case send(String)
++            case usage(String)
++            case tooLong
++        }
++
++        public let trigger: String
++        public let template: String
++        public let usage: String
++        public let settingTitle: String
++
++        fileprivate var isValid: Bool {
++            return self.trigger.range(of: #"^\.[A-Za-z][A-Za-z0-9_]{0,29}$"#, options: .regularExpression) == (self.trigger.startIndex..<self.trigger.endIndex)
++                && Self.isValidTemplate(self.template) && !self.usage.isEmpty && self.usage.count <= 160
++                && ChatModsPythonPlugin.isValidTitle(self.settingTitle)
++        }
++
++        public static func isValidTemplate(_ value: String) -> Bool {
++            guard !value.isEmpty, value.count <= 160, !value.contains(where: \.isNewline) else {
++                return false
++            }
++            let parts = value.components(separatedBy: "{name}")
++            return parts.count == 2 && !parts.contains { $0.contains("{") || $0.contains("}") }
++        }
++
++        public func result(for input: String, template: String) -> Result? {
++            let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
++            let prefix = text.prefix { !$0.isWhitespace }
++            guard String(prefix) == self.trigger else {
++                return nil
++            }
++            let argument = text.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
++            guard !argument.isEmpty else {
++                return .usage(self.usage)
++            }
++            let output = template.replacingOccurrences(of: "{name}", with: argument)
++            return output.utf16.count <= 4096 ? .send(output) : .tooLong
++        }
++    }
++
 +    public struct MenuItem: Codable, Hashable {
 +        public enum Operation: String, Codable {
 +            case copy
@@ -2137,6 +2306,7 @@ index 00000000..ec94f324
 +    public let author: String
 +    public let description: String
 +    public let menuItems: [MenuItem]
++    public let command: Command?
 +
 +    public enum PackageError: Error, Equatable {
 +        case invalid
@@ -2219,12 +2389,15 @@ index 00000000..ec94f324
 +        let removed = plugins.remove(at: index)
 +        preferences.set(try JSONEncoder().encode(plugins), forKey: self.installedKey)
 +        preferences.removeObject(forKey: removed.preferenceKey)
++        preferences.removeObject(forKey: removed.commandTemplateKey)
 +    }
 +
 +    private var isValid: Bool {
 +        guard self.id.range(of: "^[A-Za-z][A-Za-z0-9_-]{1,63}$", options: .regularExpression) == (self.id.startIndex..<self.id.endIndex),
 +              Self.isValidTitle(self.name), self.author.count <= 80, self.description.count <= 800,
-+              (1...8).contains(self.menuItems.count),
++              self.menuItems.count <= 8,
++              !self.menuItems.isEmpty || self.command != nil,
++              self.command?.isValid != false,
 +              Set(self.menuItems.map(\.title)).count == self.menuItems.count else {
 +            return false
 +        }
@@ -2241,6 +2414,39 @@ index 00000000..ec94f324
 +
 +    private var preferenceKey: String {
 +        return "ChatMods.pythonPlugins.\(self.id).enabled"
++    }
++
++    private var commandTemplateKey: String {
++        return "ChatMods.pythonPlugins.\(self.id.lowercased()).template"
++    }
++
++    public var commandTemplate: String? {
++        guard let command = self.command else {
++            return nil
++        }
++        if let value = UserDefaults.standard.string(forKey: self.commandTemplateKey), Command.isValidTemplate(value) {
++            return value
++        }
++        return command.template
++    }
++
++    public func setCommandTemplate(_ template: String) {
++        guard self.command != nil, Command.isValidTemplate(template) else {
++            return
++        }
++        UserDefaults.standard.set(template, forKey: self.commandTemplateKey)
++    }
++
++    public static func commandResult(for input: String) -> (plugin: ChatModsPythonPlugin, result: Command.Result)? {
++        guard input.first(where: { !$0.isWhitespace }) == "." else {
++            return nil
++        }
++        for plugin in self.installed where plugin.isEnabled {
++            if let command = plugin.command, let template = plugin.commandTemplate, let result = command.result(for: input, template: template) {
++                return (plugin, result)
++            }
++        }
++        return nil
 +    }
 +
 +    public var isEnabled: Bool {

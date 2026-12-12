@@ -11,6 +11,7 @@ spec = importlib.util.spec_from_file_location("plugin_compiler", ROOT / "scripts
 compiler = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(compiler)
 EXAMPLE = (ROOT / "plugins" / "copy_message_id.py").read_text(encoding="utf-8")
+COMMAND = (ROOT / "plugins" / "greeting_command.py").read_text(encoding="utf-8")
 
 
 class CompileExteraPluginsTests(unittest.TestCase):
@@ -100,6 +101,24 @@ class CompileExteraPluginsTests(unittest.TestCase):
             package = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(package["version"], 1)
             self.assertEqual(package["plugin"], compiler.compile_plugin(original))
+
+    def test_command_extracts_template_without_executing_the_hook(self):
+        plugin = self.compile_source(COMMAND, ".plugin")
+        self.assertEqual(plugin["menuItems"], [])
+        self.assertEqual(plugin["command"], {
+            "trigger": ".greet",
+            "template": "Good to see you, {name}!",
+            "usage": ".greet <name>",
+            "settingTitle": "Greeting Template",
+        })
+
+    def test_command_rejects_an_unsupported_side_effect_or_format_field(self):
+        for before, after in (
+            ('"Good to see you, {name}!"', '"Hello, {name.__class__}!"'),
+            ('greeting.format(name=name)', 'self.upload(name)'),
+        ):
+            with self.subTest(after=after), self.assertRaises(compiler.UnsupportedPlugin):
+                self.compile_source(COMMAND.replace(before, after))
 
     def test_extract_real_clear_urls_rules_without_execution(self):
         source = ROOT / "plugins" / "ports" / "clearURLs.plugin"

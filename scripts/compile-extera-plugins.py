@@ -27,7 +27,7 @@ def valid_title(text):
 
 
 def expression_is(node, source):
-    return ast.dump(node) == ast.dump(ast.parse(source, mode="eval").body)
+    return isinstance(node, ast.AST) and ast.dump(node) == ast.dump(ast.parse(source, mode="eval").body)
 
 
 def member_name(node, owner):
@@ -139,18 +139,129 @@ def parse_callback(method, imports):
     return {"operation": operation, **parse_message_value(call.args[0], message)}
 
 
+def binding(statement):
+    require(isinstance(statement, ast.Assign) and len(statement.targets) == 1
+            and isinstance(statement.targets[0], ast.Name), "Expected a local command variable")
+    return statement.targets[0].id, statement.value
+
+
+def command_return(statement, source):
+    require(isinstance(statement, ast.Return) and expression_is(statement.value, source), "Unsupported command return")
+
+
+def command_guard(statement):
+    require(isinstance(statement, ast.If) and not statement.orelse, "Expected a command guard")
+    return statement
+
+
+def lookup_template(node, constants):
+    if isinstance(node, ast.Name) and node.id in constants:
+        return constants[node.id]
+    return literal(node, str)
+
+
+def parse_command(method, settings, constants):
+    parameters = only_parameter_names(method)
+    body = without_docstring(method.body)
+    require(len(parameters) == 3 and parameters[0] == "self" and len(body) == 9, "Expected the SDK text command structure")
+    params = parameters[2]
+    modified = f"HookResult(strategy=HookStrategy.MODIFY, params={params})"
+
+    text_guard = command_guard(body[0])
+    require(expression_is(text_guard.test, f'not isinstance(getattr({params}, "message", None), str)')
+            and len(text_guard.body) == 1, "Expected a guard for non-text messages")
+    command_return(text_guard.body[0], "HookResult()")
+
+    raw, raw_value = binding(body[1])
+    require(expression_is(raw_value, f"{params}.message.strip()"), "Expected the outgoing message text")
+    prefix_guard = command_guard(body[2])
+    require(isinstance(prefix_guard.test, ast.UnaryOp) and isinstance(prefix_guard.test.op, ast.Not)
+            and isinstance(prefix_guard.test.operand, ast.Call) and len(prefix_guard.body) == 1,
+            "Expected a command prefix guard")
+    starts = prefix_guard.test.operand
+    require(expression_is(starts.func, f"{raw}.startswith") and len(starts.args) == 1 and not starts.keywords, "Expected a literal command prefix")
+    command = literal(starts.args[0], str)
+    require(re.fullmatch(r"\.[A-Za-z][A-Za-z0-9_]{0,29}", command), "Expected a dot command")
+    command_return(prefix_guard.body[0], "HookResult()")
+
+    parts, parts_value = binding(body[3])
+    argument, argument_value = binding(body[4])
+    require(expression_is(parts_value, f'{raw}.split(" ", 1)')
+            and expression_is(argument_value, f'{parts}[1].strip() if len({parts}) > 1 else ""'),
+            "Expected a command argument after the first space")
+
+    missing = command_guard(body[5])
+    require(expression_is(missing.test, f"not {argument}") and len(missing.body) == 2, "Expected command usage for an empty argument")
+    usage_statement = missing.body[0]
+    require(isinstance(usage_statement, ast.Assign) and len(usage_statement.targets) == 1
+            and member_name(usage_statement.targets[0], params) == "message", "Expected a usage string")
+    usage = literal(usage_statement.value, str)
+    command_return(missing.body[1], modified)
+
+    template_name, get_setting = binding(body[6])
+    require(isinstance(get_setting, ast.Call) and expression_is(get_setting.func, "self.get_setting")
+            and len(get_setting.args) == 2 and not get_setting.keywords, "Expected a template setting")
+    key = literal(get_setting.args[0], str)
+    template = lookup_template(get_setting.args[1], constants)
+    remaining = template.replace("{name}", "")
+    require(0 < len(usage) <= 160 and 0 < len(template) <= 160 and len(template.splitlines()) == 1 and template.count("{name}") == 1
+            and "{" not in remaining and "}" not in remaining, "Only {name} placeholders are supported")
+
+    render = body[7]
+    require(isinstance(render, ast.Try) and len(render.body) == 1 and len(render.handlers) == 1
+            and not (render.orelse or render.finalbody), "Expected a template render with fallback")
+    expected_render = ast.parse(f"{params}.message = {template_name}.format(name={argument})").body[0]
+    require(ast.dump(render.body[0]) == ast.dump(expected_render), "Expected formatting the template with the command argument")
+    handler = render.handlers[0]
+    require(expression_is(handler.type, "Exception") and len(handler.body) == 1, "Expected a simple template fallback")
+    fallback = handler.body[0]
+    require(isinstance(fallback, ast.Assign) and len(fallback.targets) == 1
+            and member_name(fallback.targets[0], params) == "message", "Expected a literal template fallback")
+    literal(fallback.value, str)
+    command_return(body[8], modified)
+
+    title = "Template"
+    if settings is not None:
+        rows = without_docstring(settings.body)
+        require(only_parameter_names(settings) == ["self"] and len(rows) == 1
+                and isinstance(rows[0], ast.Return) and isinstance(rows[0].value, ast.List),
+                "Expected a list of SDK settings rows")
+        input_fields = None
+        for row in rows[0].value.elts:
+            require(isinstance(row, ast.Call) and isinstance(row.func, ast.Name) and not row.args
+                    and row.func.id in {"Header", "Input", "Text"}, "Unsupported command settings row")
+            fields = {keyword.arg: keyword.value for keyword in row.keywords}
+            require(len(fields) == len(row.keywords), "Repeated command settings field")
+            if row.func.id == "Input":
+                require(input_fields is None and {"key", "text", "default"} <= fields.keys()
+                        and fields.keys() <= {"key", "text", "default", "icon", "subtext"}, "Expected one template input")
+                input_fields = fields
+                require(literal(fields["key"], str) == key and lookup_template(fields["default"], constants) == template,
+                        "Template settings must match the command")
+                title = literal(fields["text"], str).strip()
+            else:
+                require("text" in fields and fields.keys() <= {"text", "subtext", "icon"}, "Unsupported command settings text")
+            for field, value in fields.items():
+                if field != "default":
+                    literal(value, str)
+        require(input_fields is not None and valid_title(title), "Expected a named template field")
+    return {"trigger": command, "template": template, "usage": usage, "settingTitle": title}
+
+
 def compile_plugin(path):
     require(path.stat().st_size <= 64 * 1024, "Plugin source exceeds 64 KiB")
     module = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
     metadata = {}
+    constants = {}
     imports = set()
     plugin_class = None
     for statement in without_docstring(module.body):
         if isinstance(statement, ast.ImportFrom):
             allowed = {
                 "android_utils": {"copy_to_clipboard"},
-                "base_plugin": {"BasePlugin", "MenuItemData", "MenuItemType"},
+                "base_plugin": {"BasePlugin", "MenuItemData", "MenuItemType", "HookResult", "HookStrategy"},
                 "typing": {"Any", "Dict", "List", "Mapping", "Optional"},
+                "ui.settings": {"Header", "Input", "Text"},
             }
             require(statement.level == 0 and statement.module in allowed, "Unsupported import")
             for name in statement.names:
@@ -158,6 +269,9 @@ def compile_plugin(path):
                 imports.add((statement.module, name.name))
         elif isinstance(statement, ast.Assign) and len(statement.targets) == 1 and isinstance(statement.targets[0], ast.Name):
             key = statement.targets[0].id
+            if key == "DEFAULT_TEMPLATE" and key not in constants:
+                constants[key] = literal(statement.value, str)
+                continue
             allowed = {"__id__", "__name__", "__description__", "__author__", "__version__", "__icon__", "__min_version__", "__app_version__", "__sdk_version__", "__category__", "__requirements__"}
             require(key in allowed and key not in metadata, "Unsupported or repeated metadata")
             if key == "__requirements__":
@@ -175,7 +289,7 @@ def compile_plugin(path):
     plugin_id = metadata.get("__id__", "")
     name = metadata.get("__name__", "").strip()
     require(re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{1,63}", plugin_id) and valid_title(name), "Expected a valid plugin ID and name")
-    require({("base_plugin", name) for name in ("BasePlugin", "MenuItemData", "MenuItemType")} <= imports, "Expected imports from base_plugin")
+    require(("base_plugin", "BasePlugin") in imports, "Expected BasePlugin import")
     require(plugin_class is not None and len(plugin_class.bases) == 1 and expression_is(plugin_class.bases[0], "BasePlugin") and not (plugin_class.keywords or plugin_class.decorator_list), "Expected one undecorated BasePlugin class")
     body = without_docstring(plugin_class.body)
     for method in body:
@@ -183,22 +297,45 @@ def compile_plugin(path):
     methods = {method.name: method for method in body}
     require(len(methods) == len(body) and "on_plugin_load" in methods, "Expected one menu loader")
     loader = methods.pop("on_plugin_load")
-    registrations = without_docstring(loader.body)
-    require(only_parameter_names(loader) == ["self"] and 1 <= len(registrations) <= 8, "Expected one to eight menu registrations")
-    menus = [parse_menu(statement) for statement in registrations]
+    require(only_parameter_names(loader) == ["self"], "Expected an on_plugin_load method")
+    menus = []
+    command_registered = False
+    for statement in without_docstring(loader.body):
+        if isinstance(statement, ast.Expr) and expression_is(statement.value, "self.add_on_send_message_hook()"):
+            require(not command_registered, "Register the command hook once")
+            command_registered = True
+        elif isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call) and expression_is(statement.value.func, "self.logger.info"):
+            require(len(statement.value.args) == 1 and not statement.value.keywords, "Expected a literal load message")
+            literal(statement.value.args[0], str)
+        else:
+            menus.append(parse_menu(statement))
+
+    command = None
+    if command_registered:
+        require({("base_plugin", "HookResult"), ("base_plugin", "HookStrategy")} <= imports, "Expected command hook types")
+        require("on_send_message_hook" in methods, "Registered command hook is missing")
+        command = parse_command(methods.pop("on_send_message_hook"), methods.pop("create_settings", None), constants)
+    else:
+        require(not constants, "Template constants require a text command")
+    if menus:
+        require({("base_plugin", "MenuItemData"), ("base_plugin", "MenuItemType")} <= imports, "Expected menu item types")
+    require((menus or command is not None) and len(menus) <= 8, "Expected a supported command or up to eight menu items")
     require(len({title for title, _ in menus}) == len(menus), "Each menu item needs a different title")
     require({callback for _, callback in menus} == methods.keys(), "Only registered menu callbacks are supported")
     callbacks = {name: parse_callback(method, imports) for name, method in methods.items()}
     author = metadata.get("__author__", "").strip()
     description = metadata.get("__description__", "").strip()
     require(len(author) <= 80 and len(description) <= 800, "Plugin author or description is too long")
-    return {
+    result = {
         "id": plugin_id,
         "name": name,
         "author": author,
         "description": description,
         "menuItems": [{"title": title, **callbacks[callback]} for title, callback in menus],
     }
+    if command is not None:
+        result["command"] = command
+    return result
 
 
 def clear_urls_rules(path):

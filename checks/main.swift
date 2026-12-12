@@ -25,6 +25,12 @@ let showTextJSON = #"{"title":"Show","operation":"show","field":"messageText","p
 let showText = try JSONDecoder().decode(ChatModsPythonPlugin.MenuItem.self, from: Data(showTextJSON.utf8))
 precondition(showText.output(messageID: 42, messageText: "  Привет  ") == "[ПРИВЕТ]")
 precondition(showText.output(messageID: 42, messageText: nil) == nil)
+let greeting = ChatModsPythonPlugin.installed.first { $0.id == "chatmods_greeting_command" }!.command!
+precondition(greeting.result(for: ".greet Anna Maria", template: greeting.template) == .send("Good to see you, Anna Maria!"))
+precondition(greeting.result(for: ".greeted Anna", template: greeting.template) == nil)
+precondition(greeting.result(for: "  .greet  ", template: greeting.template) == .usage(".greet <name>"))
+precondition(greeting.result(for: ".greet " + String(repeating: "a", count: 4096), template: greeting.template) == .tooLong)
+precondition(!ChatModsPythonPlugin.Command.isValidTemplate("{name} {name}"))
 
 let pluginSuite = "ChatModsChecks.\(UUID().uuidString)"
 let pluginPreferences = UserDefaults(suiteName: pluginSuite)!
