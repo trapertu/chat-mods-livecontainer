@@ -54,6 +54,27 @@ do {
 try ChatModsPythonPlugin.removeImported(id: "imported-test", preferences: pluginPreferences)
 precondition(ChatModsPythonPlugin.imported(preferences: pluginPreferences).isEmpty)
 
+let originalURL = URL(fileURLWithPath: "plugins/copy_message_id.py")
+let originalSource = try String(contentsOf: originalURL, encoding: .utf8)
+let compiledSource = try ChatModsPythonSource.compile(Data(originalSource.utf8))
+precondition(compiledSource == imported)
+let fileSource = originalSource
+    .replacingOccurrences(of: "chatmods_copy_message_id", with: "direct-source-test")
+    .replacingOccurrences(of: "        if message:\n            copy_to_clipboard(str(message.getId()))", with: """
+            if not message:
+                return
+            self.logger.info(f"Text: {str(message.messageOwner.message).strip().upper()!s}.")
+    """)
+let sourcePlugin = try ChatModsPythonPlugin.install(source: Data(("\u{feff}" + fileSource).utf8), preferences: pluginPreferences)
+precondition(sourcePlugin.menuItems.first?.operation == .show)
+precondition(sourcePlugin.menuItems.first?.output(messageID: 73, messageText: "  Текст  ") == "Text: ТЕКСТ.")
+do {
+    let unsupported = fileSource.replacingOccurrences(of: "self.logger.info", with: "self.upload")
+    try ChatModsPythonPlugin.install(source: Data(unsupported.utf8), preferences: pluginPreferences)
+    preconditionFailure("An unknown action must not be imported")
+} catch ChatModsPythonSource.ParseError.unsupported {
+}
+
 precondition(ChatModsClearURLs.cleanedURL("https://example.com/a?utm_source=feed&id=1#part") == "https://example.com/a?id=1#part")
 precondition(ChatModsClearURLs.cleanedURL("https://m.youtube.com/watch?v=abc&si=ref&t=25") == "https://m.youtube.com/watch?v=abc&t=25")
 precondition(ChatModsClearURLs.cleanedURL("https://example.com/?si=useful") == nil)
