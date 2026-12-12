@@ -269,6 +269,74 @@ index 3f74df21..76911b1f 100644
              switch component.params {
              case let.sendMessage(sendMessage):
                  if !reminders {
+diff --git a/submodules/PeerInfoUI/Sources/ChatModsLinkKit.swift b/submodules/PeerInfoUI/Sources/ChatModsLinkKit.swift
+new file mode 100644
+index 00000000..33a6e17c
+--- /dev/null
++++ b/submodules/PeerInfoUI/Sources/ChatModsLinkKit.swift
+@@ -0,0 +1,62 @@
++import Foundation
++import UIKit
++import AccountContext
++import AppBundle
++import ContextUI
++import Display
++import LocalizedPeerData
++import PresentationDataUtils
++import SwiftSignalKit
++import TelegramCore
++import TelegramPresentationData
++import TelegramUIPreferences
++
++public func chatModsLinkKitMenuItem(context: AccountContext, peer: EnginePeer, present: @escaping (ViewController) -> Void) -> ContextMenuItem? {
++    guard ChatModsPortedPlugin.linkKit.isEnabled, peer.id.namespace != Namespaces.Peer.SecretChat else {
++        return nil
++    }
++    if case let .user(user) = peer, user.isDeleted {
++        return nil
++    }
++    return .action(ContextMenuActionItem(text: "TG LinkKit", icon: { theme in
++        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Link"), color: theme.contextMenu.primaryColor)
++    }, action: { menu, _ in
++        menu?.dismiss(completion: {
++            let presentation = context.sharedContext.currentPresentationData.with { $0 }
++            let strings = presentation.strings
++            let isRussian = strings.baseLanguageCode == "ru"
++            let displayTitle = peer.displayTitle(strings: strings, displayOrder: presentation.nameDisplayOrder)
++            let id = String(peer.id.id._internalGetInt64Value())
++            var actions: [TextAlertAction] = []
++            if let username = peer.addressName,
++               username.range(of: "^[A-Za-z0-9_]+$", options: .regularExpression) == (username.startIndex..<username.endIndex) {
++                let url = "https://t.me/\(username)"
++                let markdownTitle = displayTitle.reduce(into: "") { result, character in
++                    if "\\[]_*".contains(character) {
++                        result.append("\\")
++                    }
++                    result.append(character)
++                }
++                actions.append(TextAlertAction(type: .genericAction, title: isRussian ? "Копировать ссылку" : "Copy Link", action: {
++                    UIPasteboard.general.string = url
++                }))
++                actions.append(TextAlertAction(type: .genericAction, title: isRussian ? "Копировать упоминание" : "Copy Mention", action: {
++                    UIPasteboard.general.string = "@\(username)"
++                }))
++                actions.append(TextAlertAction(type: .genericAction, title: "Markdown", action: {
++                    UIPasteboard.general.string = "[\(markdownTitle)](\(url))"
++                }))
++                actions.append(TextAlertAction(type: .genericAction, title: isRussian ? "Показать QR-код" : "Show QR Code", action: {
++                    Queue.mainQueue().after(0.25) {
++                        present(context.sharedContext.makeChatQrCodeScreen(context: context, peer: peer, threadId: nil, temporary: false))
++                    }
++                }))
++            }
++            actions.append(TextAlertAction(type: .genericAction, title: isRussian ? "Копировать ID" : "Copy ID", action: {
++                UIPasteboard.general.string = id
++            }))
++            actions.append(TextAlertAction(type: .defaultAction, title: strings.Common_Cancel, action: {}))
++            present(textAlertController(context: context, title: "TG LinkKit", text: displayTitle, actions: actions, actionLayout: .vertical))
++        })
++    }))
++}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
 index 00000000..1ce93772
@@ -378,16 +446,17 @@ index 00000000..1ce93772
 +}
 diff --git a/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift b/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift
 new file mode 100644
-index 00000000..bf8a68f8
+index 00000000..6a108dbb
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,232 @@
 +import UIKit
 +import AccountContext
 +import AlertUI
 +import Display
 +import ItemListUI
 +import LegacyMediaPickerUI
++import PresentationDataUtils
 +import SwiftSignalKit
 +import TelegramPresentationData
 +import TelegramUIPreferences
@@ -909,6 +978,30 @@ index 939eafa5..65e74abd 100644
      case language
      case stickers
      case premium
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift
+index d0857f9b..c34bed21 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift
+@@ -15,6 +15,7 @@ import AlertComponent
+ import WalletContext
+ import WalletSendScreen
+ import PeerInfoData
++import PeerInfoUI
+ 
+ extension PeerInfoScreenNode {
+     func performButtonAction(key: PeerInfoHeaderButtonKey, buttonNode: PeerInfoHeaderButtonNode?, gesture: ContextGesture?) {
+@@ -395,6 +396,11 @@ extension PeerInfoScreenNode {
+                 guard let strongSelf = self else {
+                     return .single(items)
+                 }
++                if data.threadData == nil, let linkKit = chatModsLinkKitMenuItem(context: strongSelf.context, peer: chatPeer, present: { [weak controller] child in
++                    controller?.present(child, in: .window(.root))
++                }) {
++                    items.append(linkKit)
++                }
+                 
+                 let allHeaderButtons = Set(peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: strongSelf.headerIsInUserChat, isExpanded: false, videoCallsEnabled: strongSelf.videoCallsEnabled, isSecretChat: strongSelf.peerId.namespace == Namespaces.Peer.SecretChat, isContact: strongSelf.data?.isContact ?? false, threadInfo: data.threadData?.info))
+                 let headerButtons = Set(peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: strongSelf.headerIsInUserChat, isExpanded: true, videoCallsEnabled: strongSelf.videoCallsEnabled, isSecretChat: strongSelf.peerId.namespace == Namespaces.Peer.SecretChat, isContact: strongSelf.data?.isContact ?? false, threadInfo: strongSelf.data?.threadData?.info))
 diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
 index fc2a50f5..89fe707b 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
@@ -936,6 +1029,70 @@ index db6637da..ffd968ca 100644
      
      items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 6, label: .text(data.isPowerSavingEnabled == true ? presentationData.strings.Settings_PowerSavingOn : presentationData.strings.Settings_PowerSavingOff), text: presentationData.strings.Settings_PowerSaving, icon: PresentationResourcesSettings.powerSaving, action: {
          interaction.openSettings(.powerSaving)
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Actions/ProfileMenuPresenter.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Actions/ProfileMenuPresenter.swift
+index 7a0012ae..0f16e61f 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Actions/ProfileMenuPresenter.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Actions/ProfileMenuPresenter.swift
+@@ -237,18 +237,18 @@ final class ProfileMenuPresenter {
+     }
+ 
+     /// Opens `entries` from `anchor`. `dismissed` runs when the menu goes away, however it closes.
+-    func present(_ entries: [ProfileMenuEntry], tip: ProfileMenuTip? = nil, anchor: ProfileMenuAnchor, gesture: ContextGesture?, dismissed: @escaping () -> Void) {
+-        guard !entries.isEmpty else {
++    func present(_ entries: [ProfileMenuEntry], additionalItems: [ContextMenuItem] = [], tip: ProfileMenuTip? = nil, anchor: ProfileMenuAnchor, gesture: ContextGesture?, dismissed: @escaping () -> Void) {
++        guard !entries.isEmpty || !additionalItems.isEmpty else {
+             dismissed()
+             return
+         }
+-        self.present(.single(entries), tip: tip, anchor: anchor, gesture: gesture, overlay: .controller, passthroughTouchEvent: nil, dismissed: dismissed)
++        self.present(.single(entries), additionalItems: additionalItems, tip: tip, anchor: anchor, gesture: gesture, overlay: .controller, passthroughTouchEvent: nil, dismissed: dismissed)
+     }
+ 
+     /// The general form: the entries are a signal, so a stay-open item's change redraws the menu, and the menu goes into
+     /// `overlay`. Returns the menu, for a caller that dismisses it later (a bar menu, on the pane's scroll).
+     @discardableResult
+-    func present(_ entries: Signal<[ProfileMenuEntry], NoError>, tip: ProfileMenuTip?, anchor: ProfileMenuAnchor, gesture: ContextGesture?, overlay: ProfileMenuOverlay, passthroughTouchEvent: ((UIView, CGPoint) -> ContextControllerHandledTouchEvent)?, dismissed: @escaping () -> Void) -> ContextControllerProtocol? {
++    func present(_ entries: Signal<[ProfileMenuEntry], NoError>, additionalItems: [ContextMenuItem] = [], tip: ProfileMenuTip?, anchor: ProfileMenuAnchor, gesture: ContextGesture?, overlay: ProfileMenuOverlay, passthroughTouchEvent: ((UIView, CGPoint) -> ContextControllerHandledTouchEvent)?, dismissed: @escaping () -> Void) -> ContextControllerProtocol? {
+         guard let controller = self.environment.controller else {
+             dismissed()
+             return nil
+@@ -272,7 +272,7 @@ final class ProfileMenuPresenter {
+         let contextTip = tip.flatMap { self.contextTip($0) }
+         let items = entries
+         |> map { [weak self] entries -> ContextController.Items in
+-            return ContextController.Items(content: .list(self?.contextItems(entries) ?? []), tip: contextTip)
++            return ContextController.Items(content: .list(additionalItems + (self?.contextItems(entries) ?? [])), tip: contextTip)
+         }
+         let contextController = makeContextController(presentationData: self.environment.presentationData, source: source, items: items, gesture: gesture)
+         if let passthroughTouchEvent {
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileScreenComponent.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileScreenComponent.swift
+index 2ed1688f..a2c235d2 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileScreenComponent.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileScreenComponent.swift
+@@ -15,6 +15,7 @@ import TelegramStringFormatting
+ import PeerInfoCommon
+ import EncryptionKeyVisualization
+ import PeerInfoData
++import PeerInfoUI
+ import PeerInfoPaneNode
+ import PeerInfoPanes
+ import WallpaperBackgroundNode
+@@ -3922,7 +3923,14 @@ final class ProfileScreenComponent: Component {
+         /// The other buttons dim while the menu is open, as today's header does.
+         private func presentButtonMenu(_ entries: [ProfileMenuEntry], kind: ProfileButtonKind, view: UIView, gesture: ContextGesture?, controller: ProfileScreen) {
+             self.buttonsView.setHighlighted(kind)
+-            controller.menuPresenter.present(entries, anchor: .button(view), gesture: gesture, dismissed: { [weak self] in
++            var additionalItems: [ContextMenuItem] = []
++            if kind == .more, let component = self.component, let data = component.data, data.threadData == nil, let peer = data.chatPeer,
++               let linkKit = chatModsLinkKitMenuItem(context: component.context, peer: peer, present: { [weak controller] child in
++                   controller?.present(child, in: .window(.root))
++               }) {
++                additionalItems.append(linkKit)
++            }
++            controller.menuPresenter.present(entries, additionalItems: additionalItems, anchor: .button(view), gesture: gesture, dismissed: { [weak self] in
+                 self?.buttonsView.setHighlighted(nil)
+             })
+         }
 diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
 index da76cf78..41cb6499 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
@@ -1669,16 +1826,17 @@ index 00000000..560d1f71
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsPortedPlugin.swift b/submodules/TelegramUIPreferences/Sources/ChatModsPortedPlugin.swift
 new file mode 100644
-index 00000000..69da88ef
+index 00000000..120e7e0b
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsPortedPlugin.swift
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,47 @@
 +import Foundation
 +
 +public enum ChatModsPortedPlugin: String, CaseIterable {
 +    case clearURLs = "clearURLs"
 +    case logQuote = "log_quote"
 +    case fileText = "send_file_text"
++    case linkKit = "tg_linkkit"
 +
 +    public var name: String {
 +        switch self {
@@ -1688,6 +1846,8 @@ index 00000000..69da88ef
 +            return "Log Quote"
 +        case .fileText:
 +            return "FileText"
++        case .linkKit:
++            return "TG LinkKit"
 +        }
 +    }
 +
@@ -1700,6 +1860,8 @@ index 00000000..69da88ef
 +            return isRussian ? "Зажмите кнопку отправки, чтобы свернуть черновик в цитату" : "Hold Send to fold the draft into a quote"
 +        case .fileText:
 +            return isRussian ? "Зажмите кнопку отправки, чтобы отправить текст файлом" : "Hold Send to send your draft as a text file"
++        case .linkKit:
++            return isRussian ? "Ссылки, упоминания и QR-код в меню профиля" : "Links, mentions and a QR code in the profile menu"
 +        }
 +    }
 +
