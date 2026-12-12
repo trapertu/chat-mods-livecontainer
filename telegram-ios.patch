@@ -191,12 +191,12 @@ index 12600a57..8c90c78d 100644
      if !storySubscriptions.items.isEmpty {
          return true
      }
-diff --git a/submodules/SettingsUI/Sources/Themes/ChatModsAppearanceController.swift b/submodules/SettingsUI/Sources/Themes/ChatModsAppearanceController.swift
+diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..24e9e1da
+index 00000000..1ce93772
 --- /dev/null
-+++ b/submodules/SettingsUI/Sources/Themes/ChatModsAppearanceController.swift
-@@ -0,0 +1,53 @@
++++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
+@@ -0,0 +1,101 @@
 +import AccountContext
 +import Display
 +import ItemListUI
@@ -204,55 +204,103 @@ index 00000000..24e9e1da
 +import TelegramPresentationData
 +import TelegramUIPreferences
 +
-+private struct ChatModsAppearanceEntry: ItemListNodeEntry {
-+    let option: ChatModsAppearanceOption
-+    let title: String
-+    let enabled: Bool
++private struct ChatModsSettingsArguments {
++    let updateOption: (ChatModsAppearanceOption, Bool) -> Void
++    let updateBubbleTails: (Bool) -> Void
++    let openPlugins: () -> Void
++}
++
++private enum ChatModsSettingsEntry: ItemListNodeEntry {
++    case hideBubbleTails(String, Bool)
++    case option(ChatModsAppearanceOption, String, Bool)
++    case plugins(String)
 +
 +    var section: ItemListSectionId {
-+        return 0
++        switch self {
++        case .hideBubbleTails, .option:
++            return 0
++        case .plugins:
++            return 1
++        }
 +    }
 +
 +    var stableId: Int32 {
-+        return self.option.rawValue
++        switch self {
++        case .hideBubbleTails:
++            return -1
++        case let .option(option, _, _):
++            return option.rawValue
++        case .plugins:
++            return Int32.max
++        }
 +    }
 +
-+    static func < (lhs: ChatModsAppearanceEntry, rhs: ChatModsAppearanceEntry) -> Bool {
++    static func < (lhs: ChatModsSettingsEntry, rhs: ChatModsSettingsEntry) -> Bool {
 +        return lhs.stableId < rhs.stableId
 +    }
 +
 +    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
-+        let update = arguments as! (ChatModsAppearanceOption, Bool) -> Void
-+        return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: self.title, value: self.enabled, sectionId: self.section, style: .blocks, updated: { enabled in
-+            update(self.option, enabled)
-+        })
++        let arguments = arguments as! ChatModsSettingsArguments
++        switch self {
++        case let .hideBubbleTails(title, enabled):
++            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: enabled, sectionId: self.section, style: .blocks, updated: arguments.updateBubbleTails)
++        case let .option(option, title, enabled):
++            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: enabled, sectionId: self.section, style: .blocks, updated: { enabled in
++                arguments.updateOption(option, enabled)
++            })
++        case let .plugins(title):
++            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: "", labelStyle: .text, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: arguments.openPlugins)
++        }
 +    }
 +}
 +
-+func chatModsAppearanceController(context: AccountContext) -> ViewController {
++public func chatModsSettingsController(context: AccountContext) -> ViewController {
 +    let enabledOptions = ValuePromise(Set(ChatModsAppearanceOption.allCases.filter { $0.isEnabled }), ignoreRepeated: true)
-+    let update: (ChatModsAppearanceOption, Bool) -> Void = { option, enabled in
++    var openPlugins: (() -> Void)?
++    let arguments = ChatModsSettingsArguments(updateOption: { option, enabled in
 +        option.setEnabled(enabled)
 +        enabledOptions.set(Set(ChatModsAppearanceOption.allCases.filter { $0.isEnabled }))
-+    }
++    }, updateBubbleTails: { enabled in
++        let _ = updatePresentationThemeSettingsInteractively(accountManager: context.sharedContext.accountManager, { current in
++            var current = current
++            current.chatBubbleSettings.hideBubbleTails = enabled
++            return current
++        }).start()
++    }, openPlugins: {
++        openPlugins?()
++    })
 +
-+    let signal = combineLatest(context.sharedContext.presentationData, enabledOptions.get())
-+    |> map { presentationData, enabled -> (ItemListControllerState, (ItemListNodeState, Any)) in
-+        let languageCode = presentationData.strings.baseLanguageCode
-+        let title = languageCode == "ru" ? "Чаты Chat Mods" : "Chat Mods Chats"
-+        let entries = ChatModsAppearanceOption.allCases.map { option in
-+            ChatModsAppearanceEntry(option: option, title: option.title(languageCode: languageCode), enabled: enabled.contains(option))
-+        }
-+        let presentation = ItemListPresentationData(presentationData)
-+        let controllerState = ItemListControllerState(presentationData: presentation, title: .text(title), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-+        let listState = ItemListNodeState(presentationData: presentation, entries: entries, style: .blocks, animateChanges: false)
-+        return (controllerState, (listState, update))
++    let themeSettings = context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.presentationThemeSettings])
++    |> map { view in
++        return view.entries[ApplicationSpecificSharedDataKeys.presentationThemeSettings]?.get(PresentationThemeSettings.self) ?? .defaultSettings
 +    }
-+    return ItemListController(context: context, state: signal)
++    let signal = combineLatest(context.sharedContext.presentationData, themeSettings, enabledOptions.get())
++    |> map { presentationData, themeSettings, enabled -> (ItemListControllerState, (ItemListNodeState, Any)) in
++        let languageCode = presentationData.strings.baseLanguageCode
++        let isRussian = languageCode == "ru"
++        var entries: [ChatModsSettingsEntry] = []
++        if themeSettings.chatBubbleSettings.bubbleMode {
++            entries.append(.hideBubbleTails(isRussian ? "Скрыть хвостики сообщений" : "Hide Message Bubble Tails", themeSettings.chatBubbleSettings.hideBubbleTails))
++        }
++        entries += ChatModsAppearanceOption.allCases.map { option in
++            .option(option, option.title(languageCode: languageCode), enabled.contains(option))
++        }
++        entries.append(.plugins(isRussian ? "Плагины" : "Plugins"))
++
++        let presentation = ItemListPresentationData(presentationData)
++        let controllerState = ItemListControllerState(presentationData: presentation, title: .text("Chat Mods"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
++        let listState = ItemListNodeState(presentationData: presentation, entries: entries, style: .blocks, animateChanges: false)
++        return (controllerState, (listState, arguments))
++    }
++    let controller = ItemListController(context: context, state: signal)
++    openPlugins = { [weak controller] in
++        (controller?.navigationController as? NavigationController)?.pushViewController(chatModsPluginsController(context: context))
++    }
++    return controller
 +}
 diff --git a/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift b/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift
 new file mode 100644
-index 00000000..d53183cf
+index 00000000..5bacbf3b
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift
 @@ -0,0 +1,107 @@
@@ -357,180 +405,12 @@ index 00000000..d53183cf
 +        entries.append(.attribution(isRussian ? "На основе exteraGram" : "Based on exteraGram"))
 +
 +        let presentation = ItemListPresentationData(presentationData)
-+        let controllerState = ItemListControllerState(presentationData: presentation, title: .text(isRussian ? "Плагины Chat Mods" : "Chat Mods Plugins"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
++        let controllerState = ItemListControllerState(presentationData: presentation, title: .text(isRussian ? "Плагины" : "Plugins"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
 +        let listState = ItemListNodeState(presentationData: presentation, entries: entries, style: .blocks, animateChanges: false)
 +        return (controllerState, (listState, update))
 +    }
 +    return ItemListController(context: context, state: signal)
 +}
-diff --git a/submodules/SettingsUI/Sources/Themes/ThemeSettingsController.swift b/submodules/SettingsUI/Sources/Themes/ThemeSettingsController.swift
-index 2879e01f..380a1f37 100644
---- a/submodules/SettingsUI/Sources/Themes/ThemeSettingsController.swift
-+++ b/submodules/SettingsUI/Sources/Themes/ThemeSettingsController.swift
-@@ -34,6 +34,9 @@ private final class ThemeSettingsControllerArguments {
-     let selectAccentColor: (PresentationThemeAccentColor?) -> Void
-     let openAccentColorPicker: (PresentationThemeReference, Bool) -> Void
-     let toggleBubbleMode: (Bool) -> Void
-+    let toggleHideBubbleTails: (Bool) -> Void
-+    let openChatModsAppearance: () -> Void
-+    let openChatModsPlugins: () -> Void
-     let toggleNightTheme: (Bool) -> Void
-     let openAutoNightTheme: () -> Void
-     let openTextSize: () -> Void
-@@ -56,6 +59,9 @@ private final class ThemeSettingsControllerArguments {
-         selectAccentColor: @escaping (PresentationThemeAccentColor?) -> Void,
-         openAccentColorPicker: @escaping (PresentationThemeReference, Bool) -> Void,
-         toggleBubbleMode: @escaping (Bool) -> Void,
-+        toggleHideBubbleTails: @escaping (Bool) -> Void,
-+        openChatModsAppearance: @escaping () -> Void,
-+        openChatModsPlugins: @escaping () -> Void,
-         toggleNightTheme: @escaping (Bool) -> Void,
-         openAutoNightTheme: @escaping () -> Void,
-         openTextSize: @escaping () -> Void,
-@@ -77,6 +83,9 @@ private final class ThemeSettingsControllerArguments {
-         self.selectAccentColor = selectAccentColor
-         self.openAccentColorPicker = openAccentColorPicker
-         self.toggleBubbleMode = toggleBubbleMode
-+        self.toggleHideBubbleTails = toggleHideBubbleTails
-+        self.openChatModsAppearance = openChatModsAppearance
-+        self.openChatModsPlugins = openChatModsPlugins
-         self.toggleNightTheme = toggleNightTheme
-         self.openAutoNightTheme = openAutoNightTheme
-         self.openTextSize = openTextSize
-@@ -144,6 +153,9 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
-     case sendWithCmdEnter(PresentationTheme, String, Bool)
-     case showNextMediaOnTap(PresentationTheme, String, Bool)
-     case showNextMediaOnTapInfo(PresentationTheme, String)
-+    case hideBubbleTails(PresentationTheme, String, Bool)
-+    case chatModsPlugins(PresentationTheme, String)
-+    case chatModsAppearance(PresentationTheme, String)
-     
-     var section: ItemListSectionId {
-         switch self {
-@@ -151,13 +163,13 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
-                 return ThemeSettingsControllerSection.chatPreview.rawValue
-             case .bubbleMode, .autoNight, .autoNightTheme:
-                 return ThemeSettingsControllerSection.nightMode.rawValue
--            case .textSize, .bubbleSettings:
-+            case .textSize, .bubbleSettings, .hideBubbleTails:
-                 return ThemeSettingsControllerSection.message.rawValue
-             case .iconHeader, .iconItem:
-                 return ThemeSettingsControllerSection.icon.rawValue
-             case .powerSaving, .stickersAndEmoji:
-                 return ThemeSettingsControllerSection.message.rawValue
--            case .otherHeader, .sendWithCmdEnter, .showNextMediaOnTap, .showNextMediaOnTapInfo:
-+            case .otherHeader, .sendWithCmdEnter, .showNextMediaOnTap, .showNextMediaOnTapInfo, .chatModsPlugins, .chatModsAppearance:
-                 return ThemeSettingsControllerSection.other.rawValue
-         }
-     }
-@@ -186,22 +198,28 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
-             return 9
-         case .bubbleSettings:
-             return 10
--        case .powerSaving:
-+        case .hideBubbleTails:
-             return 11
--        case .stickersAndEmoji:
-+        case .powerSaving:
-             return 12
--        case .iconHeader:
-+        case .stickersAndEmoji:
-             return 13
--        case .iconItem:
-+        case .iconHeader:
-             return 14
--        case .otherHeader:
-+        case .iconItem:
-             return 15
--        case .sendWithCmdEnter:
-+        case .otherHeader:
-             return 16
--        case .showNextMediaOnTap:
-+        case .sendWithCmdEnter:
-             return 17
--        case .showNextMediaOnTapInfo:
-+        case .showNextMediaOnTap:
-             return 18
-+        case .showNextMediaOnTapInfo:
-+            return 19
-+        case .chatModsPlugins:
-+            return 20
-+        case .chatModsAppearance:
-+            return 21
-         }
-     }
-     
-@@ -261,6 +279,21 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
-                 } else {
-                     return false
-                 }
-+            case let .hideBubbleTails(lhsTheme, lhsTitle, lhsValue):
-+                if case let .hideBubbleTails(rhsTheme, rhsTitle, rhsValue) = rhs {
-+                    return lhsTheme === rhsTheme && lhsTitle == rhsTitle && lhsValue == rhsValue
-+                }
-+                return false
-+            case let .chatModsPlugins(lhsTheme, lhsTitle):
-+                if case let .chatModsPlugins(rhsTheme, rhsTitle) = rhs {
-+                    return lhsTheme === rhsTheme && lhsTitle == rhsTitle
-+                }
-+                return false
-+            case let .chatModsAppearance(lhsTheme, lhsTitle):
-+                if case let .chatModsAppearance(rhsTheme, rhsTitle) = rhs {
-+                    return lhsTheme === rhsTheme && lhsTitle == rhsTitle
-+                }
-+                return false
-             case let .bubbleSettings(lhsTheme, lhsText, lhsValue):
-                 if case let .bubbleSettings(rhsTheme, rhsText, rhsValue) = rhs, lhsTheme === rhsTheme, lhsText == rhsText, lhsValue == rhsValue {
-                     return true
-@@ -379,6 +412,12 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
-                 return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: nil, title: text, label: value, labelStyle: .text, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
-                     arguments.openTextSize()
-                 })
-+            case let .hideBubbleTails(_, title, value):
-+                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: value, sectionId: self.section, style: .blocks, updated: arguments.toggleHideBubbleTails)
-+            case let .chatModsPlugins(_, title):
-+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: "", labelStyle: .text, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: arguments.openChatModsPlugins)
-+            case let .chatModsAppearance(_, title):
-+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: "", labelStyle: .text, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: arguments.openChatModsAppearance)
-             case let .bubbleSettings(_, text, value):
-                 return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: nil, title: text, label: value, labelStyle: .text, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
-                     arguments.openBubbleSettings()
-@@ -504,6 +543,9 @@ private func themeSettingsControllerEntries(
-     }
-     entries.append(.textSize(presentationData.theme, strings.Appearance_TextSizeSetting, textSizeValue))
-     entries.append(.bubbleSettings(presentationData.theme, strings.Appearance_BubbleCornersSetting, ""))
-+    if bubbleMode {
-+        entries.append(.hideBubbleTails(presentationData.theme, strings.baseLanguageCode == "ru" ? "Скрыть хвостики сообщений" : "Hide Message Bubble Tails", presentationThemeSettings.chatBubbleSettings.hideBubbleTails))
-+    }
-     entries.append(.powerSaving)
-     entries.append(.stickersAndEmoji)
-     
-@@ -518,6 +560,8 @@ private func themeSettingsControllerEntries(
-     }
-     entries.append(.showNextMediaOnTap(presentationData.theme, strings.Appearance_ShowNextMediaOnTap, mediaSettings.showNextMediaOnTap))
-     entries.append(.showNextMediaOnTapInfo(presentationData.theme, strings.Appearance_ShowNextMediaOnTapInfo))
-+    entries.append(.chatModsPlugins(presentationData.theme, strings.baseLanguageCode == "ru" ? "Плагины Chat Mods" : "Chat Mods Plugins"))
-+    entries.append(.chatModsAppearance(presentationData.theme, strings.baseLanguageCode == "ru" ? "Чаты Chat Mods" : "Chat Mods Chats"))
-     
-     return entries
- }
-@@ -624,6 +668,16 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
-             current.chatBubbleSettings.bubbleMode = value
-             return current
-         }).start()
-+    }, toggleHideBubbleTails: { value in
-+        let _ = updatePresentationThemeSettingsInteractively(accountManager: context.sharedContext.accountManager, { current in
-+            var current = current
-+            current.chatBubbleSettings.hideBubbleTails = value
-+            return current
-+        }).start()
-+    }, openChatModsAppearance: {
-+        pushControllerImpl?(chatModsAppearanceController(context: context))
-+    }, openChatModsPlugins: {
-+        pushControllerImpl?(chatModsPluginsController(context: context))
-     }, toggleNightTheme: { value in
-         let _ = updatePresentationThemeSettingsInteractively(accountManager: context.sharedContext.accountManager, { current in
-             var current = current
 diff --git a/submodules/TelegramPresentationData/Sources/PresentationData.swift b/submodules/TelegramPresentationData/Sources/PresentationData.swift
 index 48fb69ed..17164480 100644
 --- a/submodules/TelegramPresentationData/Sources/PresentationData.swift
@@ -734,6 +614,18 @@ index 5e193f75..112e3d98 100644
              self.chatMessageBackgroundOutgoingMergedSideHighlightedImage = messageBubbleImage(maxCornerRadius: maxCornerRadius, minCornerRadius: minCornerRadius, incoming: false, fillColor: .white, strokeColor: .clear, neighbors: .side, theme: theme, wallpaper: wallpaper, knockout: highlightKnockout, extendedEdges: true, alwaysFillColor: true, tail: outgoingTail).withRenderingMode(.alwaysTemplate)
              
              self.checkBubbleFullImage = generateCheckImage(partial: false, color: theme.message.outgoingCheckColor, width: 11.0)!
+diff --git a/submodules/TelegramPresentationData/Sources/Resources/PresentationResourcesSettings.swift b/submodules/TelegramPresentationData/Sources/Resources/PresentationResourcesSettings.swift
+index fb94ff06..9fc14b43 100644
+--- a/submodules/TelegramPresentationData/Sources/Resources/PresentationResourcesSettings.swift
++++ b/submodules/TelegramPresentationData/Sources/Resources/PresentationResourcesSettings.swift
+@@ -128,6 +128,7 @@ public struct PresentationResourcesSettings {
+     public static let security = renderSettingsIcon(name: "Item List/Icons/Privacy", backgroundColors: [colorGray])
+     public static let dataAndStorage = renderSettingsIcon(name: "Item List/Icons/Data", backgroundColors: [colorGreen])
+     public static let appearance = renderSettingsIcon(name: "Item List/Icons/Appearance", backgroundColors: [colorLightBlue])
++    public static let chatMods = renderSettingsIcon(name: "Item List/Icons/Brush", backgroundColors: [colorViolet])
+     public static let language = renderSettingsIcon(name: "Item List/Icons/Language", backgroundColors: [colorPurple])
+     public static let powerSaving = renderSettingsIcon(name: "Item List/Icons/PowerSaving", backgroundColors: [colorOrange])
+     public static let business = renderSettingsIcon(name: "Item List/Icons/Business", backgroundColors: [UIColor(rgb: 0xA95CE3), UIColor(rgb: 0xF16B80)])
 diff --git a/submodules/TelegramUI/Components/Chat/ChatEmptyNode/BUILD b/submodules/TelegramUI/Components/Chat/ChatEmptyNode/BUILD
 index cb03992e..56ce0808 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatEmptyNode/BUILD
@@ -803,6 +695,113 @@ index 2166c081..5a0e6a5d 100644
          // The server's top icons follow the forum's topics (cached there for up to five minutes): fetched again on
          // every open of the side list (CLC:2246-2248).
          self.updateSideListTopicIcons()
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+index 939eafa5..65e74abd 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
+@@ -179,6 +179,7 @@ enum PeerInfoSettingsSection {
+     case passwordSetup
+     case dataAndStorage
+     case appearance
++    case chatMods
+     case language
+     case stickers
+     case premium
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
+index fc2a50f5..89fe707b 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
+@@ -156,6 +156,8 @@ extension PeerInfoScreenNode {
+             push(dataAndStorageController(context: self.context))
+         case .appearance:
+             push(themeSettingsController(context: self.context))
++        case .chatMods:
++            push(chatModsSettingsController(context: self.context))
+         case .language:
+             push(LocalizationListController(context: self.context))
+         case .premium:
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
+index db6637da..ffd968ca 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
+@@ -279,6 +279,9 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
+     items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 3, text: presentationData.strings.Settings_Appearance, icon: PresentationResourcesSettings.appearance, action: {
+         interaction.openSettings(.appearance)
+     }))
++    items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 7, text: "Chat Mods", icon: PresentationResourcesSettings.chatMods, action: {
++        interaction.openSettings(.chatMods)
++    }))
+     
+     items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 6, label: .text(data.isPowerSavingEnabled == true ? presentationData.strings.Settings_PowerSavingOn : presentationData.strings.Settings_PowerSavingOff), text: presentationData.strings.Settings_PowerSaving, icon: PresentationResourcesSettings.powerSaving, action: {
+         interaction.openSettings(.powerSaving)
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
+index da76cf78..41cb6499 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
+@@ -39,6 +39,7 @@ enum SettingsDestination {
+     case passwordSetup
+     case dataAndStorage
+     case appearance
++    case chatMods
+     case language
+     case premium
+     case premiumGift
+@@ -210,6 +211,8 @@ extension SettingsScreen {
+             self.trimPush(dataAndStorageController(context: context))
+         case .appearance:
+             self.trimPush(themeSettingsController(context: context))
++        case .chatMods:
++            self.trimPush(chatModsSettingsController(context: context))
+         case .language:
+             self.trimPush(LocalizationListController(context: context))
+         case .premium:
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsRowViews.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsRowViews.swift
+index d1f97fdc..9e70209b 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsRowViews.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsRowViews.swift
+@@ -215,6 +215,8 @@ enum SettingsRowBuilder {
+                     cardRows.append(disclosure("dataAndStorage", icon: PresentationResourcesSettings.dataAndStorage, title: strings.Settings_ChatSettings, destination: .dataAndStorage))
+                 case .appearance:
+                     cardRows.append(disclosure("appearance", icon: PresentationResourcesSettings.appearance, title: strings.Settings_Appearance, destination: .appearance))
++                case .chatMods:
++                    cardRows.append(disclosure("chatMods", icon: PresentationResourcesSettings.chatMods, title: "Chat Mods", destination: .chatMods))
+                 case let .powerSaving(isOn):
+                     cardRows.append(disclosure("powerSaving", icon: PresentationResourcesSettings.powerSaving, title: strings.Settings_PowerSaving, value: .text(isOn ? strings.Settings_PowerSavingOn : strings.Settings_PowerSavingOff), destination: .powerSaving))
+                 case .language:
+diff --git a/submodules/TelegramUI/Components/Settings/SettingsModel/Sources/SettingsRows.swift b/submodules/TelegramUI/Components/Settings/SettingsModel/Sources/SettingsRows.swift
+index a1e5ad4e..44cfad92 100644
+--- a/submodules/TelegramUI/Components/Settings/SettingsModel/Sources/SettingsRows.swift
++++ b/submodules/TelegramUI/Components/Settings/SettingsModel/Sources/SettingsRows.swift
+@@ -120,6 +120,7 @@ public enum SettingsRow: Equatable {
+     case privacy
+     case dataAndStorage
+     case appearance
++    case chatMods
+     case powerSaving(isOn: Bool)
+     case language
+     case premium
+@@ -211,7 +212,7 @@ public func settingsSections(_ f: SettingsFacts) -> [(section: SettingsSection,
+     shortcuts.append(.chatFolders)
+     rows[.shortcuts] = shortcuts
+ 
+-    rows[.advanced] = [.notifications(warning: f.notificationsWarning), .privacy, .dataAndStorage, .appearance, .powerSaving(isOn: f.powerSavingOn), .language]
++    rows[.advanced] = [.notifications(warning: f.notificationsWarning), .privacy, .dataAndStorage, .appearance, .chatMods, .powerSaving(isOn: f.powerSavingOn), .language]
+ 
+     var payment: [SettingsRow] = []
+     let showsPremium = !f.premiumDisabled || f.contextIsPremium
+diff --git a/submodules/TelegramUI/Components/Settings/SettingsModel/Tests/SettingsModelTests.swift b/submodules/TelegramUI/Components/Settings/SettingsModel/Tests/SettingsModelTests.swift
+index 06ae9389..d39aea8d 100644
+--- a/submodules/TelegramUI/Components/Settings/SettingsModel/Tests/SettingsModelTests.swift
++++ b/submodules/TelegramUI/Components/Settings/SettingsModel/Tests/SettingsModelTests.swift
+@@ -78,7 +78,7 @@ final class SettingsModelTests: XCTestCase {
+         var f = self.facts()
+         f.notificationsWarning = true
+         f.powerSavingOn = true
+-        XCTAssertEqual(self.rows(f, in: .advanced), [.notifications(warning: true), .privacy, .dataAndStorage, .appearance, .powerSaving(isOn: true), .language])
++        XCTAssertEqual(self.rows(f, in: .advanced), [.notifications(warning: true), .privacy, .dataAndStorage, .appearance, .chatMods, .powerSaving(isOn: true), .language])
+     }
+ 
+     func testPaymentRowsFollowPremiumDisabledAndBalances() {
 diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
 index 6444271d..743d593e 100644
 --- a/submodules/TelegramUI/Sources/AppDelegate.swift
