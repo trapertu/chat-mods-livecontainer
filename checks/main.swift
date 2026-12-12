@@ -74,6 +74,10 @@ let bulletinSource = originalSource
 let bulletinPlugin = try ChatModsPythonSource.compile(Data(bulletinSource.utf8))
 precondition(bulletinPlugin.menuItems.first?.operation == .bulletin)
 precondition(bulletinPlugin.menuItems.first?.output(messageID: 73, messageText: nil) == "ID: 73")
+let sourceWithUnload = originalSource.replacingOccurrences(of: "self.add_menu_item(", with: "self.entry = self.add_menu_item(")
+    + "\n    def on_plugin_unload(self):\n        if self.entry:\n            self.remove_menu_item(self.entry)\n"
+let pluginWithUnload = try ChatModsPythonSource.compile(Data(sourceWithUnload.utf8))
+precondition(pluginWithUnload == compiledSource)
 do {
     let unsupported = fileSource.replacingOccurrences(of: "self.logger.info", with: "self.upload")
     try ChatModsPythonPlugin.install(source: Data(unsupported.utf8), preferences: pluginPreferences)

@@ -2483,10 +2483,10 @@ index 00000000..a25f54fa
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsPythonSource.swift b/submodules/TelegramUIPreferences/Sources/ChatModsPythonSource.swift
 new file mode 100644
-index 00000000..d2af969d
+index 00000000..a4f4c225
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsPythonSource.swift
-@@ -0,0 +1,499 @@
+@@ -0,0 +1,540 @@
 +import Foundation
 +
 +enum ChatModsPythonSource {
@@ -2675,13 +2675,16 @@ index 00000000..d2af969d
 +              Set(["BasePlugin", "MenuItemType", "MenuItemData"]).isSubset(of: baseImports) else {
 +            throw ParseError.unsupported
 +        }
-+        let methods = try parseClass(Array(lines[classIndex...]))
-+        guard let loader = methods["on_plugin_load"], loader.parameters == ["self"], (1 ... 8).contains(loader.body.count),
++        var methods = try parseClass(Array(lines[classIndex...]))
++        guard let loader = methods.removeValue(forKey: "on_plugin_load"), loader.parameters == ["self"], (1 ... 8).contains(loader.body.count),
 +              let indent = loader.body.first?.indent, loader.body.allSatisfy({ $0.indent == indent }) else {
 +            throw ParseError.unsupported
 +        }
 +        let menus = try loader.body.map { try parseMenu($0.tokens) }
-+        guard Set(menus.map(\.callback)) == Set(methods.keys.filter { $0 != "on_plugin_load" }) else {
++        if let unload = methods.removeValue(forKey: "on_plugin_unload") {
++            try validateMenuUnload(unload, registrations: Set(menus.compactMap(\.registrationKey)))
++        }
++        guard Set(menus.map(\.callback)) == Set(methods.keys) else {
 +            throw ParseError.unsupported
 +        }
 +        let items = try menus.map { menu in
@@ -2839,9 +2842,11 @@ index 00000000..d2af969d
 +        return methods
 +    }
 +
-+    private static func parseMenu(_ source: [Token]) throws -> (title: String, callback: String) {
++    private static func parseMenu(_ source: [Token]) throws -> (title: String, callback: String, registrationKey: String?) {
 +        var tokens = source
-+        if tokens.count >= 4, Array(tokens.prefix(2)) == code("self", "."), tokens[2].word != nil, tokens[3] == .code("=") {
++        var registrationKey: String?
++        if tokens.count >= 4, Array(tokens.prefix(2)) == code("self", "."), let key = tokens[2].word, tokens[3] == .code("=") {
++            registrationKey = key
 +            tokens = Array(tokens.dropFirst(4))
 +        }
 +        guard Array(tokens.prefix(6)) == code("self", ".", "add_menu_item", "(", "MenuItemData", "("),
@@ -2872,7 +2877,43 @@ index 00000000..d2af969d
 +                throw ParseError.unsupported
 +            }
 +        }
-+        return (title.trimmingCharacters(in: .whitespacesAndNewlines), name)
++        return (title.trimmingCharacters(in: .whitespacesAndNewlines), name, registrationKey)
++    }
++
++    private static func validateMenuUnload(_ method: Method, registrations: Set<String>) throws {
++        guard method.parameters == ["self"], let indent = method.body.first?.indent, !method.body.isEmpty else {
++            throw ParseError.unsupported
++        }
++        var remaining = registrations
++        var position = 0
++        while position < method.body.count {
++            let first = method.body[position]
++            guard first.indent == indent else {
++                throw ParseError.unsupported
++            }
++            position += 1
++            let key: String
++            let removal: Line
++            if first.tokens.count == 5, first.tokens.starts(with: code("if", "self", ".")),
++               let name = first.tokens[3].word, first.tokens[4] == .code(":") {
++                guard position < method.body.count, method.body[position].indent > indent else {
++                    throw ParseError.unsupported
++                }
++                key = name
++                removal = method.body[position]
++                position += 1
++            } else {
++                guard first.tokens.count == 8, let name = first.tokens[6].word else {
++                    throw ParseError.unsupported
++                }
++                key = name
++                removal = first
++            }
++            guard removal.tokens == code("self", ".", "remove_menu_item", "(", "self", ".", key, ")"),
++                  remaining.remove(key) != nil else {
++                throw ParseError.unsupported
++            }
++        }
 +    }
 +
 +    private static func parseAction(_ method: Method, title: String, imports: [String: Set<String>]) throws -> ChatModsPythonPlugin.MenuItem {

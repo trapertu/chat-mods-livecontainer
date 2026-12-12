@@ -44,6 +44,13 @@ class CompileExteraPluginsTests(unittest.TestCase):
         with self.assertRaises(compiler.UnsupportedPlugin):
             self.compile_source(source.replace("lambda:", "lambda hidden=upload():"))
 
+    def test_on_unload_can_remove_a_recorded_menu_item_only(self):
+        source = EXAMPLE.replace("self.add_menu_item(", "self.entry_id = self.add_menu_item(")
+        source += "\n    def on_plugin_unload(self):\n        if self.entry_id:\n            self.remove_menu_item(self.entry_id)\n"
+        self.assertEqual(self.compile_source(source), self.compile_source(EXAMPLE))
+        with self.assertRaises(compiler.UnsupportedPlugin):
+            self.compile_source(source.replace("remove_menu_item(self.entry_id)", "remove_menu_item(self.other_id)"))
+
     def test_multiple_menu_actions_and_modern_sdk_metadata(self):
         source = EXAMPLE.replace('    def copy_id(self, context):', '''
         self.second = self.add_menu_item(MenuItemData(

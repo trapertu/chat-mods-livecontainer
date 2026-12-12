@@ -51,8 +51,10 @@ def without_docstring(statements):
 
 
 def parse_menu(statement):
+    registration_key = None
     if isinstance(statement, ast.Assign):
         require(len(statement.targets) == 1 and member_name(statement.targets[0], "self") is not None, "Unsupported menu registration assignment")
+        registration_key = member_name(statement.targets[0], "self")
     else:
         require(isinstance(statement, ast.Expr), "Unsupported menu registration")
     registration = statement.value
@@ -69,7 +71,25 @@ def parse_menu(statement):
     title = literal(fields["text"], str).strip()
     callback = member_name(fields["on_click"], "self")
     require(valid_title(title) and callback is not None, "Expected a short menu title and a plugin callback")
-    return title, callback
+    return title, callback, registration_key
+
+
+def validate_menu_unload(method, registrations):
+    statements = without_docstring(method.body)
+    require(only_parameter_names(method) == ["self"] and 1 <= len(statements) <= 8, "Unexpected menu cleanup")
+    remaining = set(registrations)
+    for statement in statements:
+        guard = None
+        if isinstance(statement, ast.If):
+            require(len(statement.body) == 1 and not statement.orelse, "Expected a guarded menu removal")
+            guard = statement.test
+            statement = statement.body[0]
+        require(isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call), "Expected menu removal on unload")
+        removal = statement.value
+        require(expression_is(removal.func, "self.remove_menu_item") and len(removal.args) == 1 and not removal.keywords, "Only removing a registered menu is supported on unload")
+        key = member_name(removal.args[0], "self")
+        require(key in remaining and (guard is None or expression_is(guard, f"self.{key}")), "Expected the original menu registration")
+        remaining.remove(key)
 
 
 def parse_message_value(argument, message):
@@ -328,8 +348,10 @@ def compile_plugin(path):
     if menus:
         require({("base_plugin", "MenuItemData"), ("base_plugin", "MenuItemType")} <= imports, "Expected menu item types")
     require((menus or command is not None) and len(menus) <= 8, "Expected a supported command or up to eight menu items")
-    require(len({title for title, _ in menus}) == len(menus), "Each menu item needs a different title")
-    require({callback for _, callback in menus} == methods.keys(), "Only registered menu callbacks are supported")
+    require(len({title for title, _, _ in menus}) == len(menus), "Each menu item needs a different title")
+    if "on_plugin_unload" in methods:
+        validate_menu_unload(methods.pop("on_plugin_unload"), [key for _, _, key in menus if key is not None])
+    require({callback for _, callback, _ in menus} == methods.keys(), "Only registered menu callbacks are supported")
     callbacks = {name: parse_callback(method, imports) for name, method in methods.items()}
     author = metadata.get("__author__", "").strip()
     description = metadata.get("__description__", "").strip()
@@ -339,7 +361,7 @@ def compile_plugin(path):
         "name": name,
         "author": author,
         "description": description,
-        "menuItems": [{"title": title, **callbacks[callback]} for title, callback in menus],
+        "menuItems": [{"title": title, **callbacks[callback]} for title, callback, _ in menus],
     }
     if command is not None:
         result["command"] = command
