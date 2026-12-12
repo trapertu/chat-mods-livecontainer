@@ -1317,14 +1317,14 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..d12a8ea4
+index 00000000..53142486
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 @@ -0,0 +1,304 @@
 +import AccountContext
-+import AlertUI
 +import Display
 +import ItemListUI
++import PresentationDataUtils
 +import SwiftSignalKit
 +import TelegramPresentationData
 +import TelegramUIPreferences
@@ -1627,14 +1627,14 @@ index 00000000..d12a8ea4
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsWallpaperAccent.swift b/submodules/SettingsUI/Sources/ChatModsWallpaperAccent.swift
 new file mode 100644
-index 00000000..10ac6fdc
+index 00000000..58df3bbd
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsWallpaperAccent.swift
 @@ -0,0 +1,95 @@
 +import UIKit
 +import AccountContext
-+import AlertUI
 +import Display
++import PresentationDataUtils
 +import SwiftSignalKit
 +import TelegramCore
 +import TelegramPresentationData

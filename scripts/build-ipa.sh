@@ -13,6 +13,12 @@ fi
 
 archive="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
 scripts_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+build_command=(build-system/Make/Make.py)
+if [[ -n "${CHAT_MODS_BAZEL_CACHE_DIR:-}" ]]; then
+    mkdir -p -- "$CHAT_MODS_BAZEL_CACHE_DIR"
+    cache_dir="$(cd "$CHAT_MODS_BAZEL_CACHE_DIR" && pwd)"
+    build_command+=(--cacheDir "$cache_dir")
+fi
 temp_dir="$(mktemp -d)"
 trap 'rm -rf -- "$temp_dir"' EXIT
 
@@ -53,7 +59,7 @@ config.update(
 Path(sys.argv[1]).write_text(json.dumps(config), encoding="utf-8")
 PY
 
-python3 build-system/Make/Make.py build \
+python3 "${build_command[@]}" build \
     --continueOnError \
     --configurationPath "$temp_dir/telegram-config.json" \
     --xcodeManagedCodesigning \

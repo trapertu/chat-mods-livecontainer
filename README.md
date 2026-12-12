@@ -46,15 +46,20 @@ python3 scripts/compile-extera-plugins.py --package example.plugin example.chatm
 
 Workflow использует GitHub runner `xcode-27` и версию Xcode из `versions.json` Telegram-iOS. Для собственного macOS runner или runner с большим диском задайте его метку переменной репозитория `CHAT_MODS_MACOS_RUNNER`.
 
-## Проверка на Mac
+## Сборка на Mac
+
+Понадобятся Mac с Apple Silicon, Python 3 и полный Xcode 27.1 с установленным SDK iOS. Версия Xcode зафиксирована в `Telegram-iOS/versions.json`. Если установлено несколько версий, выберите нужную в **Xcode → Settings → Locations → Command Line Tools**. Проверьте выбор командой `xcodebuild -version`. [Требования Xcode](https://developer.apple.com/xcode/system-requirements)
 
 ```bash
-bash scripts/prepare-source.sh Telegram-iOS
-CHAT_MODS_LOGIN_MODE=test-login bash scripts/build-ipa.sh Telegram-iOS Chat-Mods-LiveContainer.ipa
+git clone https://github.com/trapertu/chat-mods-livecontainer.git
+cd chat-mods-livecontainer
+bash scripts/prepare-source.sh Telegram-iOS && \
+  CHAT_MODS_LOGIN_MODE=test-login CHAT_MODS_BAZEL_CACHE_DIR="$HOME/.cache/chat-mods-bazel" \
+  bash scripts/build-ipa.sh Telegram-iOS Chat-Mods-LiveContainer.ipa
 ```
 
-Для проверки интерфейса откройте «Настройки → Chat Mods», переключите хвостики и просмотрите входящее и исходящее сообщения в обычном чате. Проверьте переключатель в светлой и тёмной темах и после перезапуска приложения. Затем включите и выключите «Статистику текста» в подразделе «Плагины» и проверьте, что пункт появляется и исчезает в меню сообщения.
+Готовый `Chat-Mods-LiveContainer.ipa` появится в папке репозитория. Перенесите его на iPhone и откройте в LiveContainer. Для повторной компиляции подготовленных исходников запустите только `build-ipa.sh` с теми же переменными. Для нового патча можно подготовить исходники в новой папке и передать её в `build-ipa.sh`. Общий `CHAT_MODS_BAZEL_CACHE_DIR` позволит Bazel повторно использовать результаты сборки.
 
-Локально проверено применение патча. Сборку IPA нужно подтвердить первым запуском на macOS, а вход и сохранение сессии — первым запуском на iPhone в LiveContainer.
+Для проверки интерфейса откройте «Настройки → Chat Mods», переключите хвостики и просмотрите входящее и исходящее сообщения в обычном чате. Проверьте переключатель в светлой и тёмной темах и после перезапуска приложения. Затем включите и выключите «Статистику текста» в подразделе «Плагины» и проверьте, что пункт появляется и исчезает в меню сообщения.
 
 Патч доступен по GPL-3.0-or-later. Исходные материалы сохраняют свои лицензии. Условия использования имени и значков приведены в [репозитории exteraGram](https://github.com/exteraSquad/exteraGram/blob/main/ADDITIONAL_TERMS.md).
