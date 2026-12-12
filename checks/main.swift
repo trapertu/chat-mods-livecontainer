@@ -68,6 +68,12 @@ let fileSource = originalSource
 let sourcePlugin = try ChatModsPythonPlugin.install(source: Data(("\u{feff}" + fileSource).utf8), preferences: pluginPreferences)
 precondition(sourcePlugin.menuItems.first?.operation == .show)
 precondition(sourcePlugin.menuItems.first?.output(messageID: 73, messageText: "  Текст  ") == "Text: ТЕКСТ.")
+let bulletinSource = originalSource
+    .replacingOccurrences(of: "from android_utils import copy_to_clipboard", with: "from android_utils import run_on_ui_thread\nfrom ui.bulletin import BulletinHelper")
+    .replacingOccurrences(of: "copy_to_clipboard(str(message.getId()))", with: #"run_on_ui_thread(lambda: BulletinHelper.show_info(f"ID: {message.getId()}"))"#)
+let bulletinPlugin = try ChatModsPythonSource.compile(Data(bulletinSource.utf8))
+precondition(bulletinPlugin.menuItems.first?.operation == .bulletin)
+precondition(bulletinPlugin.menuItems.first?.output(messageID: 73, messageText: nil) == "ID: 73")
 do {
     let unsupported = fileSource.replacingOccurrences(of: "self.logger.info", with: "self.upload")
     try ChatModsPythonPlugin.install(source: Data(unsupported.utf8), preferences: pluginPreferences)

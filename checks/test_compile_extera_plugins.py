@@ -35,6 +35,15 @@ class CompileExteraPluginsTests(unittest.TestCase):
         self.assertEqual(plugin["menuItems"][0]["operation"], "show")
         self.assertEqual(plugin["menuItems"][0]["prefix"], "ID: ")
 
+    def test_ui_thread_bulletin_matches_one_selected_message_field(self):
+        source = EXAMPLE.replace('from android_utils import copy_to_clipboard', 'from android_utils import run_on_ui_thread\nfrom ui.bulletin import BulletinHelper')
+        source = source.replace('copy_to_clipboard(str(message.getId()))', 'run_on_ui_thread(lambda: BulletinHelper.show_info(f"ID: {message.getId()}"))')
+        plugin = self.compile_source(source, ".plugin")
+        self.assertEqual(plugin["menuItems"][0]["operation"], "bulletin")
+        self.assertEqual(plugin["menuItems"][0]["prefix"], "ID: ")
+        with self.assertRaises(compiler.UnsupportedPlugin):
+            self.compile_source(source.replace("lambda:", "lambda hidden=upload():"))
+
     def test_multiple_menu_actions_and_modern_sdk_metadata(self):
         source = EXAMPLE.replace('    def copy_id(self, context):', '''
         self.second = self.add_menu_item(MenuItemData(

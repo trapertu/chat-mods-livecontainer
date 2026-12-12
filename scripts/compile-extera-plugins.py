@@ -129,11 +129,18 @@ def parse_callback(method, imports):
         action = guard.body[0]
     require(isinstance(action, ast.Expr) and isinstance(action.value, ast.Call), "Expected one supported action")
     call = action.value
+    if expression_is(call.func, "run_on_ui_thread") and ("android_utils", "run_on_ui_thread") in imports:
+        require(len(call.args) == 1 and not call.keywords and isinstance(call.args[0], ast.Lambda), "Expected a single UI action")
+        callback = call.args[0]
+        require(only_parameter_names(callback) == [] and isinstance(callback.body, ast.Call), "Expected a parameterless UI action")
+        call = callback.body
     require(len(call.args) == 1 and not call.keywords, "Expected one message value")
     if isinstance(call.func, ast.Name) and call.func.id == "copy_to_clipboard" and ("android_utils", "copy_to_clipboard") in imports:
         operation = "copy"
     elif member_name(call.func, "self") == "log" or expression_is(call.func, "self.logger.info"):
         operation = "show"
+    elif ("ui.bulletin", "BulletinHelper") in imports and member_name(call.func, "BulletinHelper") in {"show_info", "show_success", "show_error"}:
+        operation = "bulletin"
     else:
         raise UnsupportedPlugin("Unsupported message action")
     return {"operation": operation, **parse_message_value(call.args[0], message)}
@@ -258,10 +265,11 @@ def compile_plugin(path):
     for statement in without_docstring(module.body):
         if isinstance(statement, ast.ImportFrom):
             allowed = {
-                "android_utils": {"copy_to_clipboard"},
+                "android_utils": {"copy_to_clipboard", "run_on_ui_thread"},
                 "base_plugin": {"BasePlugin", "MenuItemData", "MenuItemType", "HookResult", "HookStrategy"},
                 "typing": {"Any", "Dict", "List", "Mapping", "Optional"},
                 "ui.settings": {"Header", "Input", "Text"},
+                "ui.bulletin": {"BulletinHelper"},
             }
             require(statement.level == 0 and statement.module in allowed, "Unsupported import")
             for name in statement.names:

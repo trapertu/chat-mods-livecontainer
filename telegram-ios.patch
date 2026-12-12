@@ -1750,10 +1750,10 @@ index ea9b3ab6..68ccff40 100644
                                  } else {
                                      attributes.append(WebpagePreviewMessageAttribute(leadingPreview: !urlPreview.positionBelowText, forceLargeMedia: urlPreview.largeMedia, isManuallyAdded: true, isSafe: false))
 diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
-index 43adb0dd..b4f310a2 100644
+index 43adb0dd..1fea2fc7 100644
 --- a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
 +++ b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
-@@ -1368,6 +1368,94 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1368,6 +1368,100 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          }
          
          let isCopyProtected = chatPresentationInterfaceState.copyProtectionEnabled || message.isCopyProtected()
@@ -1819,6 +1819,12 @@ index 43adb0dd..b4f310a2 100644
 +                                }
 +                                controllerInteraction.displayUndo(.copy(text: copied))
 +                            })
++                        case .bulletin:
++                            result(.default)
++                            Queue.mainQueue().after(0.2, {
++                                let text = output.count <= 200 ? output : String(output.prefix(199)) + "…"
++                                controllerInteraction.displayUndo(.info(title: nil, text: text, timeout: nil, customUndoText: nil))
++                            })
 +                        case .show:
 +                            controller?.dismiss(completion: {
 +                                controllerInteraction.presentController(textAlertController(
@@ -1848,7 +1854,7 @@ index 43adb0dd..b4f310a2 100644
          if !messageText.isEmpty || richMessageMarkdown != nil || (resourceAvailable && isImage) || diceEmoji != nil {
              if !isExpired {
                  if !isPoll {
-@@ -1473,6 +1561,27 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1473,6 +1567,27 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      }
                  }
                  
@@ -2212,10 +2218,10 @@ index 00000000..b2db05e1
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsPythonPlugin.swift b/submodules/TelegramUIPreferences/Sources/ChatModsPythonPlugin.swift
 new file mode 100644
-index 00000000..39584f69
+index 00000000..a25f54fa
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsPythonPlugin.swift
-@@ -0,0 +1,258 @@
+@@ -0,0 +1,259 @@
 +import Foundation
 +
 +public struct ChatModsPythonPlugin: Codable, Hashable {
@@ -2264,6 +2270,7 @@ index 00000000..39584f69
 +        public enum Operation: String, Codable {
 +            case copy
 +            case show
++            case bulletin
 +        }
 +
 +        public enum Field: String, Codable {
@@ -2476,10 +2483,10 @@ index 00000000..39584f69
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsPythonSource.swift b/submodules/TelegramUIPreferences/Sources/ChatModsPythonSource.swift
 new file mode 100644
-index 00000000..797d3c90
+index 00000000..d2af969d
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsPythonSource.swift
-@@ -0,0 +1,479 @@
+@@ -0,0 +1,499 @@
 +import Foundation
 +
 +enum ChatModsPythonSource {
@@ -2677,12 +2684,11 @@ index 00000000..797d3c90
 +        guard Set(menus.map(\.callback)) == Set(methods.keys.filter { $0 != "on_plugin_load" }) else {
 +            throw ParseError.unsupported
 +        }
-+        let allowsCopy = imports["android_utils", default: []].contains("copy_to_clipboard")
 +        let items = try menus.map { menu in
 +            guard let callback = methods[menu.callback] else {
 +                throw ParseError.unsupported
 +            }
-+            return try parseAction(callback, title: menu.title, allowsCopy: allowsCopy)
++            return try parseAction(callback, title: menu.title, imports: imports)
 +        }
 +        return ChatModsPythonPlugin(id: id, name: name, author: metadata["__author__"] ?? "", description: metadata["__description__"] ?? "", menuItems: items, command: nil)
 +    }
@@ -2725,15 +2731,24 @@ index 00000000..797d3c90
 +    private static func parseImport(_ tokens: [Token]) throws -> (module: String, names: Set<String>) {
 +        let allowed: [String: Set<String>] = [
 +            "base_plugin": ["BasePlugin", "MenuItemType", "MenuItemData"],
-+            "android_utils": ["copy_to_clipboard"],
++            "android_utils": ["copy_to_clipboard", "run_on_ui_thread"],
 +            "typing": ["Any", "Dict", "List", "Mapping", "Optional"],
++            "ui.bulletin": ["BulletinHelper"],
 +        ]
-+        guard tokens.count >= 4, let module = tokens[1].word, tokens[2] == .code("import"),
++        guard tokens.count >= 4, let importIndex = tokens.firstIndex(of: .code("import")), importIndex > 1 else {
++            throw ParseError.unsupported
++        }
++        let moduleTokens = Array(tokens[1..<importIndex])
++        let module = moduleTokens.map { token -> String in
++            if case let .code(value) = token { return value }
++            return ""
++        }.joined()
++        guard moduleTokens == code(module) || moduleTokens == code("ui", ".", "bulletin"),
 +              let known = allowed[module] else {
 +            throw ParseError.unsupported
 +        }
 +        var names = Set<String>()
-+        var list = Array(tokens.dropFirst(3))
++        var list = Array(tokens.dropFirst(importIndex + 1))
 +        if list.first == .code("(") && list.last == .code(")") {
 +            list = Array(list.dropFirst().dropLast())
 +        }
@@ -2860,7 +2875,7 @@ index 00000000..797d3c90
 +        return (title.trimmingCharacters(in: .whitespacesAndNewlines), name)
 +    }
 +
-+    private static func parseAction(_ method: Method, title: String, allowsCopy: Bool) throws -> ChatModsPythonPlugin.MenuItem {
++    private static func parseAction(_ method: Method, title: String, imports: [String: Set<String>]) throws -> ChatModsPythonPlugin.MenuItem {
 +        let body = method.body
 +        guard method.parameters.count == 2, method.parameters[0] == "self", (3 ... 4).contains(body.count),
 +              let message = body[0].tokens.first?.word, body[0].indent == body[1].indent else {
@@ -2884,10 +2899,17 @@ index 00000000..797d3c90
 +            }
 +        }
 +
-+        let action = body[body.count - 1].tokens
++        var action = body[body.count - 1].tokens
++        let android = imports["android_utils", default: []]
++        if action.starts(with: code("run_on_ui_thread", "(", "lambda", ":")) {
++            guard android.contains("run_on_ui_thread"), action.count > 5, action.last == .code(")") else {
++                throw ParseError.unsupported
++            }
++            action = Array(action.dropFirst(4).dropLast())
++        }
 +        let operation: ChatModsPythonPlugin.MenuItem.Operation
 +        let skip: Int
-+        if action.starts(with: code("copy_to_clipboard", "(")) && allowsCopy {
++        if action.starts(with: code("copy_to_clipboard", "(")) && android.contains("copy_to_clipboard") {
 +            operation = .copy
 +            skip = 2
 +        } else if action.starts(with: code("self", ".", "log", "(")) {
@@ -2896,6 +2918,11 @@ index 00000000..797d3c90
 +        } else if action.starts(with: code("self", ".", "logger", ".", "info", "(")) {
 +            operation = .show
 +            skip = 6
++        } else if action.count >= 5, action.starts(with: code("BulletinHelper", ".")),
++                  let method = action[2].word, ["show_info", "show_success", "show_error"].contains(method),
++                  action[3] == .code("("), imports["ui.bulletin", default: []].contains("BulletinHelper") {
++            operation = .bulletin
++            skip = 4
 +        } else {
 +            throw ParseError.unsupported
 +        }
