@@ -33,10 +33,13 @@ jobs:
         run: bash scripts/prepare-source.sh Telegram-iOS
 
       - name: Select Xcode
+        id: xcode
         run: |
           version="$(python3 -c 'import json; print(json.load(open("Telegram-iOS/versions.json"))["xcode"])')"
           sudo xcode-select --switch "/Applications/Xcode_${version}.app/Contents/Developer"
-          xcodebuild -version
+          toolchain="$(xcodebuild -version)"
+          printf '%s\n' "$toolchain"
+          echo "build=$(awk '/^Build version / { print $3 }' <<< "$toolchain")" >> "$GITHUB_OUTPUT"
           df -h .
 
       - name: Check appearance preferences and plugins
@@ -49,12 +52,30 @@ jobs:
             checks/main.swift -o "${RUNNER_TEMP}/chat-mods-check"
           "${RUNNER_TEMP}/chat-mods-check"
 
+      - name: Restore Bazel build cache
+        id: bazel_cache
+        if: inputs.login_mode == 'test-login'
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/chat-mods-bazel
+          key: chat-mods-bazel-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('upstream-revision.txt') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            chat-mods-bazel-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('upstream-revision.txt') }}-
+
       - name: Build the iPhone IPA
+        id: build_ipa
         env:
           CHAT_MODS_LOGIN_MODE: ${{ inputs.login_mode }}
-          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
-          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
-        run: bash scripts/build-ipa.sh Telegram-iOS "Chat-Mods-LiveContainer.ipa"
+          CHAT_MODS_BAZEL_CACHE_DIR: ${{ inputs.login_mode == 'test-login' && format('{0}/chat-mods-bazel', runner.temp) || '' }}
+          TELEGRAM_API_ID: ${{ inputs.login_mode == 'registered-app' && secrets.TELEGRAM_API_ID || '' }}
+          TELEGRAM_API_HASH: ${{ inputs.login_mode == 'registered-app' && secrets.TELEGRAM_API_HASH || '' }}
+        run: |
+          if [[ -n "$CHAT_MODS_BAZEL_CACHE_DIR" ]]; then
+            printf '\n%s\n' 'build --experimental_disk_cache_gc_max_size=7G --experimental_disk_cache_gc_idle_delay=0s' >> Telegram-iOS/.bazelrc
+          fi
+          bash scripts/build-ipa.sh Telegram-iOS "Chat-Mods-LiveContainer.ipa"
 
       - name: Upload the iPhone IPA
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -63,6 +84,34 @@ jobs:
           path: Chat-Mods-LiveContainer.ipa
           if-no-files-found: error
           compression-level: 0
+
+      - name: Check Bazel cache size before upload
+        id: bazel_cache_size
+        if: ${{ !cancelled() && inputs.login_mode == 'test-login' && (steps.build_ipa.outcome == 'success' || steps.build_ipa.outcome == 'failure') }}
+        continue-on-error: true
+        run: |
+          cache_dir="$RUNNER_TEMP/chat-mods-bazel"
+          if [[ ! -d "$cache_dir/ac" ]]; then
+            exit 0
+          fi
+          for attempt in {1..10}; do
+            size_kib="$(du -sk "$cache_dir" | awk '{ print $1 }')"
+            if (( size_kib <= 8 * 1024 * 1024 )); then
+              echo 'upload=true' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "Skipping Bazel cache upload: $size_kib KiB exceeds the 8 GiB budget."
+
+      - name: Save Bazel build cache
+        if: ${{ !cancelled() && steps.bazel_cache_size.outputs.upload == 'true' && steps.bazel_cache.outputs.cache-primary-key != '' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/chat-mods-bazel
+          key: ${{ steps.bazel_cache.outputs.cache-primary-key }}
 
   repack:
     if: inputs.repack_run != ''
