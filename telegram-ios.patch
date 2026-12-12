@@ -255,7 +255,7 @@ index caf06427..c965ba54 100644
                              case .bubble:
                                  let rect = CGRect(origin: CGPoint(), size: displayDimensions).insetBy(dx: inset, dy: inset)
 diff --git a/submodules/ChatListUI/Sources/ChatListController.swift b/submodules/ChatListUI/Sources/ChatListController.swift
-index 044aa755..98585fc6 100644
+index 044aa755..af64e50e 100644
 --- a/submodules/ChatListUI/Sources/ChatListController.swift
 +++ b/submodules/ChatListUI/Sources/ChatListController.swift
 @@ -238,6 +238,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
@@ -387,6 +387,15 @@ index 044aa755..98585fc6 100644
                          filterItems.append(.filter(id: id, text: title, unread: ChatListFilterTabEntryUnreadCount(value: unreadCount, hasUnmuted: hasUnmutedUnread)))
                  }
              }
+@@ -4753,7 +4812,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
+             searchContentNode = navigationBarView.searchContentNode
+         }
+         
+-        if let searchContentNode {
++        if let searchContentNode, !self.chatListDisplayNode.chatModsUsesCompactSearch {
+             let previousFrame = searchContentNode.placeholderNode.frame
+             if case .chatList(.root) = self.location {
+                 searchContentNode.placeholderNode.frame = previousFrame.offsetBy(dx: 0.0, dy: 79.0)
 @@ -7151,6 +7210,20 @@ public func chatListDownloadsSearchAccessory(state: ChatListDownloadsState, them
      ))
  }
@@ -489,7 +498,7 @@ index 044aa755..98585fc6 100644
          switch location {
          case let .chatList(groupId):
 diff --git a/submodules/ChatListUI/Sources/ChatListControllerNode.swift b/submodules/ChatListUI/Sources/ChatListControllerNode.swift
-index 12600a57..32bd387e 100644
+index 12600a57..dabf822b 100644
 --- a/submodules/ChatListUI/Sources/ChatListControllerNode.swift
 +++ b/submodules/ChatListUI/Sources/ChatListControllerNode.swift
 @@ -1590,6 +1590,12 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
@@ -586,7 +595,21 @@ index 12600a57..32bd387e 100644
          
          if let inlineStackContainerNode = self.inlineStackContainerNode {
              var inlineStackContainerNodeTransition = transition
-@@ -2749,6 +2770,9 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
+@@ -2356,7 +2377,12 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
+                 return
+             }
+             
+-            strongSelf.isSearchDisplayControllerActive = ChatListNavigationBar.ActiveSearch(isExternal: placeholderNode == nil)
++            let opensFromCompactButton = placeholderNode == nil && strongSelf.chatModsUsesCompactSearch
++            strongSelf.isSearchDisplayControllerActive = ChatListNavigationBar.ActiveSearch(isExternal: placeholderNode == nil && !opensFromCompactButton)
++            if opensFromCompactButton {
++                // Compact mode has no idle search host. Lay out the active field before inserting its input node.
++                let _ = strongSelf.updateNavigationBar(layout: containerLayout, deferScrollApplication: false, transition: .immediate)
++            }
+             
+             strongSelf.searchDisplayController?.containerLayoutUpdated(containerLayout, navigationBarHeight: cleanNavigationBarHeight, transition: .immediate)
+             strongSelf.searchDisplayController?.activate(insertSubnode: { [weak self] subnode, isSearchBar in
+@@ -2749,6 +2775,9 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
  }
  
  public func shouldDisplayStoriesInChatListHeader(storySubscriptions: EngineStorySubscriptions, isHidden: Bool) -> Bool {
@@ -1088,6 +1111,158 @@ index 00000000..33a6e17c
 +        })
 +    }))
 +}
+diff --git a/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift
+new file mode 100644
+index 00000000..9a34fc82
+--- /dev/null
++++ b/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift
+@@ -0,0 +1,146 @@
++import Foundation
++import AccountContext
++import Display
++import ItemListUI
++import PresentationDataUtils
++import SwiftSignalKit
++import TelegramCore
++import TelegramPresentationData
++
++private struct ChatModsAyuActions {
++    let updateDeleted: (Bool) -> Void
++    let updateEdits: (Bool) -> Void
++    let openArchive: (Bool) -> Void
++    let clearArchive: () -> Void
++}
++
++private enum ChatModsAyuEntry: ItemListNodeEntry {
++    case saveDeleted(String, Bool)
++    case saveEdits(String, Bool)
++    case archive(String, edits: Bool)
++    case clear(String)
++    case caption(Int32, String)
++    case text(Int32, String)
++
++    var stableId: Int32 {
++        switch self {
++        case .saveDeleted: return 0
++        case .saveEdits: return 1
++        case let .archive(_, edits): return edits ? 3 : 2
++        case .clear: return 4
++        case let .caption(index, _): return index * 2 + 10
++        case let .text(index, _): return index * 2 + 11
++        }
++    }
++
++    var section: ItemListSectionId {
++        switch self {
++        case .saveDeleted, .saveEdits: return 0
++        case .archive: return 1
++        case .clear: return 2
++        case let .caption(index, _), let .text(index, _): return index + 3
++        }
++    }
++
++    static func < (lhs: Self, rhs: Self) -> Bool {
++        return lhs.stableId < rhs.stableId
++    }
++
++    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
++        switch self {
++        case let .saveDeleted(title, value):
++            let actions = arguments as! ChatModsAyuActions
++            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: value, sectionId: self.section, style: .blocks, updated: actions.updateDeleted)
++        case let .saveEdits(title, value):
++            let actions = arguments as! ChatModsAyuActions
++            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: value, sectionId: self.section, style: .blocks, updated: actions.updateEdits)
++        case let .archive(title, edits):
++            let actions = arguments as! ChatModsAyuActions
++            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: "", labelStyle: .text, sectionId: self.section, style: .blocks, action: { actions.openArchive(edits) })
++        case let .clear(title):
++            let actions = arguments as! ChatModsAyuActions
++            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: actions.clearArchive)
++        case let .caption(_, title):
++            return ItemListSectionHeaderItem(presentationData: presentationData, text: title, sectionId: self.section)
++        case let .text(_, text):
++            return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
++        }
++    }
++}
++
++public func chatModsAyuSettingsController(context: AccountContext) -> ViewController {
++    var openArchive: ((Bool) -> Void)?
++    var clearArchive: (() -> Void)?
++    let actions = ChatModsAyuActions(updateDeleted: { enabled in
++        let _ = context.engine.messages.updateChatModsHistorySettings(savesDeletedMessages: enabled).startStandalone()
++    }, updateEdits: { enabled in
++        let _ = context.engine.messages.updateChatModsHistorySettings(savesEdits: enabled).startStandalone()
++    }, openArchive: { edits in
++        openArchive?(edits)
++    }, clearArchive: {
++        clearArchive?()
++    })
++
++    let signal = combineLatest(context.sharedContext.presentationData, context.engine.messages.chatModsHistorySettings())
++    |> map { presentationData, settings -> (ItemListControllerState, (ItemListNodeState, Any)) in
++        let isRussian = presentationData.strings.baseLanguageCode == "ru"
++        let entries: [ChatModsAyuEntry] = [
++            .saveDeleted(isRussian ? "Сохранять удалённые сообщения" : "Save Deleted Messages", settings.savesDeletedMessages),
++            .saveEdits(isRussian ? "Сохранять историю правок" : "Save Edit History", settings.savesEdits),
++            .archive(isRussian ? "Удалённые сообщения" : "Deleted Messages", edits: false),
++            .archive(isRussian ? "История правок" : "Edit History", edits: true),
++            .clear(isRussian ? "Очистить локальную историю" : "Clear Local History"),
++            .text(0, isRussian ? "На устройстве сохраняются текст и подписи полученных сообщений. История правок доступна через меню сообщения." : "Keeps text and captions of received messages on this device. Edit history is available in the message menu.")
++        ]
++        let presentation = ItemListPresentationData(presentationData)
++        let state = ItemListControllerState(presentationData: presentation, title: .text("Ayu"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
++        return (state, (ItemListNodeState(presentationData: presentation, entries: entries, style: .blocks, animateChanges: false), actions))
++    }
++    let controller = ItemListController(context: context, state: signal)
++    openArchive = { [weak controller] edits in
++        (controller?.navigationController as? NavigationController)?.pushViewController(chatModsHistoryController(context: context, records: context.engine.messages.chatModsSavedHistory(edits: edits), isEditHistory: edits, showsChatTitle: true))
++    }
++    clearArchive = { [weak controller] in
++        let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
++        let text = strings.baseLanguageCode == "ru" ? "Удалить сохранённые сообщения и историю правок с этого устройства?" : "Clear saved deletions and edits from this device?"
++        controller?.present(textAlertController(context: context, title: nil, text: text, actions: [
++            TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {}),
++            TextAlertAction(type: .destructiveAction, title: strings.Common_Delete, action: {
++                let _ = context.engine.messages.clearChatModsHistory().startStandalone()
++            })
++        ]), in: .window(.root))
++    }
++    return controller
++}
++
++public func chatModsEditHistoryController(context: AccountContext, records: [ChatModsHistoryRecord]) -> ViewController {
++    return chatModsHistoryController(context: context, records: .single(records), isEditHistory: true, showsChatTitle: false)
++}
++
++private func chatModsHistoryController(context: AccountContext, records: Signal<[ChatModsHistoryRecord], NoError>, isEditHistory: Bool, showsChatTitle: Bool) -> ViewController {
++    let signal = combineLatest(context.sharedContext.presentationData, records)
++    |> map { presentationData, records -> (ItemListControllerState, (ItemListNodeState, Any)) in
++        let strings = presentationData.strings
++        let isRussian = strings.baseLanguageCode == "ru"
++        let title = isEditHistory ? (isRussian ? "История правок" : "Edit History") : (isRussian ? "Удалённые сообщения" : "Deleted Messages")
++        let formatter = DateFormatter()
++        formatter.locale = Locale(identifier: strings.baseLanguageCode)
++        formatter.dateStyle = .medium
++        formatter.timeStyle = .short
++        var entries: [ChatModsAyuEntry] = []
++        for (index, record) in records.enumerated() {
++            let date = formatter.string(from: Date(timeIntervalSince1970: TimeInterval(record.timestamp)))
++            let caption = [showsChatTitle ? record.chatTitle : "", showsChatTitle && record.authorName == record.chatTitle ? "" : record.authorName, date]
++                .filter { !$0.isEmpty }.joined(separator: " · ")
++            entries.append(.caption(Int32(index), caption))
++            entries.append(.text(Int32(index), record.text))
++        }
++        if entries.isEmpty {
++            entries.append(.text(0, isRussian ? "Здесь появятся сохранённые сообщения." : "Saved messages will appear here."))
++        }
++        let presentation = ItemListPresentationData(presentationData)
++        let state = ItemListControllerState(presentationData: presentation, title: .text(title), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: strings.Common_Back))
++        return (state, (ItemListNodeState(presentationData: presentation, entries: entries, style: .blocks, animateChanges: false), ()))
++    }
++    return ItemListController(context: context, state: signal)
++}
 diff --git a/submodules/SettingsUI/Sources/ChatModsCommandSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsCommandSettingsController.swift
 new file mode 100644
 index 00000000..56f731a0
@@ -1317,10 +1492,11 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..53142486
+index 00000000..e1d06246
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,304 @@
+@@ -0,0 +1,364 @@
++import UIKit
 +import AccountContext
 +import Display
 +import ItemListUI
@@ -1452,7 +1628,6 @@ index 00000000..53142486
 +    let openMenu: (ChatModsSettingsMenu) -> Void
 +    let openThemes: () -> Void
 +    let applyWallpaperAccent: () -> Void
-+    let openPlugins: () -> Void
 +}
 +
 +private enum ChatModsSettingsEntry: ItemListNodeEntry {
@@ -1463,7 +1638,6 @@ index 00000000..53142486
 +    case option(ChatModsAppearanceOption, String, Bool)
 +    case themes(String)
 +    case wallpaperAccent(String)
-+    case plugins(String)
 +
 +    var section: ItemListSectionId {
 +        switch self {
@@ -1488,7 +1662,6 @@ index 00000000..53142486
 +            }
 +        case .hideBubbleTails: return 1
 +        case .themes, .wallpaperAccent: return 4
-+        case .plugins: return 6
 +        }
 +    }
 +
@@ -1502,7 +1675,6 @@ index 00000000..53142486
 +        case .themes: return 401
 +        case .wallpaperAccent: return 408
 +        case let .option(option, _, _): return self.section * 100 + 10 + option.rawValue
-+        case .plugins: return Int32.max
 +        }
 +    }
 +
@@ -1527,18 +1699,86 @@ index 00000000..53142486
 +            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: "", labelStyle: .text, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: arguments.openThemes)
 +        case let .wallpaperAccent(title):
 +            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: "", labelStyle: .text, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: arguments.applyWallpaperAccent)
-+        case let .plugins(title):
-+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: "", labelStyle: .text, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: arguments.openPlugins)
 +        }
 +    }
 +}
 +
++private enum ChatModsSettingsCategory: Int32, CaseIterable {
++    case appearance
++    case chats
++    case gestures
++    case plugins
++
++    var sections: Set<ItemListSectionId> {
++        switch self {
++        case .appearance: return [4, 5]
++        case .chats: return [0, 1, 2]
++        case .gestures: return [3]
++        case .plugins: return []
++        }
++    }
++
++    func title(isRussian: Bool) -> String {
++        switch self {
++        case .appearance: return isRussian ? "Внешний вид" : "Appearance"
++        case .chats: return isRussian ? "Чаты" : "Chats"
++        case .gestures: return isRussian ? "Управление" : "Gestures and Input"
++        case .plugins: return isRussian ? "Плагины" : "Plugins"
++        }
++    }
++
++    var iconName: String {
++        switch self {
++        case .appearance: return "paintpalette"
++        case .chats: return "bubble.left.and.bubble.right"
++        case .gestures: return "hand.tap"
++        case .plugins: return "puzzlepiece.extension"
++        }
++    }
++}
++
++private struct ChatModsCategoryEntry: ItemListNodeEntry {
++    let category: ChatModsSettingsCategory
++    let title: String
++
++    var section: ItemListSectionId { return 0 }
++    var stableId: Int32 { return self.category.rawValue }
++
++    static func < (lhs: Self, rhs: Self) -> Bool {
++        return lhs.stableId < rhs.stableId
++    }
++
++    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
++        let open = arguments as! (ChatModsSettingsCategory) -> Void
++        let icon = UIImage(systemName: self.category.iconName)?.withTintColor(presentationData.theme.list.itemAccentColor, renderingMode: .alwaysOriginal)
++        return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: icon, title: self.title, label: "", labelStyle: .text, sectionId: self.section, style: .blocks, action: { open(self.category) })
++    }
++}
++
 +public func chatModsSettingsController(context: AccountContext) -> ViewController {
++    var openCategory: ((ChatModsSettingsCategory) -> Void)?
++    let open: (ChatModsSettingsCategory) -> Void = { openCategory?($0) }
++    let signal = context.sharedContext.presentationData
++    |> map { presentationData -> (ItemListControllerState, (ItemListNodeState, Any)) in
++        let isRussian = presentationData.strings.baseLanguageCode == "ru"
++        let entries = ChatModsSettingsCategory.allCases.map { ChatModsCategoryEntry(category: $0, title: $0.title(isRussian: isRussian)) }
++        let presentation = ItemListPresentationData(presentationData)
++        let state = ItemListControllerState(presentationData: presentation, title: .text("Chat Mods"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
++        return (state, (ItemListNodeState(presentationData: presentation, entries: entries, style: .blocks, animateChanges: false), open))
++    }
++    let controller = ItemListController(context: context, state: signal)
++    openCategory = { [weak controller] category in
++        let screen = category == .plugins ? chatModsPluginsController(context: context) : chatModsCategoryController(context: context, category: category)
++        (controller?.navigationController as? NavigationController)?.pushViewController(screen)
++    }
++    return controller
++}
++
++private func chatModsCategoryController(context: AccountContext, category: ChatModsSettingsCategory) -> ViewController {
 +    let snapshot = ValuePromise(ChatModsSettingsSnapshot(), ignoreRepeated: true)
 +    var openMenu: ((ChatModsSettingsMenu) -> Void)?
 +    var openThemes: (() -> Void)?
 +    var applyWallpaperAccent: (() -> Void)?
-+    var openPlugins: (() -> Void)?
 +    let arguments = ChatModsSettingsArguments(updateOption: { option, enabled in
 +        option.setEnabled(enabled)
 +        snapshot.set(ChatModsSettingsSnapshot())
@@ -1560,8 +1800,6 @@ index 00000000..53142486
 +        openThemes?()
 +    }, applyWallpaperAccent: {
 +        applyWallpaperAccent?()
-+    }, openPlugins: {
-+        openPlugins?()
 +    })
 +
 +    let themeSettings = context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.presentationThemeSettings])
@@ -1595,11 +1833,11 @@ index 00000000..53142486
 +        entries += ChatModsSettingsMenu.allCases.map { menu in
 +            .menu(menu, menu.title(languageCode: languageCode), menu.label(snapshot: snapshot, languageCode: languageCode))
 +        }
-+        entries.append(.plugins(isRussian ? "Плагины" : "Plugins"))
++        entries.removeAll(where: { !category.sections.contains($0.section) })
 +        entries.sort()
 +
 +        let presentation = ItemListPresentationData(presentationData)
-+        let controllerState = ItemListControllerState(presentationData: presentation, title: .text("Chat Mods"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
++        let controllerState = ItemListControllerState(presentationData: presentation, title: .text(category.title(isRussian: isRussian)), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
 +        let listState = ItemListNodeState(presentationData: presentation, entries: entries, style: .blocks, animateChanges: false)
 +        return (controllerState, (listState, arguments))
 +    }
@@ -1611,9 +1849,6 @@ index 00000000..53142486
 +            snapshot.set(ChatModsSettingsSnapshot())
 +        }) + [TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {})]
 +        controller?.present(textAlertController(context: context, title: nil, text: menu.title(languageCode: languageCode), actions: actions, actionLayout: .vertical), in: .window(.root))
-+    }
-+    openPlugins = { [weak controller] in
-+        (controller?.navigationController as? NavigationController)?.pushViewController(chatModsPluginsController(context: context))
 +    }
 +    openThemes = { [weak controller] in
 +        (controller?.navigationController as? NavigationController)?.pushViewController(themeSettingsController(context: context))
@@ -2034,6 +2269,298 @@ index 128c538e..62e4cdaa 100644
              )),
              environment: {},
              containerSize: sidePlacement?.frame.size ?? CGSize(width: params.layout.size.width - tabBarSideInset * 2.0, height: 100.0)
+diff --git a/submodules/TelegramCore/Sources/PendingMessages/RequestEditMessage.swift b/submodules/TelegramCore/Sources/PendingMessages/RequestEditMessage.swift
+index 5d933383..b468b4ca 100644
+--- a/submodules/TelegramCore/Sources/PendingMessages/RequestEditMessage.swift
++++ b/submodules/TelegramCore/Sources/PendingMessages/RequestEditMessage.swift
+@@ -281,6 +281,7 @@ private func requestEditMessageInternal(accountPeerId: PeerId, postbox: Postbox,
+ 
+                                         if let message = StoreMessage(apiMessage: message, accountPeerId: accountPeerId, peerIsForum: peer.isForumOrMonoForum), case let .Id(id) = message.id {
+                                             transaction.updateMessage(id, update: { previousMessage in
++                                                ChatModsHistoryArchive.captureLocalEdit(transaction: transaction, previous: previousMessage, updated: message)
+                                                 var updatedFlags = message.flags
+                                                 var updatedLocalTags = message.localTags
+                                                 if previousMessage.localTags.contains(.OutgoingLiveLocation) {
+@@ -307,6 +308,7 @@ private func requestEditMessageInternal(accountPeerId: PeerId, postbox: Postbox,
+ 
+                                         if let message = StoreMessage(apiMessage: message, accountPeerId: accountPeerId, peerIsForum: peer.isForumOrMonoForum), case let .Id(id) = message.id {
+                                             transaction.updateMessage(id, update: { previousMessage in
++                                                ChatModsHistoryArchive.captureLocalEdit(transaction: transaction, previous: previousMessage, updated: message)
+                                                 var updatedFlags = message.flags
+                                                 var updatedLocalTags = message.localTags
+                                                 if previousMessage.localTags.contains(.OutgoingLiveLocation) {
+@@ -333,6 +335,7 @@ private func requestEditMessageInternal(accountPeerId: PeerId, postbox: Postbox,
+ 
+                                         if let message = StoreMessage(apiMessage: message, accountPeerId: accountPeerId, peerIsForum: peer.isForumOrMonoForum), case let .Id(id) = message.id {
+                                             transaction.updateMessage(id, update: { previousMessage in
++                                                ChatModsHistoryArchive.captureLocalEdit(transaction: transaction, previous: previousMessage, updated: message)
+                                                 var updatedFlags = message.flags
+                                                 var updatedLocalTags = message.localTags
+                                                 if previousMessage.localTags.contains(.OutgoingLiveLocation) {
+@@ -359,6 +362,7 @@ private func requestEditMessageInternal(accountPeerId: PeerId, postbox: Postbox,
+                                         
+                                         if let message = StoreMessage(apiMessage: message, accountPeerId: accountPeerId, peerIsForum: peer.isForumOrMonoForum), case let .Id(id) = message.id {
+                                             transaction.updateMessage(id, update: { previousMessage in
++                                                ChatModsHistoryArchive.captureLocalEdit(transaction: transaction, previous: previousMessage, updated: message)
+                                                 var updatedFlags = message.flags
+                                                 var updatedLocalTags = message.localTags
+                                                 if previousMessage.localTags.contains(.OutgoingLiveLocation) {
+diff --git a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
+index 5244f7b5..12439759 100644
+--- a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
++++ b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
+@@ -326,7 +326,8 @@ extension ReplayContext {
+     
+     func applyDeleteMessagesWithGlobalIds(_ ids: [Int32]) {
+         // An id that names no stored message names no chat: the counters that could count it are forgotten.
+-        let attributed = transaction.messageIdsForGlobalIds(ids).count
++        let attributedMessages = transaction.messageIdsForGlobalIds(ids)
++        self.captureChatModsDeletions(attributedMessages)
+         var resourceIds: [MediaResourceId] = []
+         transaction.deleteMessagesWithGlobalIds(ids, forEachMedia: { media in
+             addMessageMediaResourceIdsToRemove(media: media, resourceIds: &resourceIds)
+@@ -335,17 +336,34 @@ extension ReplayContext {
+             let _ = mediaBox.removeCachedResources(Array(Set(resourceIds)), force: true).start()
+         }
+         deletedMessageIds.append(contentsOf: ids.map { .global($0) })
+-        if attributed < Set(ids).count {
++        if attributedMessages.count < Set(ids).count {
+             forgetMessageCountersOfUnattributedIds(transaction: transaction)
+         }
+     }
+     
+     func applyDeleteMessages(_ ids: [MessageId]) {
++        self.captureChatModsDeletions(ids)
+         _internal_deleteMessages(transaction: transaction, mediaBox: mediaBox, ids: ids, manualAddMessageThreadStatsDifference: { id, add, remove in
+             self.addMessageThreadStatsDifference(threadKey: id, remove: remove, addedMessagePeer: nil, addedMessageId: nil, isOutgoing: false)
+         })
+         deletedMessageIds.append(contentsOf: ids.map { .messageId($0) })
+     }
++
++    private func captureChatModsDeletions(_ ids: [MessageId]) {
++        guard self.chatModsHistorySettings.savesDeletedMessages else {
++            return
++        }
++        let records = ChatModsHistoryArchive.deletedRecords(transaction: self.transaction, ids: ids)
++        guard !records.isEmpty else {
++            return
++        }
++        if self.chatModsHistoryArchive == nil {
++            self.chatModsHistoryArchive = ChatModsHistoryArchive.read(transaction: self.transaction)
++        }
++        for record in records {
++            self.chatModsHistoryArchive?.recordDeletion(record)
++        }
++    }
+     
+     func applyUpdateMinAvailableMessage(_ id: MessageId) {
+         if let message = transaction.getMessage(id) {
+@@ -363,6 +381,12 @@ extension ReplayContext {
+     func applyEditMessage(_ id: MessageId, _ message: StoreMessage) {
+         var generatedEvent: (reactionAuthor: Peer, reaction: MessageReaction.Reaction, message: Message, timestamp: Int32)?
+         transaction.updateMessage(id, update: { previousMessage in
++            if self.chatModsHistorySettings.savesEdits, let record = ChatModsHistoryArchive.previousVersion(of: previousMessage, updated: message) {
++                if self.chatModsHistoryArchive == nil {
++                    self.chatModsHistoryArchive = ChatModsHistoryArchive.read(transaction: self.transaction)
++                }
++                self.chatModsHistoryArchive?.recordEdit(record)
++            }
+             let peers: [PeerId:Peer] = previousMessage.peers.reduce([:], { current, value in
+                 var current = current
+                 current[value.0] = value.1
+diff --git a/submodules/TelegramCore/Sources/State/Sync/StateReplay.swift b/submodules/TelegramCore/Sources/State/Sync/StateReplay.swift
+index dba5b155..616c67f8 100644
+--- a/submodules/TelegramCore/Sources/State/Sync/StateReplay.swift
++++ b/submodules/TelegramCore/Sources/State/Sync/StateReplay.swift
+@@ -258,6 +258,8 @@ final class ReplayContext {
+     var syncChatListFilters = false
+     /// Event, also recorded by `FinalStateReplayer.applyReplay` in `messagesRemovedContext`.
+     var deletedMessageIds: [DeletedMessageId] = []
++    lazy var chatModsHistorySettings = ChatModsHistorySettings.read(transaction: self.transaction)
++    var chatModsHistoryArchive: ChatModsHistoryArchive?
+     /// Event.
+     var updateConfig = false
+     /// Event.
+@@ -623,6 +625,7 @@ final class ReplayContext {
+     /// `applyUpdateSecretChat` (a discarded chat whose history is removed) and, here, by `processAddedSecretMessages`
+     /// (a decrypted deletion or history clear).
+     func finalize() {
++        self.chatModsHistoryArchive?.write(transaction: self.transaction)
+         // A counter key cleared moments ago that this batch moved is forgotten (an update made before the clear cannot be
+         // told from a newer one; confirmed means exact).
+         forgetMessageCountersMovedAfterClears(transaction: transaction)
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsHistory.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsHistory.swift
+new file mode 100644
+index 00000000..00471229
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsHistory.swift
+@@ -0,0 +1,145 @@
++import Foundation
++import Postbox
++import SwiftSignalKit
++
++public struct ChatModsHistorySettings: Codable, Equatable {
++    public fileprivate(set) var savesDeletedMessages = false
++    public fileprivate(set) var savesEdits = false
++
++    fileprivate static let key = ValueBoxKey("ChatMods.history.settings.v1")
++
++    static func read(transaction: Transaction) -> Self {
++        return transaction.getPreferencesEntry(key: Self.key)?.get(Self.self) ?? Self()
++    }
++}
++
++public struct ChatModsHistoryRecord: Codable, Equatable {
++    public let messageId: EngineMessage.Id
++    public let chatTitle: String
++    public let authorName: String
++    public let timestamp: Int32
++    public let text: String
++
++    init?(message: Message) {
++        guard message.id.namespace == Namespaces.Message.Cloud,
++              message.id.peerId.namespace != Namespaces.Peer.SecretChat,
++              !message.isCopyProtected(),
++              !message.attributes.contains(where: {
++                  $0 is AutoremoveTimeoutMessageAttribute || $0 is AutoclearTimeoutMessageAttribute
++                      || $0 is EphemeralMessageAttribute || $0 is EphemeralOutgoingMessageAttribute
++                      || $0 is RestrictedContentMessageAttribute
++              }),
++              !message.media.contains(where: { $0 is TelegramMediaPaidContent }),
++              message.text.contains(where: { !$0.isWhitespace }) else {
++            return nil
++        }
++        self.messageId = message.id
++        self.chatTitle = message.peers[message.id.peerId]?.debugDisplayTitle ?? ""
++        self.authorName = message.author?.debugDisplayTitle ?? ""
++        self.timestamp = (message.attributes.first(where: { $0 is EditedMessageAttribute }) as? EditedMessageAttribute)?.date ?? message.timestamp
++        self.text = message.text
++    }
++}
++
++struct ChatModsHistoryArchive: Codable {
++    static let key = ValueBoxKey("ChatMods.history.archive.v1")
++    private static let recordLimit = 1000
++
++    private(set) var deleted: [ChatModsHistoryRecord] = []
++    private(set) var edits: [ChatModsHistoryRecord] = []
++
++    static func read(transaction: Transaction) -> Self {
++        return transaction.getPreferencesEntry(key: Self.key)?.get(Self.self) ?? Self()
++    }
++
++    func write(transaction: Transaction) {
++        transaction.setPreferencesEntry(key: Self.key, value: PreferencesEntry(self))
++    }
++
++    mutating func recordDeletion(_ record: ChatModsHistoryRecord) {
++        self.deleted.removeAll(where: { $0.messageId == record.messageId })
++        self.deleted.append(record)
++        if self.deleted.count > Self.recordLimit {
++            self.deleted.removeFirst(self.deleted.count - Self.recordLimit)
++        }
++    }
++
++    mutating func recordEdit(_ record: ChatModsHistoryRecord) {
++        if let latest = self.edits.last(where: { $0.messageId == record.messageId }), latest.timestamp == record.timestamp && latest.text == record.text {
++            return
++        }
++        self.edits.append(record)
++        if self.edits.count > Self.recordLimit {
++            self.edits.removeFirst(self.edits.count - Self.recordLimit)
++        }
++    }
++
++    static func previousVersion(of message: Message, updated: StoreMessage) -> ChatModsHistoryRecord? {
++        guard message.text != updated.text, !updated.flags.contains(.CopyProtected),
++              !updated.attributes.contains(where: { $0 is AutoremoveTimeoutMessageAttribute || $0 is AutoclearTimeoutMessageAttribute }),
++              !updated.media.contains(where: { $0 is TelegramMediaPaidContent }) else {
++            return nil
++        }
++        return ChatModsHistoryRecord(message: message)
++    }
++
++    static func captureLocalEdit(transaction: Transaction, previous: Message, updated: StoreMessage) {
++        guard ChatModsHistorySettings.read(transaction: transaction).savesEdits,
++              let record = Self.previousVersion(of: previous, updated: updated) else {
++            return
++        }
++        var archive = Self.read(transaction: transaction)
++        archive.recordEdit(record)
++        archive.write(transaction: transaction)
++    }
++
++    static func deletedRecords(transaction: Transaction, ids: [MessageId]) -> [ChatModsHistoryRecord] {
++        return ids.compactMap { id in
++            transaction.getMessage(id).flatMap(ChatModsHistoryRecord.init(message:))
++        }
++    }
++}
++
++public extension TelegramEngine.Messages {
++    func chatModsHistorySettings() -> Signal<ChatModsHistorySettings, NoError> {
++        return self.account.postbox.preferencesView(keys: [ChatModsHistorySettings.key])
++        |> map { view in
++            view.values[ChatModsHistorySettings.key]?.get(ChatModsHistorySettings.self) ?? ChatModsHistorySettings()
++        }
++        |> distinctUntilChanged
++    }
++
++    func updateChatModsHistorySettings(savesDeletedMessages: Bool? = nil, savesEdits: Bool? = nil) -> Signal<Void, NoError> {
++        return self.account.postbox.transaction { transaction in
++            var settings = ChatModsHistorySettings.read(transaction: transaction)
++            if let savesDeletedMessages {
++                settings.savesDeletedMessages = savesDeletedMessages
++            }
++            if let savesEdits {
++                settings.savesEdits = savesEdits
++            }
++            transaction.setPreferencesEntry(key: ChatModsHistorySettings.key, value: PreferencesEntry(settings))
++        }
++    }
++
++    func chatModsSavedHistory(edits: Bool) -> Signal<[ChatModsHistoryRecord], NoError> {
++        return self.account.postbox.preferencesView(keys: [ChatModsHistoryArchive.key])
++        |> map { view in
++            let archive = view.values[ChatModsHistoryArchive.key]?.get(ChatModsHistoryArchive.self) ?? ChatModsHistoryArchive()
++            return Array((edits ? archive.edits : archive.deleted).reversed())
++        }
++        |> distinctUntilChanged
++    }
++
++    func chatModsEditHistory(messageId: EngineMessage.Id) -> Signal<[ChatModsHistoryRecord], NoError> {
++        return self.account.postbox.transaction { transaction in
++            Array(ChatModsHistoryArchive.read(transaction: transaction).edits.filter { $0.messageId == messageId }.reversed())
++        }
++    }
++
++    func clearChatModsHistory() -> Signal<Void, NoError> {
++        return self.account.postbox.transaction { transaction in
++            transaction.setPreferencesEntry(key: ChatModsHistoryArchive.key, value: nil)
++        }
++    }
++}
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/DeleteMessagesInteractively.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/DeleteMessagesInteractively.swift
+index e32a434f..e16d66ba 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/DeleteMessagesInteractively.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/DeleteMessagesInteractively.swift
+@@ -37,6 +37,16 @@ func _internal_deleteMessagesInteractively(account: Account, messageIds: [Messag
+             }
+         }
+ 
++        if ChatModsHistorySettings.read(transaction: transaction).savesDeletedMessages {
++            let records = ChatModsHistoryArchive.deletedRecords(transaction: transaction, ids: messageIds)
++            if !records.isEmpty {
++                var archive = ChatModsHistoryArchive.read(transaction: transaction)
++                for record in records {
++                    archive.recordDeletion(record)
++                }
++                archive.write(transaction: transaction)
++            }
++        }
+         deleteMessagesInteractively(transaction: transaction, stateManager: account.stateManager, postbox: account.postbox, messageIds: messageIds, type: type, removeIfPossiblyDelivered: true)
+         return ephemeralRequests
+     }
 diff --git a/submodules/TelegramPresentationData/Sources/PresentationData.swift b/submodules/TelegramPresentationData/Sources/PresentationData.swift
 index 48fb69ed..17164480 100644
 --- a/submodules/TelegramPresentationData/Sources/PresentationData.swift
@@ -2338,14 +2865,15 @@ index fac4f1a8..83c9321d 100644
      
      public static func uploadToneIcon(_ theme: PresentationTheme) -> UIImage? {
 diff --git a/submodules/TelegramPresentationData/Sources/Resources/PresentationResourcesSettings.swift b/submodules/TelegramPresentationData/Sources/Resources/PresentationResourcesSettings.swift
-index fb94ff06..9fc14b43 100644
+index fb94ff06..025269ea 100644
 --- a/submodules/TelegramPresentationData/Sources/Resources/PresentationResourcesSettings.swift
 +++ b/submodules/TelegramPresentationData/Sources/Resources/PresentationResourcesSettings.swift
-@@ -128,6 +128,7 @@ public struct PresentationResourcesSettings {
+@@ -128,6 +128,8 @@ public struct PresentationResourcesSettings {
      public static let security = renderSettingsIcon(name: "Item List/Icons/Privacy", backgroundColors: [colorGray])
      public static let dataAndStorage = renderSettingsIcon(name: "Item List/Icons/Data", backgroundColors: [colorGreen])
      public static let appearance = renderSettingsIcon(name: "Item List/Icons/Appearance", backgroundColors: [colorLightBlue])
 +    public static let chatMods = renderSettingsIcon(name: "Item List/Icons/Brush", backgroundColors: [colorViolet])
++    public static let chatModsAyu = renderSettingsIcon(name: "Item List/Icons/Data", backgroundColors: [colorPurple])
      public static let language = renderSettingsIcon(name: "Item List/Icons/Language", backgroundColors: [colorPurple])
      public static let powerSaving = renderSettingsIcon(name: "Item List/Icons/PowerSaving", backgroundColors: [colorOrange])
      public static let business = renderSettingsIcon(name: "Item List/Icons/Business", backgroundColors: [UIColor(rgb: 0xA95CE3), UIColor(rgb: 0xF16B80)])
@@ -3331,6 +3859,24 @@ index 6f76a9ca..c7a7ca0b 100644
                  )
              },
              selectedTab: selectedTab,
+diff --git a/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2ScreenSearch.swift b/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2ScreenSearch.swift
+index 592b4214..47cdcd1b 100644
+--- a/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2ScreenSearch.swift
++++ b/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2ScreenSearch.swift
+@@ -122,7 +122,12 @@ extension ChatListV2Screen {
+                 self.v2SearchDisplayController = v2SearchDisplayController
+                 self.componentView?.setPagesAccessibilityHidden(true)
+ 
+-                self.componentView?.activeSearch = ChatListNavigationBar.ActiveSearch(isExternal: placeholderNode == nil)
++                let opensFromCompactButton = placeholderNode == nil && self.componentView?.headerHost?.chatModsUsesCompactSearch == true
++                self.componentView?.activeSearch = ChatListNavigationBar.ActiveSearch(isExternal: placeholderNode == nil && !opensFromCompactButton)
++                if opensFromCompactButton {
++                    // This layout creates the search host before the display controller inserts its input node.
++                    self.headerContentUpdated(transition: .immediate)
++                }
+                 v2SearchDisplayController.containerLayoutUpdated(layout, navigationBarHeight: self.componentView?.headerHost?.height ?? 0.0, transition: .immediate)
+                 v2SearchDisplayController.activate(insertSubnode: { [weak self] subnode, isSearchBar in
+                     guard let self else {
 diff --git a/submodules/TelegramUI/Components/ChatListHeaderComponent/BUILD b/submodules/TelegramUI/Components/ChatListHeaderComponent/BUILD
 index 4f07a69c..b9b01780 100644
 --- a/submodules/TelegramUI/Components/ChatListHeaderComponent/BUILD
@@ -3712,14 +4258,15 @@ index b363c134..33c6fc18 100644
          public let contextAction: ((UIView, ContextGesture?) -> Void)?
          /// VoiceOver value: a state the button shows only as its icon (the chat list's proxy shield).
 diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
-index 939eafa5..65e74abd 100644
+index 939eafa5..6b447e48 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
 +++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
-@@ -179,6 +179,7 @@ enum PeerInfoSettingsSection {
+@@ -179,6 +179,8 @@ enum PeerInfoSettingsSection {
      case passwordSetup
      case dataAndStorage
      case appearance
 +    case chatMods
++    case chatModsAyu
      case language
      case stickers
      case premium
@@ -3748,28 +4295,33 @@ index d0857f9b..9c700d80 100644
                  let allHeaderButtons = Set(peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: strongSelf.headerIsInUserChat, isExpanded: false, videoCallsEnabled: strongSelf.videoCallsEnabled, isSecretChat: strongSelf.peerId.namespace == Namespaces.Peer.SecretChat, isContact: strongSelf.data?.isContact ?? false, threadInfo: data.threadData?.info))
                  let headerButtons = Set(peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: strongSelf.headerIsInUserChat, isExpanded: true, videoCallsEnabled: strongSelf.videoCallsEnabled, isSecretChat: strongSelf.peerId.namespace == Namespaces.Peer.SecretChat, isContact: strongSelf.data?.isContact ?? false, threadInfo: strongSelf.data?.threadData?.info))
 diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
-index fc2a50f5..89fe707b 100644
+index fc2a50f5..35483d22 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
 +++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift
-@@ -156,6 +156,8 @@ extension PeerInfoScreenNode {
+@@ -156,6 +156,10 @@ extension PeerInfoScreenNode {
              push(dataAndStorageController(context: self.context))
          case .appearance:
              push(themeSettingsController(context: self.context))
 +        case .chatMods:
 +            push(chatModsSettingsController(context: self.context))
++        case .chatModsAyu:
++            push(chatModsAyuSettingsController(context: self.context))
          case .language:
              push(LocalizationListController(context: self.context))
          case .premium:
 diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
-index db6637da..ffd968ca 100644
+index db6637da..fc312052 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
 +++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
-@@ -279,6 +279,9 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
+@@ -279,6 +279,12 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
      items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 3, text: presentationData.strings.Settings_Appearance, icon: PresentationResourcesSettings.appearance, action: {
          interaction.openSettings(.appearance)
      }))
 +    items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 7, text: "Chat Mods", icon: PresentationResourcesSettings.chatMods, action: {
 +        interaction.openSettings(.chatMods)
++    }))
++    items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 8, text: "Ayu", icon: PresentationResourcesSettings.chatModsAyu, action: {
++        interaction.openSettings(.chatModsAyu)
 +    }))
      
      items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 6, label: .text(data.isPowerSavingEnabled == true ? presentationData.strings.Settings_PowerSavingOn : presentationData.strings.Settings_PowerSavingOff), text: presentationData.strings.Settings_PowerSaving, icon: PresentationResourcesSettings.powerSaving, action: {
@@ -3923,62 +4475,68 @@ index 2ed1688f..a2c235d2 100644
              })
          }
 diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
-index da76cf78..41cb6499 100644
+index da76cf78..284a2332 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
 +++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift
-@@ -39,6 +39,7 @@ enum SettingsDestination {
+@@ -39,6 +39,8 @@ enum SettingsDestination {
      case passwordSetup
      case dataAndStorage
      case appearance
 +    case chatMods
++    case chatModsAyu
      case language
      case premium
      case premiumGift
-@@ -210,6 +211,8 @@ extension SettingsScreen {
+@@ -210,6 +212,10 @@ extension SettingsScreen {
              self.trimPush(dataAndStorageController(context: context))
          case .appearance:
              self.trimPush(themeSettingsController(context: context))
 +        case .chatMods:
 +            self.trimPush(chatModsSettingsController(context: context))
++        case .chatModsAyu:
++            self.trimPush(chatModsAyuSettingsController(context: context))
          case .language:
              self.trimPush(LocalizationListController(context: context))
          case .premium:
 diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsRowViews.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsRowViews.swift
-index d1f97fdc..9e70209b 100644
+index d1f97fdc..186605a7 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsRowViews.swift
 +++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsRowViews.swift
-@@ -215,6 +215,8 @@ enum SettingsRowBuilder {
+@@ -215,6 +215,10 @@ enum SettingsRowBuilder {
                      cardRows.append(disclosure("dataAndStorage", icon: PresentationResourcesSettings.dataAndStorage, title: strings.Settings_ChatSettings, destination: .dataAndStorage))
                  case .appearance:
                      cardRows.append(disclosure("appearance", icon: PresentationResourcesSettings.appearance, title: strings.Settings_Appearance, destination: .appearance))
 +                case .chatMods:
 +                    cardRows.append(disclosure("chatMods", icon: PresentationResourcesSettings.chatMods, title: "Chat Mods", destination: .chatMods))
++                case .chatModsAyu:
++                    cardRows.append(disclosure("chatModsAyu", icon: PresentationResourcesSettings.chatModsAyu, title: "Ayu", destination: .chatModsAyu))
                  case let .powerSaving(isOn):
                      cardRows.append(disclosure("powerSaving", icon: PresentationResourcesSettings.powerSaving, title: strings.Settings_PowerSaving, value: .text(isOn ? strings.Settings_PowerSavingOn : strings.Settings_PowerSavingOff), destination: .powerSaving))
                  case .language:
 diff --git a/submodules/TelegramUI/Components/Settings/SettingsModel/Sources/SettingsRows.swift b/submodules/TelegramUI/Components/Settings/SettingsModel/Sources/SettingsRows.swift
-index a1e5ad4e..44cfad92 100644
+index a1e5ad4e..9cff18f1 100644
 --- a/submodules/TelegramUI/Components/Settings/SettingsModel/Sources/SettingsRows.swift
 +++ b/submodules/TelegramUI/Components/Settings/SettingsModel/Sources/SettingsRows.swift
-@@ -120,6 +120,7 @@ public enum SettingsRow: Equatable {
+@@ -120,6 +120,8 @@ public enum SettingsRow: Equatable {
      case privacy
      case dataAndStorage
      case appearance
 +    case chatMods
++    case chatModsAyu
      case powerSaving(isOn: Bool)
      case language
      case premium
-@@ -211,7 +212,7 @@ public func settingsSections(_ f: SettingsFacts) -> [(section: SettingsSection,
+@@ -211,7 +213,7 @@ public func settingsSections(_ f: SettingsFacts) -> [(section: SettingsSection,
      shortcuts.append(.chatFolders)
      rows[.shortcuts] = shortcuts
  
 -    rows[.advanced] = [.notifications(warning: f.notificationsWarning), .privacy, .dataAndStorage, .appearance, .powerSaving(isOn: f.powerSavingOn), .language]
-+    rows[.advanced] = [.notifications(warning: f.notificationsWarning), .privacy, .dataAndStorage, .appearance, .chatMods, .powerSaving(isOn: f.powerSavingOn), .language]
++    rows[.advanced] = [.notifications(warning: f.notificationsWarning), .privacy, .dataAndStorage, .appearance, .chatMods, .chatModsAyu, .powerSaving(isOn: f.powerSavingOn), .language]
  
      var payment: [SettingsRow] = []
      let showsPremium = !f.premiumDisabled || f.contextIsPremium
 diff --git a/submodules/TelegramUI/Components/Settings/SettingsModel/Tests/SettingsModelTests.swift b/submodules/TelegramUI/Components/Settings/SettingsModel/Tests/SettingsModelTests.swift
-index 06ae9389..d39aea8d 100644
+index 06ae9389..322eb08a 100644
 --- a/submodules/TelegramUI/Components/Settings/SettingsModel/Tests/SettingsModelTests.swift
 +++ b/submodules/TelegramUI/Components/Settings/SettingsModel/Tests/SettingsModelTests.swift
 @@ -78,7 +78,7 @@ final class SettingsModelTests: XCTestCase {
@@ -3986,7 +4544,7 @@ index 06ae9389..d39aea8d 100644
          f.notificationsWarning = true
          f.powerSavingOn = true
 -        XCTAssertEqual(self.rows(f, in: .advanced), [.notifications(warning: true), .privacy, .dataAndStorage, .appearance, .powerSaving(isOn: true), .language])
-+        XCTAssertEqual(self.rows(f, in: .advanced), [.notifications(warning: true), .privacy, .dataAndStorage, .appearance, .chatMods, .powerSaving(isOn: true), .language])
++        XCTAssertEqual(self.rows(f, in: .advanced), [.notifications(warning: true), .privacy, .dataAndStorage, .appearance, .chatMods, .chatModsAyu, .powerSaving(isOn: true), .language])
      }
  
      func testPaymentRowsFollowPremiumDisabledAndBalances() {
@@ -4693,10 +5251,30 @@ index ea9b3ab6..fef753c8 100644
                                  } else {
                                      attributes.append(WebpagePreviewMessageAttribute(leadingPreview: !urlPreview.positionBelowText, forceLargeMedia: urlPreview.largeMedia, isManuallyAdded: true, isSafe: false))
 diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
-index 43adb0dd..57bd2122 100644
+index 43adb0dd..f23eff42 100644
 --- a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
 +++ b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
-@@ -1368,11 +1368,106 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -960,9 +960,17 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+         return (data, updatingMessageMedia, infoSummaryData, appConfig, isMessageRead, messageViewsPrivacyTips, availableReactions, translationSettings, loggingSettings, notificationSoundList, accountPeer)
+     }
+     
+-    return dataSignal
++    let editHistory: Signal<[ChatModsHistoryRecord], NoError>
++    if messages.count == 1, let message = messages.first, message.id.namespace == Namespaces.Message.Cloud,
++       message.editedTime != nil, !chatPresentationInterfaceState.copyProtectionEnabled, !message.isCopyProtected() {
++        editHistory = context.engine.messages.chatModsEditHistory(messageId: message.id)
++    } else {
++        editHistory = .single([])
++    }
++    return combineLatest(dataSignal, editHistory)
+     |> deliverOnMainQueue
+-    |> map { [context] data, updatingMessageMedia, infoSummaryData, appConfig, isMessageRead, messageViewsPrivacyTips, availableReactions, translationSettings, loggingSettings, notificationSoundList, accountPeer -> ContextController.Items in
++    |> map { [context] menuData, editHistory -> ContextController.Items in
++        let (data, updatingMessageMedia, infoSummaryData, appConfig, isMessageRead, messageViewsPrivacyTips, availableReactions, translationSettings, loggingSettings, notificationSoundList, accountPeer) = menuData
+         let isPremium = accountPeer?.isPremium ?? false
+ 
+         var actions: [ContextMenuItem] = []
+@@ -1368,11 +1376,116 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          }
          
          let isCopyProtected = chatPresentationInterfaceState.copyProtectionEnabled || message.isCopyProtected()
@@ -4706,6 +5284,16 @@ index 43adb0dd..57bd2122 100644
 +            && message.id.peerId.namespace != Namespaces.Peer.SecretChat
 +            && !message.containsSecretMedia
 +            && !message.attributes.contains(where: { $0 is RestrictedContentMessageAttribute })
++        if allowsChatModsMessageActions && !editHistory.isEmpty {
++            let title = chatPresentationInterfaceState.strings.baseLanguageCode == "ru" ? "История правок" : "Edit History"
++            actions.append(.action(ContextMenuActionItem(text: title, icon: { theme in
++                return generateTintedImage(image: UIImage(systemName: "clock.arrow.circlepath"), color: theme.contextMenu.primaryColor)
++            }, action: { controller, _ in
++                controller?.dismiss(completion: {
++                    controllerInteraction.navigationController()?.pushViewController(chatModsEditHistoryController(context: context, records: editHistory))
++                })
++            })))
++        }
 +        if allowsChatModsMessageActions && message.id.namespace == Namespaces.Message.Cloud && ChatModsAppearanceOption.showMessageDetails.isEnabled {
 +            let strings = chatPresentationInterfaceState.strings
 +            let isRussian = strings.baseLanguageCode == "ru"
@@ -4804,7 +5392,7 @@ index 43adb0dd..57bd2122 100644
                              return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor)
                          }, action: { _, f in
                              if let diceEmoji = diceEmoji {
-@@ -1473,6 +1568,27 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1473,6 +1586,27 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      }
                  }
                  
@@ -4832,7 +5420,7 @@ index 43adb0dd..57bd2122 100644
                  var showTranslateIfTopical = false
                  if let peer = chatPresentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramChannel, !(peer.addressName ?? "").isEmpty {
                      showTranslateIfTopical = true
-@@ -1494,7 +1610,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1494,7 +1628,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      canTranslate = false
                  }
                  if canTranslate {
@@ -4841,7 +5429,7 @@ index 43adb0dd..57bd2122 100644
                          return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.actionSheet.primaryTextColor)
                      }, action: { _, f in
                          if let richTranslationPage {
-@@ -1670,7 +1786,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1670,7 +1804,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          }
          
          if data.canEdit && !isPinnedMessages && !isMigrated {
@@ -4850,7 +5438,7 @@ index 43adb0dd..57bd2122 100644
                  return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Edit"), color: theme.actionSheet.primaryTextColor)
              }, action: { c, f in
                  if let _ = activeTodo {
-@@ -1991,7 +2107,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1991,7 +2125,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
  
          if data.messageActions.options.contains(.forward) {
              if !isCopyProtected {
