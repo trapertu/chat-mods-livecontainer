@@ -300,10 +300,10 @@ index 00000000..1ce93772
 +}
 diff --git a/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift b/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift
 new file mode 100644
-index 00000000..5bacbf3b
+index 00000000..e88f4676
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,116 @@
 +import UIKit
 +import AccountContext
 +import Display
@@ -314,11 +314,14 @@ index 00000000..5bacbf3b
 +
 +private enum ChatModsPluginChoice: Hashable {
 +    case native(ChatModsMessagePlugin)
++    case ported(ChatModsPortedPlugin)
 +    case python(ChatModsPythonPlugin)
 +
 +    var isEnabled: Bool {
 +        switch self {
 +        case let .native(plugin):
++            return plugin.isEnabled
++        case let .ported(plugin):
 +            return plugin.isEnabled
 +        case let .python(plugin):
 +            return plugin.isEnabled
@@ -329,6 +332,8 @@ index 00000000..5bacbf3b
 +        switch self {
 +        case let .native(plugin):
 +            plugin.setEnabled(enabled)
++        case let .ported(plugin):
++            plugin.setEnabled(enabled)
 +        case let .python(plugin):
 +            plugin.setEnabled(enabled)
 +        }
@@ -338,6 +343,8 @@ index 00000000..5bacbf3b
 +        switch self {
 +        case let .native(plugin):
 +            return plugin.title(languageCode: languageCode)
++        case let .ported(plugin):
++            return plugin.name
 +        case let .python(plugin):
 +            return plugin.name
 +        }
@@ -388,7 +395,9 @@ index 00000000..5bacbf3b
 +}
 +
 +func chatModsPluginsController(context: AccountContext) -> ViewController {
-+    let plugins = ChatModsMessagePlugin.allCases.map(ChatModsPluginChoice.native) + ChatModsPythonPlugin.installed.map(ChatModsPluginChoice.python)
++    let plugins = ChatModsMessagePlugin.allCases.map(ChatModsPluginChoice.native)
++        + ChatModsPortedPlugin.allCases.map(ChatModsPluginChoice.ported)
++        + ChatModsPythonPlugin.installed.map(ChatModsPluginChoice.python)
 +    let enabledPlugins = ValuePromise(Set(plugins.filter { $0.isEnabled }), ignoreRepeated: true)
 +    let update: (ChatModsPluginChoice, Bool) -> Void = { plugin, enabled in
 +        plugin.setEnabled(enabled)
@@ -904,6 +913,93 @@ index 6444271d..743d593e 100644
              
              let presentationDataPromise = Promise<PresentationData>()
              let appLockContext = AppLockContextImpl(rootPath: rootPath, window: self.mainWindow!, rootController: self.window?.rootViewController, applicationBindings: applicationBindings, accountManager: accountManager, presentationDataSignal: presentationDataPromise.get(), lockIconInitialFrame: {
+diff --git a/submodules/TelegramUI/Sources/ChatControllerNode.swift b/submodules/TelegramUI/Sources/ChatControllerNode.swift
+index ea9b3ab6..428c337d 100644
+--- a/submodules/TelegramUI/Sources/ChatControllerNode.swift
++++ b/submodules/TelegramUI/Sources/ChatControllerNode.swift
+@@ -5647,6 +5647,32 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+                 content: composeContent,
+                 isNewMessage: effectivePresentationInterfaceState.interfaceState.editMessage == nil,
+                 sendWithoutFormatting: sendWithoutFormatting) == .rich
++
++            var inputTextToSend = effectiveInputText
++            var cleanedURLs: Set<String> = []
++            if ChatModsPortedPlugin.clearURLs.isEnabled, isNewMessage, !isSecretChat, !sendAsRichMessage,
++               effectivePresentationInterfaceState.chatLocation.peerId != nil,
++               effectivePresentationInterfaceState.interfaceState.postSuggestionState == nil {
++                let edits = ChatModsClearURLs.edits(in: effectiveInputText.string)
++                if !edits.isEmpty {
++                    let updatedText = NSMutableAttributedString(attributedString: effectiveInputText)
++                    for edit in edits.reversed() {
++                        var run = NSRange(location: 0, length: 0)
++                        let attributes = effectiveInputText.attributes(at: edit.range.location, effectiveRange: &run)
++                        guard NSIntersectionRange(run, edit.range) == edit.range,
++                              attributes[ChatTextInputAttributes.textUrl] == nil,
++                              attributes[ChatTextInputAttributes.monospace] == nil else {
++                            continue
++                        }
++                        if let block = attributes[ChatTextInputAttributes.block] as? ChatTextInputTextQuoteAttribute, case .code = block.kind {
++                            continue
++                        }
++                        updatedText.replaceCharacters(in: edit.range, with: edit.replacement)
++                        cleanedURLs.insert(edit.original)
++                    }
++                    inputTextToSend = updatedText
++                }
++            }
+             
+             var inlineStickers: [MediaId: Media] = [:]
+             var firstLockedPremiumEmoji: TelegramMediaFile?
+@@ -5770,11 +5796,13 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+                 
+                 var mediaReference: AnyMediaReference?
+                 var webpage: TelegramMediaWebpage?
+-                if let urlPreview = self.chatPresentationInterfaceState.urlPreview {
+-                    if self.chatPresentationInterfaceState.interfaceState.composeDisableUrlPreviews.contains(urlPreview.url) {
+-                    } else {
+-                        webpage = urlPreview.webPage
+-                    }
++                let urlPreview = self.chatPresentationInterfaceState.urlPreview
++                let suppressURLPreview = urlPreview.map { preview in
++                    self.chatPresentationInterfaceState.interfaceState.composeDisableUrlPreviews.contains(preview.url)
++                        || cleanedURLs.contains(preview.url)
++                } ?? false
++                if !suppressURLPreview {
++                    webpage = urlPreview?.webPage
+                 }
+                 mediaReference = webpage.flatMap(AnyMediaReference.standalone)
+                 
+@@ -5796,8 +5824,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+                     var attributes: [MessageAttribute] = [RichTextMessageAttribute(instantPage: instantPage(from: composeContent), fullInstantPage: nil)]
+ 
+                     // url-preview attribute parity (duplicated, not shared, to keep the text loop byte-identical)
+-                    if let urlPreview = self.chatPresentationInterfaceState.urlPreview {
+-                        if self.chatPresentationInterfaceState.interfaceState.composeDisableUrlPreviews.contains(urlPreview.url) {
++                    if let urlPreview {
++                        if suppressURLPreview {
+                             attributes.append(OutgoingContentInfoMessageAttribute(flags: [.disableLinkPreviews]))
+                         } else {
+                             attributes.append(WebpagePreviewMessageAttribute(leadingPreview: !urlPreview.positionBelowText, forceLargeMedia: urlPreview.largeMedia, isManuallyAdded: true, isSafe: false))
+@@ -5825,7 +5853,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+                     }
+                     // Markdown conversion, trim, the 4096 split and each piece's entities:
+                     // `chatComposerTextMessages` (TextFormat), shared with the composer harness's send-path oracle.
+-                    let textMessages = chatComposerTextMessages(effectiveInputText: effectiveInputText, businessLinkSetup: isBusinessLinkSetup)
++                    let textMessages = chatComposerTextMessages(effectiveInputText: inputTextToSend, businessLinkSetup: isBusinessLinkSetup)
+                     for (text, entities) in textMessages.pieces {
+                         do {
+                             var attributes: [MessageAttribute] = []
+@@ -5833,8 +5861,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+                                 attributes.append(TextEntitiesMessageAttribute(entities: entities))
+                             }
+                             
+-                            if let urlPreview = self.chatPresentationInterfaceState.urlPreview {
+-                                if self.chatPresentationInterfaceState.interfaceState.composeDisableUrlPreviews.contains(urlPreview.url) {
++                            if let urlPreview {
++                                if suppressURLPreview {
+                                     attributes.append(OutgoingContentInfoMessageAttribute(flags: [.disableLinkPreviews]))
+                                 } else {
+                                     attributes.append(WebpagePreviewMessageAttribute(leadingPreview: !urlPreview.positionBelowText, forceLargeMedia: urlPreview.largeMedia, isManuallyAdded: true, isSafe: false))
 diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
 index 43adb0dd..e8bb3b66 100644
 --- a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
@@ -1046,6 +1142,133 @@ index 00000000..853c3b97
 +        }
 +    }
 +}
+diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsClearURLs.swift b/submodules/TelegramUIPreferences/Sources/ChatModsClearURLs.swift
+new file mode 100644
+index 00000000..741e794b
+--- /dev/null
++++ b/submodules/TelegramUIPreferences/Sources/ChatModsClearURLs.swift
+@@ -0,0 +1,121 @@
++import Foundation
++
++public enum ChatModsClearURLs {
++    public struct Edit {
++        public let range: NSRange
++        public let original: String
++        public let replacement: String
++    }
++
++    private struct Rule {
++        let parameter: NSRegularExpression
++        let host: NSRegularExpression?
++
++        init?(_ source: String) {
++            let parts = source.split(separator: "@", maxSplits: 1)
++            guard let first = parts.first, let parameter = Self.pattern(String(first)) else {
++                return nil
++            }
++            self.parameter = parameter
++            if parts.count == 2 {
++                let hostPattern = String(parts[1])
++                if hostPattern.hasPrefix("*.") {
++                    self.host = Self.pattern(String(hostPattern.dropFirst(2)), prefix: "(?:.+\\.)?")
++                } else {
++                    self.host = Self.pattern(hostPattern)
++                }
++                if self.host == nil {
++                    return nil
++                }
++            } else {
++                self.host = nil
++            }
++        }
++
++        private static func pattern(_ source: String, prefix: String = "") -> NSRegularExpression? {
++            let pattern = source.components(separatedBy: "*").map(NSRegularExpression.escapedPattern(for:)).joined(separator: ".+?")
++            return try? NSRegularExpression(pattern: "^\(prefix)\(pattern)$")
++        }
++
++        func matches(_ parameter: String, on host: String) -> Bool {
++            if let pattern = self.host, pattern.firstMatch(in: host, range: NSRange(host.startIndex..., in: host)) == nil {
++                return false
++            }
++            return self.parameter.firstMatch(in: parameter, range: NSRange(parameter.startIndex..., in: parameter)) != nil
++        }
++    }
++
++    private static let rules: [Rule] = {
++        guard let data = Data(base64Encoded: ChatModsPythonPluginCatalog.clearURLsRulesEncoded),
++              let rules = try? JSONDecoder().decode([String].self, from: data) else {
++            return []
++        }
++        return rules.compactMap(Rule.init)
++    }()
++
++    private static let urls = try! NSRegularExpression(pattern: #"(?i)https?://[^\s<>"\[\]{}\x60]+"#)
++    private static let signedKeys: Set<String> = ["sig", "signature", "token", "x-amz-signature", "x-goog-signature", "oauth_signature"]
++
++    public static func edits(in text: String) -> [Edit] {
++        guard !self.rules.isEmpty, text.contains("?") else {
++            return []
++        }
++        return self.urls.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
++            guard let range = Range(match.range, in: text) else {
++                return nil
++            }
++            var link = text[range]
++            var unmatchedClosingParens = link.reduce(0) { count, character in
++                if character == ")" {
++                    return count + 1
++                } else if character == "(" {
++                    return count - 1
++                }
++                return count
++            }
++            while let last = link.last {
++                if ".,:;!?…'".contains(last) {
++                    link = link.dropLast()
++                } else if last == ")", unmatchedClosingParens > 0 {
++                    link = link.dropLast()
++                    unmatchedClosingParens -= 1
++                } else {
++                    break
++                }
++            }
++            let original = String(link)
++            guard let cleaned = self.cleanedURL(original) else {
++                return nil
++            }
++            return Edit(range: NSRange(link.startIndex..<link.endIndex, in: text), original: original, replacement: cleaned)
++        }
++    }
++
++    public static func cleanedURL(_ value: String) -> String? {
++        let fragmentStart = value.firstIndex(of: "#") ?? value.endIndex
++        guard let queryStart = value[..<fragmentStart].firstIndex(of: "?"),
++              let components = URLComponents(string: value),
++              let scheme = components.scheme?.lowercased(), scheme == "http" || scheme == "https",
++              let host = components.host?.lowercased(), !host.isEmpty,
++              components.user == nil, components.password == nil else {
++            return nil
++        }
++
++        let parts = value[value.index(after: queryStart)..<fragmentStart].split(separator: "&", omittingEmptySubsequences: false)
++        let keys = parts.map { part -> String in
++            let key = String(part.prefix { $0 != "=" })
++            return key.removingPercentEncoding ?? key
++        }
++        if keys.contains(where: { self.signedKeys.contains($0.lowercased()) }) {
++            return nil
++        }
++        let kept: [Substring] = zip(parts, keys).compactMap { part, key in
++            return self.rules.contains(where: { $0.matches(key, on: host) }) ? nil : part
++        }
++        guard kept.count != parts.count else {
++            return nil
++        }
++        let query = kept.allSatisfy(\.isEmpty) ? "" : "?" + kept.joined(separator: "&")
++        return String(value[..<queryStart]) + query + String(value[fragmentStart...])
++    }
++}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsMessagePlugin.swift b/submodules/TelegramUIPreferences/Sources/ChatModsMessagePlugin.swift
 new file mode 100644
 index 00000000..560d1f71
@@ -1089,6 +1312,36 @@ index 00000000..560d1f71
 +                return "Words: \(wordCount)\nCharacters: \(text.count)"
 +            }
 +        }
++    }
++}
+diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsPortedPlugin.swift b/submodules/TelegramUIPreferences/Sources/ChatModsPortedPlugin.swift
+new file mode 100644
+index 00000000..1f67568e
+--- /dev/null
++++ b/submodules/TelegramUIPreferences/Sources/ChatModsPortedPlugin.swift
+@@ -0,0 +1,24 @@
++import Foundation
++
++public enum ChatModsPortedPlugin: String, CaseIterable {
++    case clearURLs = "clearURLs"
++
++    public var name: String {
++        switch self {
++        case .clearURLs:
++            return "ClearURLs"
++        }
++    }
++
++    private var preferenceKey: String {
++        return "ChatMods.portedPlugins.\(self.rawValue).enabled"
++    }
++
++    public var isEnabled: Bool {
++        return UserDefaults.standard.bool(forKey: self.preferenceKey)
++    }
++
++    public func setEnabled(_ enabled: Bool) {
++        UserDefaults.standard.set(enabled, forKey: self.preferenceKey)
 +    }
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsPythonPlugin.swift b/submodules/TelegramUIPreferences/Sources/ChatModsPythonPlugin.swift

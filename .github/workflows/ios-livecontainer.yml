@@ -45,6 +45,7 @@ jobs:
           preferences=Telegram-iOS/submodules/TelegramUIPreferences/Sources
           swiftc "$preferences/ChatModsAppearance.swift" "$preferences/ChatModsMessagePlugin.swift" \
             "$preferences/ChatModsPythonPlugin.swift" "$preferences/ChatModsPythonPluginCatalog.swift" \
+            "$preferences/ChatModsClearURLs.swift" "$preferences/ChatModsPortedPlugin.swift" \
             checks/main.swift -o "${RUNNER_TEMP}/chat-mods-check"
           "${RUNNER_TEMP}/chat-mods-check"
 

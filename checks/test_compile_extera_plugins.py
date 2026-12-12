@@ -57,6 +57,20 @@ class CompileExteraPluginsTests(unittest.TestCase):
             plugins = json.loads(base64.b64decode(encoded, validate=True))
             demo = next(plugin for plugin in plugins if plugin["id"] == "chatmods_copy_message_id")
             self.assertEqual(demo["operation"], "copyMessageID")
+            rules = json.loads(base64.b64decode(swift.split('"')[3], validate=True))
+            self.assertIn("utm_source", rules)
+            self.assertIn("si@*.youtube.com", rules)
+
+    def test_extract_real_clear_urls_rules_without_execution(self):
+        source = ROOT / "plugins" / "ports" / "clearURLs.plugin"
+        original_rules = compiler.clear_urls_rules(source)
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "clearURLs.plugin"
+            path.write_text(source.read_text(encoding="utf-8") + '\nraise RuntimeError("must never be executed")\n', encoding="utf-8")
+            self.assertEqual(compiler.clear_urls_rules(path), original_rules)
+            path.write_text("DEFAULT_RULES = get_rules()", encoding="utf-8")
+            with self.assertRaises(compiler.UnsupportedPlugin):
+                compiler.clear_urls_rules(path)
 
 
 if __name__ == "__main__":
