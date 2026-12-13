@@ -2,7 +2,7 @@ import Foundation
 
 // Compile with ChatModsCalculation.swift and ChatModsPills.swift, in a standalone test process.
 let store = UserDefaults.standard
-let keys = ["calc", "calc.math", "calc.time", "calc.units", "calc.money", "calc.system", "calc.groups", "calc.angle", "calc.currency", "pills", "pills.city", "pills.custom", "pills.taps", "rates.at", "rates", "weather", "weatherRetry"].map { "ChatMods." + $0 }
+let keys = ["calc", "calc.math", "calc.time", "calc.units", "calc.money", "calc.system", "calc.groups", "calc.angle", "calc.currency", "pills", "pills.city", "pills.custom", "pills.taps", "pills.styles", "rates.at", "rates", "weather", "weatherRetry"].map { "ChatMods." + $0 }
 let snapshot = store.dictionaryRepresentation()
 defer { for key in keys { store.set(snapshot[key], forKey: key) } }
 for key in keys { store.removeObject(forKey: key) }
@@ -15,12 +15,35 @@ for (expression, expected) in [("(120 + 80) / 4","50"),("√144 + 2^3","20"),("m
     print(expression, v)
     precondition(normalized(v) == expected)
 }
-for invalid in ["", "2/0", "hello", "1+", "dec(ff, 37)", "0x", String(repeating: "-", count: 60) + "5", "5 кг в м"] {
+for (expression, expected) in [
+    ("5! + fact(3)", "126"), ("2^3^2", "512"), ("0!", "1"), ("cbrt(-27)", "-3"),
+    ("log2(256)", "8"), ("atan2(1;1)", "45"), ("asin(0,5)", "30"), ("acos(0)", "90"),
+    ("atan(1)", "45"), ("sinh(0) + cosh(0) + tanh(0)", "1"), ("exp(0)", "1"),
+    ("sign(-4) + ceil(1,1) + floor(1,9)", "2"), ("100 + 2 * 10%", "100.2"),
+    ("200 - (10%)", "180"), ("100 + 10% + 10%", "121"), ("10% of 200", "20"),
+    ("2 млрд / 1 million", "2000"), ("3 тысячи + 1kk", "1003000"), ("dec(0xff;16)", "255"),
+    ("5 ft + 6 in в см", "167.64 см"), ("1 кг - 250 г в г", "750 г"), ("1 gal в л", "3.79 л"),
+    ("1 га в м2", "10000 м²"), ("1 км² в га", "100 га"), ("2 недели в часах", "336 ч"),
+    ("1 ч  +  15 мин в сек", "4500 сек"), ("-40°F", "-40 °C"), ("273,15 K в °C", "0 °C"),
+    ("1 узел в км/ч", "1.85 км/ч"), ("1 т в кг", "1000 кг"), ("1 л + 500 мл", "1.5 л"),
+    ("300k", "300000"), ("1км в м", "1000 м")
+] {
+    let result = normalized(ChatModsCalculation.result(expression))
+    if result != expected { FileHandle.standardError.write(Data("Mismatch \(expression) = \(result ?? "nil"), expected \(expected)\n".utf8)) }
+    precondition(result == expected)
+}
+store.set(1, forKey: "ChatMods.calc.angle")
+precondition(normalized(ChatModsCalculation.result("asin(1)")) == "1.57079633")
+store.set(0, forKey: "ChatMods.calc.angle")
+for invalid in ["171!", "(-1)!", "fact(1,2)", "acos(2)", "1 кг + 3 км", "5 кг +", "90 мин в см", "1 л в кг", "", "2/0", "hello", "1+", "dec(ff, 37)", "0x", String(repeating: "-", count: 60) + "5", "5 кг в м"] {
     precondition(ChatModsCalculation.result(invalid) == nil)
 }
 
 store.set(["EUR":"0.8", "RUB":"80", "TON":"0.4", "BTC":"0.00001"], forKey: "ChatMods.rates")
 store.set(Date().timeIntervalSince1970, forKey: "ChatMods.rates.at")
+store.set(1, forKey: "ChatMods.calc.currency")
+precondition(ChatModsCalculation.result("100€") == "10000 ₽")
+precondition(ChatModsCalculation.result("500 звёзд", starsSellRate: 1500) == "600 ₽")
 precondition(ChatModsCalculation.result("100 долларов в евро") == "80 €")
 precondition(normalized(ChatModsCalculation.result("5к ₽ в $")) == "62.5 $")
 precondition(ChatModsCalculation.result("50$ в GRAM") == "20 GRAM")
@@ -32,6 +55,9 @@ precondition(ChatModsCalculation.result("18:00 utc") == nil)
 store.set(true, forKey: "ChatMods.calc.time")
 precondition(ChatModsCalculation.result("12:00 в токио") == ChatModsCalculation.result("12:00 в utc+09:00"))
 precondition(ChatModsCalculation.result("12:00 в utc+05:30") != nil)
+precondition(ChatModsCalculation.result("18:00 utc") == ChatModsCalculation.result("18:00 UTC+00:00"))
+precondition(ChatModsCalculation.result("сейчас в нью-йорке") != nil)
+precondition(ChatModsCalculation.result("18:00 UTC+05:30") != nil)
 precondition(ChatModsCalculation.result("12:00 в utc+14:30") == nil)
 precondition(ChatModsCalculation.result("25:10 utc") == nil)
 store.set(false, forKey: "ChatMods.calc")
@@ -66,4 +92,35 @@ precondition(ChatModsPills.tap("new") == .copy && ChatModsPills.tap("my") == .cy
 precondition(ChatModsPills.render("", preview: "{BTC}") == ChatModsPills.render("new"))
 ChatModsPills.edit("new", template: nil)
 precondition(ChatModsPills.tap("new") == .cycle)
+let sunset = ChatModsPills.Style(color: "#FF9000", emoji: "🌆")
+let fixture = #"{"v":1,"id":422,"name":"Deadline","text":"Days {$now|until:2000-01-01}","icon":{"type":"res","value":"filled_poll_deadline_24"},"color":"PURPLE","tap":"none"}"#
+let countdown = try! ChatModsPills.importWidget(Data(("\u{feff}" + fixture).utf8))
+precondition(countdown.name == "Deadline" && countdown.style.emoji == "⏳" && countdown.tap == .disabled)
+precondition(ChatModsPills.render("", preview: countdown.text) == "Days 0")
+precondition(ChatModsPills.render("", preview: "{$now|until:2001-01-01} + {$now|until:2001-02-29}") == "0 + —")
+precondition(!ChatModsPills.all.contains("Deadline"))
+precondition(ChatModsPills.saveWidget(original: nil, name: "Deadline", template: countdown.text, style: sunset, tap: .details))
+let data = ChatModsPills.exportWidget("Deadline")!
+let another = try! ChatModsPills.importWidget(data)
+precondition(another.name == "Deadline 2" && another.text == countdown.text && another.style == sunset && another.tap == .details)
+precondition(ChatModsPills.saveWidget(original: "Deadline", name: "Days", template: "🌆 {time}"))
+precondition(ChatModsPills.style("Days") == sunset && ChatModsPills.style("Deadline") == .init())
+precondition(ChatModsPills.tap("Days") == .details && ChatModsPills.active.last == "Days")
+precondition(ChatModsPills.rgb(sunset.color) == 0xff9000 && ChatModsPills.rgb("#123") == nil)
+precondition(!ChatModsPills.saveWidget(original: "Days", name: "Days", template: "x", style: .init(emoji: "xx")))
+for tap in [ChatModsPills.Tap.cycle, .copy, .refresh, .disabled, .details] {
+    ChatModsPills.setTap("Days", tap)
+    let copy = try! ChatModsPills.importWidget(ChatModsPills.exportWidget("Days")!)
+    precondition(copy.tap == tap && copy.style == sunset)
+}
+for invalid in ["{}", "[]", "false", String(repeating: " ", count: 65536) + fixture,
+                fixture.replacingOccurrences(of: "\"v\":1", with: "\"v\":2"),
+                fixture.replacingOccurrences(of: "\"none\"", with: #"{"open":"https://example.org"}"#),
+                fixture.replacingOccurrences(of: "\"id\":422", with: "\"request\":{}"),
+                fixture.replacingOccurrences(of: "\"id\":422", with: "\"secrets\":[\"test\"]"),
+                fixture.replacingOccurrences(of: "PURPLE", with: "#ff00xx")] {
+    precondition((try? ChatModsPills.importWidget(Data(invalid.utf8))) == nil)
+}
+ChatModsPills.edit("Days", template: nil)
+precondition(ChatModsPills.style("Days") == .init() && ChatModsPills.exportWidget("Days") == nil)
 print("Calculation and Pill Stack tests passed")

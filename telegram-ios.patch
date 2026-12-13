@@ -2073,11 +2073,12 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..7e296e44
+index 00000000..f767650a
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,1427 @@
+@@ -0,0 +1,1683 @@
 +import UIKit
++import UniformTypeIdentifiers
 +import SpeechToTextSettingsScreen
 +import AsyncDisplayKit
 +import TelegramCore
@@ -2186,6 +2187,7 @@ index 00000000..7e296e44
 +    case incoming = "Входящие сообщения"
 +    case outgoing = "Исходящие сообщения"
 +    case pills = "Pill Stack"
++    case widget = "Редактор виджета"
 +    case icons = "Наборы иконок"
 +}
 +
@@ -2361,7 +2363,7 @@ index 00000000..7e296e44
 +    }
 +}
 +
-+private final class ModsScreen: ViewController, UIScrollViewDelegate {
++private final class ModsScreen: ViewController, UIScrollViewDelegate, UIDocumentPickerDelegate {
 +    private let context: AccountContext
 +    private let page: ModsPage
 +    private let scroll = UIScrollView()
@@ -2393,7 +2395,7 @@ index 00000000..7e296e44
 +
 +    override func viewWillAppear(_ animated: Bool) {
 +        super.viewWillAppear(animated)
-+        if (page == .home || page == .appearance || page == .chats) && self.isNodeLoaded { rebuild() }
++        if (page == .home || page == .appearance || page == .chats || page == .pills) && self.isNodeLoaded { rebuild() }
 +    }
 +
 +    override func loadDisplayNode() {
@@ -2430,6 +2432,11 @@ index 00000000..7e296e44
 +        heading.adjustsFontSizeToFitWidth = true
 +        root.addSubview(heading)
 +        rebuild()
++        if page == .widget {
++            for event in [ChatModsPills.updated, Notification.Name("ChatMods.rates")] {
++                NotificationCenter.default.addObserver(self, selector: #selector(self.updateWidgetPreview), name: event, object: nil)
++            }
++        }
 +        if page == .calculator {
 +            NotificationCenter.default.addObserver(self, selector: #selector(self.ratesUpdated), name: Notification.Name("ChatMods.rates"), object: nil)
 +        }
@@ -2468,7 +2475,7 @@ index 00000000..7e296e44
 +        scroll.frame = CGRect(x: x, y: 0, width: width, height: layout.size.height)
 +        let top = y + 56
 +        let start = scroll.contentInset.top == 0
-+        scroll.contentInset = UIEdgeInsets(top: top, left: 0, bottom: layout.intrinsicInsets.bottom, right: 0)
++        scroll.contentInset = UIEdgeInsets(top: top, left: 0, bottom: page == .widget ? max(layout.inputHeight ?? 0, layout.intrinsicInsets.bottom) : layout.intrinsicInsets.bottom, right: 0)
 +        if start { scroll.contentOffset.y = -top }
 +        chrome.frame = CGRect(x: 0, y: 0, width: layout.size.width, height: top - 4)
 +        back.frame = CGRect(x: x + 10, y: y, width: 44, height: 44)
@@ -2700,6 +2707,7 @@ index 00000000..7e296e44
 +        case .swipe: swipeSettings()
 +        case .incoming, .outgoing: doubleTapSettings(incoming: page == .incoming)
 +        case .pills: pills()
++        case .widget: widgetSettings()
 +        case .icons: iconPacks()
 +        case .navigation:
 +            section("Нижняя панель", [option("Скрыть подписи вкладок", .hideTabBarLabels), option("Отключить свайп по вкладкам", .disableTabSwipe)])
@@ -3100,13 +3108,13 @@ index 00000000..7e296e44
 +        messages.append(pref("Итоги до голосования", "pollCounts", note: "Показывать доступное число голосов рядом с вариантами ответа."))
 +        messages += group("Меню сообщения", [("Копировать фото", "menu.copy", true), ("Сохранить", "menu.save", true), ("Повторить", "menu.repeat", false), ("Очистить", "menu.clear", false), ("История правок", "menu.history", true), ("Пожаловаться", "menu.report", true), ("Детали", "appearance.1", false)])
 +        messages.append(pref("Группировать меню сообщения", "groupMenu"))
-+        section("Сообщения", messages, "Группировка перемещает основные действия в нижнюю часть меню сообщения.")
++        section("Сообщения", messages, "Группировка собирает доступные кнопки ответа, копирования, пересылки и редактирования внизу меню. У фото с подписью можно отдельно скопировать снимок и текст.")
 +        section("Распознавание голоса", [row("Язык распознавания", "Telegram") { $0.show(SpeechToTextSettingsScreen(context: $0.context)) }], "Выберите языки и загрузите модели для распознавания на устройстве.")
 +        section("Камера", [
 +            picker("Тип камеры для фото", "photoCamera", ["Telegram", "Системная"]),
 +            picker("Камера в видеосообщениях", "camera", ["Фронтальная", "Основная"]),
 +            pref("Запоминать последнюю камеру", "rememberCamera", note: "При записи видеосообщений будет выбрана последняя использованная камера."),
-+            pref("Слайдер зума", "zoomSlider"),
++            pref("Слайдер зума", "zoomSlider", true),
 +            pref("Статичный зум", "staticZoom")
 +        ], "Статичный зум сохраняет приближение после того, как вы отпустили пальцы.")
 +        section("Фото", [pref("Всегда отправлять в HD", "alwaysHD"), pref("Скрыть плитку камеры", "hideCameraTile")], "Вместо плитки появится плавающая кнопка. Нажмите для выбранной камеры, удерживайте для системной камеры iOS.")
@@ -3176,10 +3184,10 @@ index 00000000..7e296e44
 +            picker("Система мер", "calc.system", ["Авто", "Метрическая", "Британская"])
 +        ], "Режим «Авто» использует регион устройства. Для конвертации валют загружается таблица курсов. Текст сообщения остаётся на устройстве.")
 +        let help: [(String, String, String, String, String, [String])] = [
-+            ("Арифметика и функции", "Скобки, степени, функции, системы счисления", "calc.math", "plus.forwardslash.minus", "Аргументы отделяются точкой с запятой или запятой с пробелом. Доступны round, min, max, abs, sqrt, log, ln, sin, cos, tan, pi и e. Для перевода между системами счисления используйте bin, oct, hex и dec.", ["(120 + 80) / 4", "√144 + 2^3", "max(12, 40, 7)", "sin(30)", "hex(255)", "dec(ff, 16)", "0xff + 1"]),
-+            ("Проценты и сокращения", "Скидки, наценки, тысячи и миллионы", "calc.math", "percent", "После плюса и минуса процент считается от числа слева. «к» означает тысячу, «кк» — миллион. Можно писать «тыс» и «млн».", ["2300 - 15%", "12% от 1200", "300к / 12"]),
++            ("Арифметика и функции", "Скобки, степени, функции, системы счисления", "calc.math", "plus.forwardslash.minus", "Аргументы отделяются точкой с запятой или запятой с пробелом. Доступны round, floor, ceil, min, max, abs, sign, sqrt, cbrt, fact, log, log2, ln, exp, sin, cos, tan, asin, acos, atan, atan2, sinh, cosh, tanh, pi и e. Для перевода между системами счисления используйте bin, oct, hex и dec.", ["(120 + 80) / 4", "√144 + 2^3", "max(12, 40, 7)", "sin(30)", "hex(255)", "dec(ff, 16)", "0xff + 1", "5!", "log2(256)", "atan2(1; 1)"]),
++            ("Проценты и сокращения", "Скидки, наценки, тысячи и миллионы", "calc.math", "percent", "После плюса и минуса процент считается от числа слева. «к» означает тысячу, «кк» — миллион. Можно писать «тыс», «млн» и «млрд».", ["2300 - 15%", "12% от 1200", "300к / 12", "2 млрд / 1 млн"]),
 +            ("Валюты", "Деньги, криптовалюты и звёзды Telegram", "calc.money", "dollarsign.circle", "Без «в» сумма переводится в выбранную валюту. Для звёзд нужен курс из настроек сервера Telegram. Прочерк означает, что пересчёт недоступен.", ["100€", "500 звёзд", "100 долларов в евро", "5к ₽ в $", "50$ в GRAM"]),
-+            ("Единицы измерения", "Длина, вес, температура, скорость, время", "calc.units", "ruler", "Укажите единицу после «в» или оставьте автоматический выбор. Длительность разбивается на дни, часы, минуты и секунды.", ["72°F", "10 миль", "5 кг в фунтах", "100 км/ч в mph", "90 мин", "2 ч + 45 мин"]),
++            ("Единицы измерения", "Длина, вес, объём, площадь, температура, скорость и время", "calc.units", "ruler", "Укажите единицу после «в» или оставьте автоматический выбор. Длительность разбивается на дни, часы, минуты и секунды.", ["72°F", "10 миль", "5 кг в фунтах", "100 км/ч в mph", "90 мин", "2 ч + 45 мин", "1 кг - 250 г в г", "1 га в м²", "1 л + 500 мл"]),
 +            ("Часовые пояса", "Города, сокращения и смещения UTC", "calc.time", "globe", "Без «в» время переводится в ваш часовой пояс. Для обратного перевода добавьте «в» перед городом.", ["18:00 utc", "12:00 в токио", "сейчас в нью-йорке", "18:00 UTC+05:30"])
 +        ]
 +        let rate = (context.currentAppConfiguration.with({ $0 }).data?["stars_usd_sell_rate_x1000"] as? NSNumber)?.doubleValue
@@ -3332,67 +3340,307 @@ index 00000000..7e296e44
 +        }
 +    }
 +
-+    private weak var widgetAlert: UIAlertController?
++    private var widgetDraft = ChatModsPills.Draft()
++    private var widgetOriginal: String?
++    private weak var widgetPreview: UILabel?
++    private weak var templateField: UITextField?
++    private static let tapOptions: [(String, ChatModsPills.Tap)] = [
++        ("Следующий виджет", .cycle), ("Скопировать значение", .copy),
++        ("Обновить из кэша", .refresh), ("Подробности", .details), ("Без действия", .disabled)
++    ]
 +
-+    @objc private func widgetTextChanged(_ field: UITextField) {
-+        let template = field.text ?? ""
-+        let preview = ChatModsPills.render("", preview: String(template.prefix(80)))
-+        widgetAlert?.message = "Пример · " + preview + "\n\n{time}  {date}  {disk}  {weather}\n{USD}  {EUR}  {BTC}  {GRAM}"
++    private func openWidget(_ draft: ChatModsPills.Draft, original: String? = nil) {
++        let child = ModsScreen(context, .widget)
++        child.widgetDraft = draft
++        child.widgetOriginal = original
++        show(child)
 +    }
 +
 +    private func newWidget() {
-+        let templates = [("Свой текст", "", ""), ("Дата и время", "Сегодня", "{date} · {time}"), ("Диск", "Хранилище", "Диск {disk}"), ("Погода", "Прогноз", "{weather} · {time}"), ("Курсы валют", "Курсы", "$ {USD} · € {EUR}")]
++        let year = Calendar(identifier: .gregorian).component(.year, from: Date()) + 1
++        let templates = [
++            ("Свой текст", "", "", "", "NEUTRAL"),
++            ("Дата и время", "Сегодня", "{date} · {time}", "🕒", "BLUE"),
++            ("Обратный отсчёт", "До Нового года", "{$now|until:\(year)-01-01} дн.", "⏳", "PURPLE"),
++            ("Диск", "Хранилище", "Диск {disk}", "💾", "INDIGO"),
++            ("Погода", "Прогноз", "{weather} · {time}", "", "CYAN"),
++            ("Курсы валют", "Курсы", "$ {USD} · € {EUR}", "💱", "GREEN_DEEP")
++        ]
 +        choose("Шаблон виджета", templates.map { item in
 +            TextAlertAction(type: .genericAction, title: item.0, action: { [weak self] in
-+                self?.widgetEditor(name: item.1, template: item.2)
++                let style = ChatModsPills.Style(color: item.4, emoji: item.3)
++                self?.openWidget(.init(name: ChatModsPills.uniqueName(item.1), text: item.2, style: style))
 +            })
 +        })
 +    }
 +
-+    private func widgetEditor(_ key: String? = nil, weather: Bool = false, name: String = "", template: String = "") {
-+        let custom = ChatModsPills.custom
-+        let title = weather ? "Погода" : (key ?? "Создать виджет")
-+        let detail = weather ? "Введите город. Open-Meteo получит название города и координаты первого совпадения. Геолокация телефона не используется." : ""
-+        let alert = UIAlertController(title: title, message: detail, preferredStyle: .alert)
-+        if !weather {
-+            alert.addTextField { field in
-+                field.text = key ?? name
-+                field.placeholder = "Название"
-+                field.autocorrectionType = .no
-+            }
-+        }
-+        alert.addTextField { field in
-+            field.placeholder = weather ? "Город" : "Шаблон"
-+            field.text = weather ? ChatModsPills.city : (key.flatMap { custom[$0] } ?? template)
-+            field.autocorrectionType = .no
-+            field.autocapitalizationType = .none
-+        }
-+        if !weather, let field = alert.textFields?.last {
-+            self.widgetAlert = alert
-+            field.addTarget(self, action: #selector(self.widgetTextChanged(_:)), for: .editingChanged)
-+            self.widgetTextChanged(field)
-+        }
-+        let submit = UIAlertAction(title: "Сохранить", style: .default) { [weak self, weak alert] _ in
-+            guard let self, let fields = alert?.textFields, let value = fields.last?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return }
-+            if weather {
-+                ChatModsPills.setCity(String(value.prefix(80)))
-+            } else {
-+                guard let name = fields.first?.text,
-+                      ChatModsPills.saveWidget(original: key, name: name, template: value) else {
-+                    self.choose("Укажите уникальное название до 30 символов и шаблон до 80 символов.", [])
-+                    return
-+                }
-+            }
-+            self.rebuild()
-+        }
-+        alert.addAction(submit)
-+        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
++    private var widgetPresenter: UIViewController? {
 +        var presenter = self.view.window?.rootViewController
 +        while let child = presenter?.presentedViewController { presenter = child }
-+        presenter?.present(alert, animated: true)
++        return presenter
++    }
++
++    private func cityEditor() {
++        let detail = "Введите город. Open-Meteo получит название города и координаты первого совпадения. Геолокация телефона не используется."
++        let alert = UIAlertController(title: "Погода", message: detail, preferredStyle: .alert)
++        alert.addTextField { field in
++            field.placeholder = "Город"
++            field.text = ChatModsPills.city
++            field.autocorrectionType = .no
++        }
++        alert.addAction(UIAlertAction(title: "Сохранить", style: .default) { [weak self, weak alert] _ in
++            guard let value = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return }
++            ChatModsPills.setCity(String(value.prefix(80)))
++            self?.rebuild()
++        })
++        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
++        widgetPresenter?.present(alert, animated: true)
++    }
++
++    @objc private func updateWidgetPreview() {
++        guard let preview = widgetPreview else { return }
++        let text = ChatModsPills.render("", preview: String(widgetDraft.text.prefix(256)))
++        let style = widgetDraft.style
++        preview.text = "  " + style.prefix + (text.isEmpty ? "Пример" : text) + "  "
++        preview.backgroundColor = style.background
++        preview.textColor = style.foreground
++    }
++
++    private func widgetInput(_ title: String, _ path: WritableKeyPath<ChatModsPills.Draft, String>) -> UIView {
++        let box = stack(.vertical, 4)
++        inset(box, 10)
++        box.addArrangedSubview(label(title, 13, .secondaryLabel))
++        let field = UITextField()
++        field.text = widgetDraft[keyPath: path]
++        field.placeholder = title
++        field.accessibilityLabel = title
++        field.clearButtonMode = .whileEditing
++        field.autocorrectionType = .no
++        field.autocapitalizationType = .none
++        field.smartQuotesType = .no
++        field.smartDashesType = .no
++        field.returnKeyType = .done
++        field.heightAnchor.constraint(equalToConstant: 36).isActive = true
++        field.addAction(UIAction { [weak self, weak field] _ in
++            guard let self, let field else { return }
++            self.widgetDraft[keyPath: path] = field.text ?? ""
++            self.updateWidgetPreview()
++        }, for: .editingChanged)
++        field.addAction(UIAction { [weak field] _ in field?.resignFirstResponder() }, for: .editingDidEndOnExit)
++        if path == \ChatModsPills.Draft.text { templateField = field }
++        box.addArrangedSubview(field)
++        return box
++    }
++
++    private func widgetColors() -> UIView {
++        let grid = stack(.vertical, 2)
++        inset(grid, 8, 8)
++        let names = ["Без цвета", "Красный", "Тёмно-оранжевый", "Оранжевый", "Жёлтый", "Зелёный", "Изумрудный", "Бирюзовый", "Голубой", "Синий", "Васильковый", "Индиго", "Фиолетовый", "Розовый", "Коричневый", "Серый", "Графитовый"]
++        let palette = ChatModsPills.palette
++        for start in stride(from: 0, to: 18, by: 6) {
++            let line = stack(.horizontal)
++            line.distribution = .fillEqually
++            for index in start..<(start + 6) {
++                if index == palette.count {
++                    let custom = UIButton(type: .system)
++                    custom.accessibilityLabel = "Указать цвет HEX"
++                    custom.setImage(UIImage(systemName: "eyedropper"), for: .normal)
++                    custom.addAction(UIAction { [weak self] _ in self?.customWidgetColor() }, for: .touchUpInside)
++                    line.addArrangedSubview(custom)
++                    continue
++                }
++                let color = palette[index].0
++                let style = ChatModsPills.Style(color: color)
++                let selected = widgetDraft.style.color == color
++                let button = UIButton(type: .custom)
++                button.accessibilityLabel = names[index]
++                button.isSelected = selected
++                button.heightAnchor.constraint(equalToConstant: 44).isActive = true
++                let dot = UIImageView(image: selected ? UIImage(systemName: "checkmark") : nil)
++                dot.contentMode = .center
++                dot.layer.cornerRadius = 15
++                dot.backgroundColor = style.background
++                dot.tintColor = style.foreground
++                dot.translatesAutoresizingMaskIntoConstraints = false
++                button.addSubview(dot)
++                NSLayoutConstraint.activate([
++                    dot.centerXAnchor.constraint(equalTo: button.centerXAnchor),
++                    dot.centerYAnchor.constraint(equalTo: button.centerYAnchor),
++                    dot.widthAnchor.constraint(equalToConstant: 30),
++                    dot.heightAnchor.constraint(equalToConstant: 30)
++                ])
++                button.addAction(UIAction { [weak self] _ in
++                    self?.widgetDraft.style.color = color
++                    self?.rebuild()
++                }, for: .touchUpInside)
++                line.addArrangedSubview(button)
++            }
++            grid.addArrangedSubview(line)
++        }
++        return grid
++    }
++
++    private func customWidgetColor() {
++        let picker = UIAlertController(title: "Цвет виджета", message: "Шесть цифр HEX, например #1488E1", preferredStyle: .alert)
++        let current = widgetDraft.style.color
++        picker.addTextField { field in
++            field.text = current.hasPrefix("#") ? current : ""
++            field.placeholder = "#1488E1"
++            field.keyboardType = .asciiCapable
++        }
++        picker.addAction(UIAlertAction(title: "Готово", style: .default) { [weak self, weak picker] _ in
++            guard let value = picker?.textFields?.first?.text?.uppercased() else { return }
++            let color = value.hasPrefix("#") ? value : "#" + value
++            guard ChatModsPills.rgb(color) != nil else { self?.choose("Проверьте цвет HEX.", []); return }
++            self?.widgetDraft.style.color = color
++            self?.rebuild()
++        })
++        picker.addAction(UIAlertAction(title: "Отмена", style: .cancel))
++        widgetPresenter?.present(picker, animated: true)
++    }
++
++    private func widgetSettings() {
++        scroll.keyboardDismissMode = .onDrag
++        let sample = stack()
++        sample.alignment = .center
++        inset(sample, 18)
++        let preview = label("", 15, .label, .semibold)
++        preview.numberOfLines = 1
++        preview.lineBreakMode = .byTruncatingTail
++        preview.clipsToBounds = true
++        preview.layer.cornerRadius = 16
++        preview.heightAnchor.constraint(equalToConstant: 32).isActive = true
++        preview.widthAnchor.constraint(lessThanOrEqualTo: sample.widthAnchor, constant: -36).isActive = true
++        sample.addArrangedSubview(preview)
++        widgetPreview = preview
++        updateWidgetPreview()
++        section("Предпросмотр", [sample])
++        let tokens = ["time", "date", "disk", "weather", "USD", "EUR", "BTC", "GRAM"]
++        let insert = row("Вставить значение", icon: "plus.circle.fill") { screen in
++            screen.choose("Вставить в шаблон", tokens.map { token in
++                TextAlertAction(type: .genericAction, title: "{" + token + "}", action: { [weak screen] in
++                    guard let field = screen?.templateField else { return }
++                    field.becomeFirstResponder()
++                    field.insertText("{" + token + "}")
++                    field.sendActions(for: .editingChanged)
++                })
++            })
++        }
++        section("Содержимое", [
++            widgetInput("Название", \.name), widgetInput("Шаблон", \.text), insert,
++            widgetInput("Значок · один эмодзи или символ", \.style.emoji)
++        ], "Для отсчёта дней укажите дату в формате {$now|until:2030-01-01}. Курсы и погода используют настройки этого устройства.")
++        section("Цвет", [widgetColors()])
++        let tapTitle = Self.tapOptions.first(where: { $0.1 == widgetDraft.tap })?.0 ?? ""
++        section("", [row("При нажатии", tapTitle) { screen in
++            screen.choose("При нажатии", Self.tapOptions.map { item in
++                TextAlertAction(type: .genericAction, title: item.0, action: { [weak screen] in
++                    screen?.widgetDraft.tap = item.1
++                    screen?.rebuild()
++                })
++            })
++        }])
++        section("", [row("Сохранить виджет", icon: "checkmark.circle.fill") { screen in
++            screen.view.endEditing(true)
++            let draft = screen.widgetDraft
++            guard draft.style.valid else { screen.choose("Оставьте один символ или очистите значок.", []); return }
++            guard ChatModsPills.saveWidget(original: screen.widgetOriginal, name: draft.name, template: draft.text, style: draft.style, tap: draft.tap) else {
++                screen.choose("Укажите уникальное название до 32 символов и шаблон до 256 символов. Эмодзи могут занимать больше одного символа.", [])
++                return
++            }
++            screen.dismiss()
++        }])
++    }
++
++    private func importWidgetData(_ data: Data) {
++        do {
++            let item = try ChatModsPills.importWidget(data)
++            openWidget(item)
++        } catch ChatModsPills.ImportIssue.unsupported {
++            choose("Этот шаблон требует неподдерживаемой функции. Подходят локальные виджеты .pill версии 1 без HTTP-запросов, ссылок, правил и секретов.", [])
++        } catch {
++            choose("Не удалось прочитать виджет. Проверьте формат .pill и размер до 64 КБ.", [])
++        }
++    }
++
++    private func importWidget() {
++        choose("Импорт виджета", [
++            TextAlertAction(type: .genericAction, title: "Выбрать файл .pill", action: { [weak self] in
++                let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: false)
++                picker.delegate = self
++                self?.widgetPresenter?.present(picker, animated: true)
++            }),
++            TextAlertAction(type: .genericAction, title: "Из буфера обмена", action: { [weak self] in
++                guard let text = UIPasteboard.general.string, text.utf8.count <= ChatModsPills.fileLimit else {
++                    self?.choose("Скопируйте текст виджета до 64 КБ.", [])
++                    return
++                }
++                self?.importWidgetData(Data(text.utf8))
++            })
++        ])
++    }
++
++    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
++        guard let url = urls.first, url.isFileURL, ["pill", "json"].contains(url.pathExtension.lowercased()) else {
++            choose("Выберите файл .pill или .json.", [])
++            return
++        }
++        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
++            let scoped = url.startAccessingSecurityScopedResource()
++            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
++            var error: NSError?
++            var content = Data()
++            NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: url, options: [], error: &error) { file in
++                guard (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
++                      let handle = try? FileHandle(forReadingFrom: file) else { return }
++                defer { try? handle.close() }
++                content = (try? handle.read(upToCount: ChatModsPills.fileLimit + 1)) ?? Data()
++            }
++            let data = error == nil ? content : Data()
++            DispatchQueue.main.async { [weak self] in self?.importWidgetData(data) }
++        }
++    }
++
++    private func exchangeWidget(_ name: String) {
++        guard let data = ChatModsPills.exportWidget(name), let text = String(data: data, encoding: .utf8) else { return }
++        choose("Передаётся текст шаблона, включая введённые вручную данные. Город и текущие значения не добавляются.", [
++            TextAlertAction(type: .genericAction, title: "Скопировать шаблон", action: {
++                UIPasteboard.general.string = text
++                UIAccessibility.post(notification: .announcement, argument: "Шаблон скопирован")
++            }),
++            TextAlertAction(type: .genericAction, title: "Поделиться файлом .pill", action: { [weak self] in
++                guard let self, let presenter = self.widgetPresenter else { return }
++                let url = FileManager.default.temporaryDirectory.appendingPathComponent("widget-" + UUID().uuidString + ".pill")
++                do {
++                    try data.write(to: url, options: [.atomic, .completeFileProtection])
++                } catch {
++                    self.choose("Не удалось создать файл виджета.", [])
++                    return
++                }
++                let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
++                share.popoverPresentationController?.sourceView = self.heading
++                share.popoverPresentationController?.sourceRect = self.heading.bounds
++                share.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: url) }
++                presenter.present(share, animated: true)
++            }),
++            TextAlertAction(type: .genericAction, title: "Создать копию", action: { [weak self] in
++                self?.importWidgetData(data)
++            })
++        ])
 +    }
 +
 +    private func widgetIcon(_ name: String) -> UIView {
++        if ChatModsPills.custom[name] != nil {
++            let style = ChatModsPills.style(name)
++            let badge = label(style.emoji.isEmpty ? "✦" : style.emoji, 16, style.foreground, .semibold)
++            badge.textAlignment = .center
++            badge.backgroundColor = style.background
++            badge.layer.cornerRadius = 9
++            badge.clipsToBounds = true
++            badge.widthAnchor.constraint(equalToConstant: 30).isActive = true
++            badge.heightAnchor.constraint(equalToConstant: 30).isActive = true
++            return badge
++        }
 +        let descriptor: (String, UIColor)
 +        switch name {
 +        case "Погода": descriptor = ("cloud.fill", modsBlue)
@@ -3445,12 +3693,16 @@ index 00000000..7e296e44
 +            reorderRows.append(widgetRow(name, index) { screen in
 +                var choices = [TextAlertAction]()
 +                if name == "Погода" || ChatModsPills.custom[name] != nil {
-+                    choices.append(TextAlertAction(type: .genericAction, title: name == "Погода" ? "Изменить город" : "Название и шаблон", action: { [weak screen] in
-+                        screen?.widgetEditor(name, weather: name == "Погода")
++                    choices.append(TextAlertAction(type: .genericAction, title: name == "Погода" ? "Изменить город" : "Редактировать", action: { [weak screen] in
++                        if name == "Погода" {
++                            screen?.cityEditor()
++                        } else if let draft = ChatModsPills.draft(name) {
++                            screen?.openWidget(draft, original: name)
++                        }
 +                    }))
 +                }
 +                choices.append(TextAlertAction(type: .genericAction, title: "При нажатии", action: { [weak screen] in
-+                    let options: [(String, ChatModsPills.Tap)] = [("Следующий виджет", .cycle), ("Скопировать значение", .copy), ("Обновить из кэша", .refresh)]
++                    let options = Self.tapOptions
 +                    let selected = ChatModsPills.tap(name)
 +                    screen?.choose("При нажатии", options.map { option in
 +                        let title = (selected == option.1 ? "✓ " : "") + option.0
@@ -3472,6 +3724,9 @@ index 00000000..7e296e44
 +                    screen?.rebuild()
 +                }))
 +                if ChatModsPills.custom[name] != nil {
++                    choices.append(TextAlertAction(type: .genericAction, title: "Поделиться или создать копию", action: { [weak screen] in
++                        screen?.exchangeWidget(name)
++                    }))
 +                    choices.append(TextAlertAction(type: .genericAction, title: "Удалить виджет", action: { [weak screen] in
 +                        screen?.choose("Удалить виджет «" + name + "»?", [TextAlertAction(type: .genericAction, title: "Удалить", action: { [weak screen] in
 +                            ChatModsPills.edit(name, template: nil)
@@ -3482,20 +3737,21 @@ index 00000000..7e296e44
 +                screen.choose(name, choices)
 +            })
 +        }
++        let load = row("Импорт виджета", icon: "square.and.arrow.down") { $0.importWidget() }
 +        let create = row("Создать виджет", icon: "plus.circle.fill") { $0.newWidget() }
-+        section("Активные виджеты", [create] + reorderRows, "Нажмите на виджет, чтобы настроить или скрыть его. Перетащите за маркер справа, чтобы изменить порядок. В строке поиска листайте виджеты свайпом. Действие по нажатию настраивается отдельно.")
++        section("Активные виджеты", [create, load] + reorderRows, "Нажмите на виджет, чтобы настроить или скрыть его. Перетащите за маркер справа, чтобы изменить порядок. В строке поиска листайте виджеты свайпом. Действие по нажатию настраивается отдельно.")
 +        let hidden = ChatModsPills.all.filter { !active.contains($0) }
 +        if !hidden.isEmpty {
 +            section("Скрытые виджеты", hidden.map { name in
 +                widgetRow(name, nil) { screen in
-+                    if name == "Погода" && ChatModsPills.city.isEmpty { screen.widgetEditor(weather: true); return }
++                    if name == "Погода" && ChatModsPills.city.isEmpty { screen.cityEditor(); return }
 +                    ChatModsPills.update(active + [name])
 +                    screen.rebuild()
 +                }
 +            })
 +        }
 +        if !ChatModsPills.city.isEmpty {
-+            section("Погода", [row("Город", ChatModsPills.city) { $0.widgetEditor(weather: true) },
++            section("Погода", [row("Город", ChatModsPills.city) { $0.cityEditor() },
 +                row("Удалить город") { screen in
 +                    ChatModsPills.update(active.filter { $0 != "Погода" })
 +                    ChatModsPills.setCity("")
@@ -6699,7 +6955,7 @@ index 4f07a69c..b9b01780 100644
          "//submodules/AccountContext",
          "//submodules/TelegramCore",
 diff --git a/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListNavigationBar.swift b/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListNavigationBar.swift
-index e8c7db4f..6a82437f 100644
+index e8c7db4f..4805cd1e 100644
 --- a/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListNavigationBar.swift
 +++ b/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListNavigationBar.swift
 @@ -4,6 +4,7 @@ import Display
@@ -6747,7 +7003,7 @@ index e8c7db4f..6a82437f 100644
          if lhs.hasOwnGlassContainer != rhs.hasOwnGlassContainer {
              return false
          }
-@@ -251,6 +261,108 @@ public final class ChatListNavigationBar: Component {
+@@ -251,6 +261,125 @@ public final class ChatListNavigationBar: Component {
  
      public final class View: UIView {
          private let edgeEffectView: EdgeEffectView
@@ -6763,6 +7019,17 @@ index e8c7db4f..6a82437f 100644
 +            switch ChatModsPills.tap(key) {
 +            case .cycle:
 +                self.modsAdvance()
++            case .disabled:
++                break
++            case .details:
++                guard let presenter = self.window?.rootViewController, presenter.presentedViewController == nil else { return }
++                let text = ChatModsPills.render(key)
++                let details = UIAlertController(title: key, message: text, preferredStyle: .alert)
++                details.addAction(UIAlertAction(title: "Скопировать", style: .default) { _ in
++                    UIPasteboard.general.string = text
++                })
++                details.addAction(UIAlertAction(title: "Закрыть", style: .cancel))
++                presenter.present(details, animated: true)
 +            case .refresh:
 +                self.modsRenderPill()
 +            case .copy:
@@ -6789,7 +7056,10 @@ index e8c7db4f..6a82437f 100644
 +            guard let pill = self.modsPill, self.modsValues.indices.contains(self.modsIndex) else { return }
 +            let key = self.modsValues[self.modsIndex]
 +            let text = ChatModsPills.render(key)
-+            pill.setTitle(text, for: .normal)
++            let style = ChatModsPills.style(key)
++            pill.setTitle(style.prefix + text, for: .normal)
++            pill.setTitleColor(style.foreground, for: .normal)
++            pill.backgroundColor = style.background
 +            pill.accessibilityLabel = key + ", " + text
 +        }
 +
@@ -6814,6 +7084,9 @@ index e8c7db4f..6a82437f 100644
 +                button.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.12)
 +                button.titleLabel?.font = .systemFont(ofSize: 12, weight: .semibold)
 +                button.titleLabel?.adjustsFontSizeToFitWidth = true
++                button.titleLabel?.minimumScaleFactor = 0.8
++                button.titleLabel?.lineBreakMode = .byTruncatingTail
++                button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 5, bottom: 0, right: 5)
 +                button.addTarget(self, action: #selector(self.modsTapPill), for: .touchUpInside)
 +                let previous = UISwipeGestureRecognizer(target: self, action: #selector(self.modsBack))
 +                previous.direction = .right
@@ -6856,7 +7129,7 @@ index e8c7db4f..6a82437f 100644
  
          // Layout remains in navigation bar coordinates when this view is hosted externally.
          public var edgeEffectBackgroundView: UIView {
-@@ -342,6 +454,7 @@ public final class ChatListNavigationBar: Component {
+@@ -342,6 +471,7 @@ public final class ChatListNavigationBar: Component {
              self.bottomContentsContainer.layer.anchorPoint = CGPoint()
              
              super.init(frame: frame)
@@ -6864,7 +7137,7 @@ index e8c7db4f..6a82437f 100644
              
              self.addSubview(self.contentView)
              self.contentView.addSubview(self.edgeEffectView)
-@@ -648,6 +761,10 @@ public final class ChatListNavigationBar: Component {
+@@ -648,6 +778,10 @@ public final class ChatListNavigationBar: Component {
                  if let activeSearch = component.activeSearch, !activeSearch.isExternal {
                      searchRightInset += component.trailingButtonsInset
                  }
@@ -6875,7 +7148,7 @@ index e8c7db4f..6a82437f 100644
                  let _ = searchContentNode.updateLayout(size: searchSize, leftInset: component.leftInset, rightInset: searchRightInset, transition: transition.containedViewLayoutTransition)
                  
                  var searchAlpha: CGFloat = search.isEnabled ? 1.0 : 0.5
-@@ -674,7 +791,22 @@ public final class ChatListNavigationBar: Component {
+@@ -674,7 +808,22 @@ public final class ChatListNavigationBar: Component {
              edgeEffectHeight = max(0.0, edgeEffectHeight)
              let edgeEffectFrame = CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: currentLayout.size.width, height: edgeEffectHeight))
              transition.setFrame(view: self.edgeEffectView, frame: edgeEffectFrame)
@@ -6899,7 +7172,7 @@ index e8c7db4f..6a82437f 100644
              
              let headerTransition = transition
              
-@@ -978,6 +1110,8 @@ public final class ChatListNavigationBar: Component {
+@@ -978,6 +1127,8 @@ public final class ChatListNavigationBar: Component {
                      searchAccessoryHeight: component.searchAccessoryHeight,
                      hasEdgeEffect: component.hasEdgeEffect,
                      edgeEffectColor: component.edgeEffectColor,
@@ -7913,10 +8186,30 @@ index 82ac96d6..f43a7747 100644
                          transition: iconTransition,
                          component: AnyComponent(Image(
 diff --git a/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift b/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift
-index e18edc04..51e0fc8c 100644
+index e18edc04..939c2dab 100644
 --- a/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift
 +++ b/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift
-@@ -1014,6 +1014,7 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -619,10 +619,7 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
+         }
+         
+         func updateZoom(fraction: CGFloat) {
+-            guard let camera = self.getController()?.camera else {
+-                return
+-            }
+-            camera.setZoomLevel(fraction)
++            self.getController()?.node.updateModsZoom(fraction)
+         }
+     }
+     
+@@ -1004,7 +1001,6 @@ public class VideoMessageCameraScreen: ViewController {
+         private let context: AccountContext
+         private let cameraImpl: CameraImpl
+         fileprivate var camera: CameraProtocol?
+-        private var pinchStartTimestamp: Double?
+         private let updateState: ActionSlot<CameraState>
+         
+         fileprivate var liveUploadInterface: LegacyLiveUploadInterface?
+@@ -1014,6 +1010,7 @@ public class VideoMessageCameraScreen: ViewController {
          fileprivate let backgroundView: UIVisualEffectView
          fileprivate let containerView: UIView
          fileprivate let componentHost: ComponentView<ViewControllerComponentContainer.Environment>
@@ -7924,7 +8217,7 @@ index e18edc04..51e0fc8c 100644
          fileprivate let previewContainerView: UIView
          fileprivate let previewContainerContentView: UIView
          private var previewSnapshotView: UIView?
-@@ -1115,7 +1116,9 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -1115,7 +1112,9 @@ public class VideoMessageCameraScreen: ViewController {
              self.previewContainerView.addSubview(self.previewContainerContentView)
                          
              let isDualCameraEnabled = cameraImpl.isDualCameraSupported(forRoundVideo: true)
@@ -7935,36 +8228,74 @@ index e18edc04..51e0fc8c 100644
              
              self.mainPreviewView = cameraImpl.makeCameraSimplePreviewView(frame: .zero, main: true, roundVideo: true)
              self.additionalPreviewView = cameraImpl.makeCameraSimplePreviewView(frame: .zero, main: false, roundVideo: true)
-@@ -1256,6 +1259,9 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -1256,6 +1255,12 @@ public class VideoMessageCameraScreen: ViewController {
                  guard let self else {
                      return
                  }
 +                if UserDefaults.standard.bool(forKey: "ChatMods.rememberCamera") {
 +                    UserDefaults.standard.set(position == .front, forKey: "ChatMods.lastFront")
 +                }
++                if self.cameraState.position != position {
++                    self.modsZoom?.value = 0
++                }
                  self.cameraState = self.cameraState.updatedPosition(position).updatedFlashMode(flashMode)
                  
                  if !self.cameraState.isDualCameraEnabled {
-@@ -1292,10 +1298,16 @@ public class VideoMessageCameraScreen: ViewController {
-                 if let pinchStartTimestamp, CACurrentMediaTime() - pinchStartTimestamp <= 0.5 {
-                     return
+@@ -1275,29 +1280,35 @@ public class VideoMessageCameraScreen: ViewController {
+             }
+         }
+         
++        fileprivate func updateModsZoom(_ value: CGFloat) {
++            guard value.isFinite else { return }
++            if let slider = self.modsZoom, !slider.isHidden {
++                slider.value = Float(max(0, min(CGFloat(slider.maximumValue), value)))
++                self.camera?.setZoomLevel(CGFloat(slider.value))
++            } else {
++                self.camera?.setZoomLevel(value)
++            }
++        }
++
++        private func finishModsZoom() {
++            if !UserDefaults.standard.bool(forKey: "ChatMods.staticZoom") {
++                self.modsZoom?.setValue(0, animated: true)
++                self.camera?.setZoomLevel(0)
++            }
++        }
++
+         @objc private func handlePinch(_ gestureRecognizer: UIPinchGestureRecognizer) {
+             switch gestureRecognizer.state {
+-            case .began:
+-                self.pinchStartTimestamp = CACurrentMediaTime()
+             case .changed:
+-                guard let camera = self.camera else {
+-                    return
+-                }
+                 let scale = gestureRecognizer.scale
+-                camera.setZoomDelta(scale)
+-                gestureRecognizer.scale = 1.0
+-            case .ended:
+-                let pinchStartTimestamp = self.pinchStartTimestamp
+-                self.pinchStartTimestamp = nil
+-                if let pinchStartTimestamp, CACurrentMediaTime() - pinchStartTimestamp <= 0.5 {
+-                    return
++                if let slider = self.modsZoom, !slider.isHidden {
++                    self.updateModsZoom((CGFloat(slider.value) + 1) * scale - 1)
++                } else {
++                    self.camera?.setZoomDelta(scale)
                  }
 -                self.camera?.rampZoom(1.0, rate: 8.0)
-+                if !UserDefaults.standard.bool(forKey: "ChatMods.staticZoom") {
-+                    self.camera?.rampZoom(1.0, rate: 8.0)
-+                    self.modsZoom?.value = 0
-+                }
-             case .cancelled:
-                 self.pinchStartTimestamp = nil
+-            case .cancelled:
+-                self.pinchStartTimestamp = nil
 -                self.camera?.rampZoom(1.0, rate: 8.0)
-+                if !UserDefaults.standard.bool(forKey: "ChatMods.staticZoom") {
-+                    self.camera?.rampZoom(1.0, rate: 8.0)
-+                    self.modsZoom?.value = 0
-+                }
-             case .failed:
-                 self.pinchStartTimestamp = nil
+-            case .failed:
+-                self.pinchStartTimestamp = nil
++                gestureRecognizer.scale = 1.0
++            case .ended, .cancelled, .failed:
++                self.finishModsZoom()
              default:
-@@ -1497,6 +1509,7 @@ public class VideoMessageCameraScreen: ViewController {
+                 break
+             }
+@@ -1497,6 +1508,7 @@ public class VideoMessageCameraScreen: ViewController {
          
          override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
              let result = super.hitTest(point, with: event)
@@ -7972,11 +8303,11 @@ index e18edc04..51e0fc8c 100644
              
              // The preview is claimed by its *bounding square*, while only the inscribed circle is
              // visible - `previewContainerContentView` clips to a corner radius. The component host is a
-@@ -1837,6 +1850,29 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -1837,6 +1849,32 @@ public class VideoMessageCameraScreen: ViewController {
                  transition.setFrame(view: componentView, frame: componentFrame)
              }
              
-+            if UserDefaults.standard.bool(forKey: "ChatMods.zoomSlider"), self.previewState == nil {
++            if UserDefaults.standard.object(forKey: "ChatMods.zoomSlider") as? Bool != false, self.previewState == nil {
 +                let slider: UISlider
 +                if let current = self.modsZoom {
 +                    slider = current
@@ -7989,6 +8320,9 @@ index e18edc04..51e0fc8c 100644
 +                        guard let self, let slider else { return }
 +                        self.camera?.setZoomLevel(CGFloat(slider.value))
 +                    }, for: .valueChanged)
++                    slider.addAction(UIAction { [weak self] _ in
++                        self?.finishModsZoom()
++                    }, for: [.touchUpInside, .touchUpOutside, .touchCancel])
 +                    self.modsZoom = slider
 +                    self.containerView.addSubview(slider)
 +                }
@@ -8213,7 +8547,7 @@ index bacb57f8..2f929290 100644
          }
      
 diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerOpenMessageContextMenu.swift b/submodules/TelegramUI/Sources/Chat/ChatControllerOpenMessageContextMenu.swift
-index fe873b27..a6cde1a5 100644
+index fe873b27..e63d79f7 100644
 --- a/submodules/TelegramUI/Sources/Chat/ChatControllerOpenMessageContextMenu.swift
 +++ b/submodules/TelegramUI/Sources/Chat/ChatControllerOpenMessageContextMenu.swift
 @@ -2,6 +2,7 @@ import Foundation
@@ -8224,7 +8558,7 @@ index fe873b27..a6cde1a5 100644
  import ChatCompanion
  import AsyncDisplayKit
  import Display
-@@ -64,6 +65,9 @@ extension ChatControllerImpl {
+@@ -64,11 +65,15 @@ extension ChatControllerImpl {
                  var (allowedReactions, _) = allowedReactionsAndStars
                  
                  var actions = actions
@@ -8234,7 +8568,13 @@ index fe873b27..a6cde1a5 100644
                  switch actions.content {
                  case let .list(itemList):
                      if itemList.isEmpty {
-@@ -129,7 +133,7 @@ extension ChatControllerImpl {
+                         return
+                     }
++                    actions.content = .list(chatModsGroupMessageMenu(itemList))
+                 case .custom, .twoLists:
+                     break
+                 }
+@@ -129,7 +134,7 @@ extension ChatControllerImpl {
                  actions.context = self.context
                  actions.animationCache = self.controllerInteraction?.presentationContext.animationCache
                                                           
@@ -8973,7 +9313,7 @@ index 8ca5944c..fb9a9f39 100644
                  if case let .customChatContents(customChatContents) = strongSelf.subject, let messageLimit = customChatContents.messageLimit {
                      hasReachedLimits = transition.historyView.originalView.entries.count >= messageLimit
 diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
-index 43adb0dd..4d82b27a 100644
+index 43adb0dd..06748657 100644
 --- a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
 +++ b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
 @@ -419,7 +419,7 @@ private func ephemeralReplacementContextMenuItems(chatPresentationInterfaceState
@@ -9014,7 +9354,16 @@ index 43adb0dd..4d82b27a 100644
          let isPremium = accountPeer?.isPremium ?? false
  
          var actions: [ContextMenuItem] = []
-@@ -1368,11 +1376,169 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1193,7 +1201,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+         }
+         
+         if !isPinnedMessages, !isReplyThreadHead, data.canReply {
+-            actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuReply, icon: { theme in
++            actions.append(.action(ContextMenuActionItem(id: ChatModsMessageGestureAction.reply, text: chatPresentationInterfaceState.strings.Conversation_ContextMenuReply, icon: { theme in
+                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Reply"), color: theme.actionSheet.primaryTextColor)
+             }, action: { c, _ in
+                 interfaceInteraction.setupReplyMessage(messages[0].id, nil, { transition, completed in
+@@ -1368,11 +1376,187 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          }
          
          let isCopyProtected = chatPresentationInterfaceState.copyProtectionEnabled || message.isCopyProtected()
@@ -9026,6 +9375,24 @@ index 43adb0dd..4d82b27a 100644
 +            && !message.containsSecretMedia
 +            && !message.attributes.contains(where: { $0 is RestrictedContentMessageAttribute })
 +        if allowsChatModsMessageActions && message.id.namespace == Namespaces.Message.Cloud {
++            if resourceAvailable, !messageText.isEmpty, richMessageInstantPage == nil, !isPoll,
++               UserDefaults.standard.object(forKey: "ChatMods.menu.copy") as? Bool != false,
++               let photo = message.effectiveMedia.compactMap({ $0 as? TelegramMediaImage }).first,
++               let largest = largestImageRepresentation(photo.representations) {
++                let title = chatPresentationInterfaceState.strings.baseLanguageCode == "ru" ? "Копировать фото" : "Copy Photo"
++                actions.append(.action(ContextMenuActionItem(text: title, icon: { theme in
++                    generateTintedImage(image: UIImage(systemName: "photo.on.rectangle"), color: theme.contextMenu.primaryColor)
++                }, action: { _, finish in
++                    finish(.default)
++                    let _ = (context.engine.resources.data(resource: EngineMediaResource(largest.resource), incremental: true)
++                    |> take(1)
++                    |> deliverOnMainQueue).startStandalone(next: { data in
++                        guard data.isComplete, let image = UIImage(contentsOfFile: data.path) else { return }
++                        UIPasteboard.general.image = image
++                        controllerInteraction.displayUndo(.copy(text: chatPresentationInterfaceState.strings.Conversation_ImageCopied))
++                    })
++                })))
++            }
 +            if modsGesture == .saveMessage, data.messageActions.options.contains(.forward), message.id.peerId != context.account.peerId {
 +                actions.append(.action(ContextMenuActionItem(id: ChatModsMessageGestureAction.saveMessage, text: "В Избранное", icon: { _ in
 +                    UIImage(systemName: "bookmark")
@@ -9186,7 +9553,45 @@ index 43adb0dd..4d82b27a 100644
                              return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor)
                          }, action: { _, f in
                              if let diceEmoji = diceEmoji {
-@@ -1473,6 +1639,27 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1426,7 +1610,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+                                         controllerInteraction.displayUndo(content)
+                                     })
+                                 }
+-                                if resourceAvailable {
++                                if resourceAvailable && messageText.isEmpty && richMessageInstantPage == nil {
+                                     for media in message.effectiveMedia {
+                                         if let image = media as? TelegramMediaImage, let largest = largestImageRepresentation(image.representations) {
+                                             let _ = (context.engine.resources.data(resource: EngineMediaResource(largest.resource), incremental: true)
+@@ -1434,23 +1618,11 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+                                             |> deliverOnMainQueue).startStandalone(next: { data in
+                                                 if data.isComplete, let imageData = try? Data(contentsOf: URL(fileURLWithPath: data.path)) {
+                                                     if let image = UIImage(data: imageData) {
+-                                                        // A rich message is sent with `text: ""`, so `messageText` is
+-                                                        // empty even when the bubble is full of content — copying the
+-                                                        // bare image would throw the whole document away. Treat a rich
+-                                                        // page like non-empty text (`copyTextWithEntities` short-circuits
+-                                                        // to the rich clipboard formats). Matches the sibling Copy action
+-                                                        // in `chatAnchoredMessageContextMenuItems`, which already gates on
+-                                                        // `richMessageInstantPage == nil`.
+-                                                        if !messageText.isEmpty || richMessageInstantPage != nil {
+-                                                            copyTextWithEntities()
+-                                                        } else {
+-                                                            UIPasteboard.general.image = image
+-                                                            
+-                                                            Queue.mainQueue().after(0.2, {
+-                                                                let content: UndoOverlayContent = .copy(text: chatPresentationInterfaceState.strings.Conversation_ImageCopied)
+-                                                                controllerInteraction.displayUndo(content)
+-                                                            })
+-                                                        }
++                                                        UIPasteboard.general.image = image
++                                                        Queue.mainQueue().after(0.2, {
++                                                            let content: UndoOverlayContent = .copy(text: chatPresentationInterfaceState.strings.Conversation_ImageCopied)
++                                                            controllerInteraction.displayUndo(content)
++                                                        })
+                                                     } else {
+                                                         copyTextWithEntities()
+                                                     }
+@@ -1473,6 +1645,27 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      }
                  }
                  
@@ -9214,7 +9619,7 @@ index 43adb0dd..4d82b27a 100644
                  var showTranslateIfTopical = false
                  if let peer = chatPresentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramChannel, !(peer.addressName ?? "").isEmpty {
                      showTranslateIfTopical = true
-@@ -1494,7 +1681,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1494,7 +1687,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      canTranslate = false
                  }
                  if canTranslate {
@@ -9223,7 +9628,7 @@ index 43adb0dd..4d82b27a 100644
                          return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.actionSheet.primaryTextColor)
                      }, action: { _, f in
                          if let richTranslationPage {
-@@ -1551,7 +1738,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1551,7 +1744,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      break
                  }
              }
@@ -9232,7 +9637,7 @@ index 43adb0dd..4d82b27a 100644
                  actions.append(.action(ContextMenuActionItem(text: isVideo ? chatPresentationInterfaceState.strings.Gallery_SaveVideo : chatPresentationInterfaceState.strings.Gallery_SaveImage, icon: { theme in
                      return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Save"), color: theme.actionSheet.primaryTextColor)
                  }, action: { _, f in
-@@ -1670,7 +1857,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1670,7 +1863,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          }
          
          if data.canEdit && !isPinnedMessages && !isMigrated {
@@ -9241,7 +9646,7 @@ index 43adb0dd..4d82b27a 100644
                  return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Edit"), color: theme.actionSheet.primaryTextColor)
              }, action: { c, f in
                  if let _ = activeTodo {
-@@ -1991,7 +2178,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1991,7 +2184,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
  
          if data.messageActions.options.contains(.forward) {
              if !isCopyProtected {
@@ -9250,7 +9655,7 @@ index 43adb0dd..4d82b27a 100644
                      return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.actionSheet.primaryTextColor)
                  }, action: { _, f in
                      interfaceInteraction.forwardMessages(selectAll || isImage ? messages : [message])
-@@ -2000,7 +2187,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -2000,7 +2193,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
              }
          }
          
@@ -9259,7 +9664,7 @@ index 43adb0dd..4d82b27a 100644
              actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuReport, icon: { theme in
                  return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Report"), color: theme.actionSheet.primaryTextColor)
              }, action: { controller, f in
-@@ -2143,7 +2330,10 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -2143,7 +2336,10 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      iconName = "Chat/Context Menu/DeletePaid"
                  }
                  
@@ -9271,31 +9676,7 @@ index 43adb0dd..4d82b27a 100644
                      return generateTintedImage(image: UIImage(bundleImageName: iconName), color: theme.actionSheet.destructiveActionTextColor)
                  }, action: { controller, f in
                      if isEditing {
-@@ -2407,6 +2597,23 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
-             actions.insert(contentsOf: infoRows, at: editedRowShowsSentTime ? 1 : 0)
-         }
-         
-+        if UserDefaults.standard.bool(forKey: "ChatMods.groupMenu") {
-+            let strings = chatPresentationInterfaceState.strings
-+            let titles = [strings.Conversation_ContextMenuReply, strings.Conversation_ContextMenuCopy, strings.Conversation_ContextMenuForward, strings.Conversation_MessageDialogEdit]
-+            let primary = actions.filter { item in
-+                if case let .action(action) = item { return titles.contains(action.text) }
-+                return false
-+            }
-+            if !primary.isEmpty && primary.count < actions.count {
-+                actions.removeAll { item in
-+                    if case let .action(action) = item { return titles.contains(action.text) }
-+                    return false
-+                }
-+                if let last = actions.last, case .separator = last { actions.removeLast() }
-+                actions.append(.separator)
-+                actions.append(contentsOf: primary)
-+            }
-+        }
-         if !actions.isEmpty, case .separator = actions[0] {
-             actions.removeFirst()
-         }
-@@ -2425,7 +2632,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -2425,7 +2621,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                          f(.dismissWithoutContent)
                      })))
                  }
@@ -9304,6 +9685,104 @@ index 43adb0dd..4d82b27a 100644
                      actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopy, icon: { theme in
                          return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor)
                      }, action: { _, f in
+@@ -4041,6 +4237,97 @@ private func stringForRemainingTime(_ duration: Int32, strings: PresentationStri
+     return strings.Conversation_AutoremoveRemainingTime(durationString).string
+ }
+ 
++// Group the already-authorized native actions only when presenting the main message menu.
++// Gesture and poll handlers still receive the original list with stable action identifiers.
++func chatModsGroupMessageMenu(_ items: [ContextMenuItem]) -> [ContextMenuItem] {
++    guard UserDefaults.standard.bool(forKey: "ChatMods.groupMenu") else { return items }
++    let order: [ChatModsMessageGestureAction] = [.reply, .copy, .forward, .edit]
++    var primary: [ChatModsMessageGestureAction: ContextMenuActionItem] = [:]
++    var rest = [ContextMenuItem]()
++    var separator = false
++    for item in items {
++        if case let .action(action) = item, let key = action.id?.base as? ChatModsMessageGestureAction,
++           order.contains(key), action.action != nil, primary[key] == nil {
++            primary[key] = action
++        } else if case .separator = item {
++            separator = !rest.isEmpty
++        } else {
++            if separator { rest.append(.separator) }
++            separator = false
++            rest.append(item)
++        }
++    }
++    guard primary.count > 1 else { return items }
++    if !rest.isEmpty { rest.append(.separator) }
++    rest.append(.custom(ChatModsActionStrip(actions: order.compactMap { primary[$0] }), false))
++    return rest
++}
++
++private struct ChatModsActionStrip: ContextMenuCustomItem {
++    let actions: [ContextMenuActionItem]
++
++    func node(presentationData: PresentationData, getController: @escaping () -> ContextControllerProtocol?, actionSelected: @escaping (ContextMenuActionResult) -> Void) -> ContextMenuCustomNode {
++        return ChatModsActionStripNode(actions: actions, theme: presentationData.theme, getController: getController, dismiss: actionSelected)
++    }
++}
++
++private final class ChatModsActionStripNode: ASDisplayNode, ContextMenuCustomNode {
++    private let actions: [ContextMenuActionItem]
++    private let getController: () -> ContextControllerProtocol?
++    private let dismissMenu: (ContextMenuActionResult) -> Void
++    private var buttons: [HighlightableButtonNode] = []
++    private var icons: [ASImageNode] = []
++
++    init(actions: [ContextMenuActionItem], theme: PresentationTheme, getController: @escaping () -> ContextControllerProtocol?, dismiss: @escaping (ContextMenuActionResult) -> Void) {
++        self.actions = actions
++        self.getController = getController
++        self.dismissMenu = dismiss
++        super.init()
++        self.isAccessibilityElement = false
++        for action in actions {
++            let button = HighlightableButtonNode()
++            button.isAccessibilityElement = true
++            button.accessibilityLabel = action.text
++            button.accessibilityTraits = .button
++            button.addTarget(self, action: #selector(self.tapped(_:)), forControlEvents: .touchUpInside)
++            let icon = ASImageNode()
++            icon.image = action.icon(theme)
++            icon.isUserInteractionEnabled = false
++            icon.isAccessibilityElement = false
++            button.addSubnode(icon)
++            self.addSubnode(button)
++            self.buttons.append(button)
++            self.icons.append(icon)
++        }
++    }
++
++    @objc private func tapped(_ button: HighlightableButtonNode) {
++        guard let index = buttons.firstIndex(where: { $0 === button }), let controller = getController() else { return }
++        actions[index].action?(ContextMenuActionItem.Action(controller: controller, dismissWithResult: dismissMenu, updateAction: { _, _ in }))
++    }
++
++    func updateLayout(constrainedWidth: CGFloat, constrainedHeight: CGFloat) -> (CGSize, (CGSize, ContainedViewLayoutTransition) -> Void) {
++        return (CGSize(width: min(constrainedWidth, 250), height: 52), { [weak self] size, _ in
++            guard let self, !self.buttons.isEmpty else { return }
++            let width = size.width / CGFloat(self.buttons.count)
++            for i in self.buttons.indices {
++                self.buttons[i].frame = CGRect(x: CGFloat(i) * width, y: 0, width: width, height: size.height)
++                let iconSize = self.icons[i].image?.size ?? CGSize(width: 24, height: 24)
++                self.icons[i].frame = CGRect(x: floor((width - iconSize.width) / 2), y: floor((size.height - iconSize.height) / 2), width: iconSize.width, height: iconSize.height)
++            }
++        })
++    }
++
++    func updateTheme(presentationData: PresentationData) {
++        for i in icons.indices { icons[i].image = actions[i].icon(presentationData.theme) }
++    }
++
++    var needsPadding: Bool { return false }
++    func canBeHighlighted() -> Bool { return false }
++    func updateIsHighlighted(isHighlighted: Bool) {}
++    func performAction() {}
++}
++
+ final class ChatRateTranscriptionContextItem: ContextMenuCustomItem {
+     fileprivate let context: AccountContext
+     fileprivate let message: EngineRawMessage
 diff --git a/submodules/TelegramUI/Sources/MentionChatInputContextPanelNode.swift b/submodules/TelegramUI/Sources/MentionChatInputContextPanelNode.swift
 index eb248ff0..1c9b07e9 100644
 --- a/submodules/TelegramUI/Sources/MentionChatInputContextPanelNode.swift
@@ -9852,10 +10331,10 @@ index 00000000..cbbe1540
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsCalculation.swift b/submodules/TelegramUIPreferences/Sources/ChatModsCalculation.swift
 new file mode 100644
-index 00000000..79e52f2c
+index 00000000..e358f008
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsCalculation.swift
-@@ -0,0 +1,265 @@
+@@ -0,0 +1,362 @@
 +import Foundation
 +
 +// Parse only a bounded arithmetic grammar. Draft text is never evaluated as code.
@@ -9863,6 +10342,16 @@ index 00000000..79e52f2c
 +    let source: [Character]
 +    let radians: Bool
 +    var i = 0
++    var percentResult = false
++
++    private func factorial(_ x: Double) -> Double? {
++        guard let n = Int(exactly: x), (0...170).contains(n) else { return nil }
++        return (1..<(n + 1)).reduce(1.0) { $0 * Double($1) }
++    }
++
++    private func inverseAngle(_ value: Double) -> Double {
++        radians ? value : value * 180 / .pi
++    }
 +
 +    mutating func take(_ c: Character) -> Bool {
 +        guard i < source.count, source[i] == c else { return false }
@@ -9872,17 +10361,21 @@ index 00000000..79e52f2c
 +
 +    mutating func parse(_ precedence: Int = 0, depth: Int = 0) -> Double? {
 +        guard depth < 32, i < source.count else { return nil }
++        var percent = false
 +        var x: Double
 +        if take("-") || take("+") || take("√") {
 +            let sign = source[i - 1]
 +            guard let v = parse(3, depth: depth + 1) else { return nil }
++            percent = percentResult
 +            x = sign == "-" ? -v : (sign == "√" ? sqrt(v) : v)
 +        } else if take("(") {
 +            guard let v = parse(depth: depth + 1), take(")") else { return nil }
 +            x = v
++            percent = percentResult
 +        } else if source[i].isLetter {
 +            let start = i
 +            while i < source.count && source[i].isLetter { i += 1 }
++            if i < source.count && source[i] == "2" { i += 1 }
 +            let name = String(source[start..<i])
 +            if name == "pi" || name == "π" { x = .pi }
 +            else if name == "e" { x = exp(1) }
@@ -9899,13 +10392,29 @@ index 00000000..79e52f2c
 +                switch (name, args.count) {
 +                case ("min", _): x = args.min()!
 +                case ("max", _): x = args.max()!
-+                case ("round", 1): x = a.rounded()
++                case ("round", 1): x = floor(a + 0.5)
 +                case ("round", 2):
 +                    guard abs(args[1]) <= 12 else { return nil }
 +                    let f = pow(10.0, args[1].rounded())
 +                    x = (a * f).rounded() / f
 +                case ("abs", 1): x = abs(a)
 +                case ("sqrt", 1): x = sqrt(a)
++                case ("cbrt", 1): x = cbrt(a)
++                case ("floor", 1): x = floor(a)
++                case ("ceil", 1): x = ceil(a)
++                case ("sign", 1): x = a == 0 ? 0 : (a < 0 ? -1 : 1)
++                case ("fact", 1):
++                    guard let value = factorial(a) else { return nil }
++                    x = value
++                case ("log2", 1): x = log2(a)
++                case ("exp", 1): x = exp(a)
++                case ("asin", 1): x = inverseAngle(asin(a))
++                case ("acos", 1): x = inverseAngle(acos(a))
++                case ("atan", 1): x = inverseAngle(atan(a))
++                case ("atan2", 2): x = inverseAngle(atan2(a, args[1]))
++                case ("sinh", 1): x = sinh(a)
++                case ("cosh", 1): x = cosh(a)
++                case ("tanh", 1): x = tanh(a)
 +                case ("log", 1): x = log10(a)
 +                case ("ln", 1): x = log(a)
 +                case ("sin", 1): x = sin(angle)
@@ -9928,17 +10437,34 @@ index 00000000..79e52f2c
 +                x = v
 +            }
 +        }
-+        if take("к") || take("k") {
-+            x *= (take("к") || take("k")) ? 1_000_000 : 1000
++        let suffixStart = i
++        while i < source.count && source[i].isLetter { i += 1 }
++        if suffixStart != i {
++            switch String(source[suffixStart..<i]) {
++            case "к", "k", "тыс", "тысяча", "тысячи", "тысяч", "thousand", "thousands": x *= 1e3
++            case "кк", "kk", "млн", "миллион", "миллиона", "миллионов", "million", "millions": x *= 1e6
++            case "ккк", "kkk", "млрд", "миллиард", "миллиарда", "миллиардов", "billion", "billions": x *= 1e9
++            default: return nil
++            }
 +        }
-+        if take("%") { x /= 100 }
++        if take("!") {
++            guard !percent, let value = factorial(x) else { return nil }
++            x = value
++        }
++        if take("%") {
++            guard !percent else { return nil }
++            x /= 100
++            percent = true
++        }
 +        while i < source.count {
 +            let op = source[i]
 +            let p = op == "^" ? 3 : ("*/".contains(op) ? 2 : ("+-".contains(op) ? 1 : 0))
 +            guard p > 0 && p >= precedence else { break }
 +            i += 1
 +            guard let y = parse(op == "^" ? p : p + 1, depth: depth + 1) else { return nil }
-+            let delta = source[i - 1] == "%" ? y * x : y
++            // Only a percentage operand directly to the right of + or - is relative.
++            let delta = percentResult ? y * x : y
++            percent = false
 +            switch op {
 +            case "+": x += delta
 +            case "-": x -= delta
@@ -9947,6 +10473,7 @@ index 00000000..79e52f2c
 +            default: x = pow(x, y)
 +            }
 +        }
++        percentResult = percent
 +        return x.isFinite ? x : nil
 +    }
 +}
@@ -9957,6 +10484,7 @@ index 00000000..79e52f2c
 +        prefs.object(forKey: "ChatMods.calc" + key) as? Bool ?? fallback
 +    }
 +    private static func format(_ n: Double, digits: Int = 8) -> String {
++        if abs(n) >= 1e15 { return String(format: "%.12g", n) }
 +        let f = NumberFormatter()
 +        f.locale = .current
 +        f.numberStyle = .decimal
@@ -9973,9 +10501,9 @@ index 00000000..79e52f2c
 +        }
 +    }
 +    private static func math(_ s: String) -> Double? {
-+        let normalized = s.replacingOccurrences(of: ", ", with: ";").replacingOccurrences(of: ",", with: ".").replacingOccurrences(of: " от ", with: "*").replacingOccurrences(of: "тыс", with: "к").replacingOccurrences(of: "млн", with: "кк").replacingOccurrences(of: "×", with: "*").replacingOccurrences(of: "÷", with: "/").replacingOccurrences(of: "−", with: "-")
++        let normalized = s.replacingOccurrences(of: ", ", with: ";").replacingOccurrences(of: ",", with: ".").replacingOccurrences(of: " от ", with: "*").replacingOccurrences(of: " of ", with: "*").replacingOccurrences(of: "×", with: "*").replacingOccurrences(of: "÷", with: "/").replacingOccurrences(of: "−", with: "-")
 +        var parser = Arithmetic(source: normalized.filter { !$0.isWhitespace }.map { $0 }, radians: prefs.integer(forKey: "ChatMods.calc.angle") == 1)
-+        guard let v = parser.parse(), parser.i == parser.source.count, abs(v) < 1e100 else { return nil }
++        guard let v = parser.parse(), parser.i == parser.source.count, v.isFinite else { return nil }
 +        return v
 +    }
 +
@@ -9983,14 +10511,15 @@ index 00000000..79e52f2c
 +        guard on(""), input.utf8.count <= 512 else { return nil }
 +        let text = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 +        if on(".time", false), let value = time(text) { return value }
-+        if on(".units"), let value = duration(text) { return value }
++        if on(".units"), let value = measure(text) { return value }
 +        if let m = match(#"^([+-]?[0-9]+(?:[.,][0-9]+)?[кk]{0,2})\s*([^\s\d]+)(?:\s+(?:в|to|in)\s+([^\s\d]+))?$"#, text), let amount = math(m[0]) {
-+            if on(".units"), let v = unit(amount, m[1], m[2]) { return v }
 +            if on(".money"), let v = money(amount, m[1], m[2], starsSellRate) { return v }
 +        }
 +        guard on(".math") else { return nil }
-+        if let m = match(#"^dec\(([a-z0-9]+)[;,]\s*(\d+)\)$"#, text), let base = Int(m[1]), (2...36).contains(base), let value = Int64(m[0], radix: base) {
-+            return String(value)
++        if let m = match(#"^dec\(([a-z0-9]+)[;,]\s*(\d+)\)$"#, text), let base = Int(m[1]), (2...36).contains(base) {
++            let prefix = [2: "0b", 8: "0o", 16: "0x"][base]
++            let digits = prefix.map { m[0].hasPrefix($0) ? String(m[0].dropFirst(2)) : m[0] } ?? m[0]
++            return Int64(digits, radix: base).map { String($0) }
 +        }
 +        if let m = match(#"^(hex|bin|oct)\((.+)\)$"#, text), let value = math(m[1]), let n = Int64(exactly: value), n >= 0 {
 +            let base = m[0] == "hex" ? 16 : (m[0] == "bin" ? 2 : 8)
@@ -10000,52 +10529,98 @@ index 00000000..79e52f2c
 +        return format(n)
 +    }
 +
-+    private static func duration(_ text: String) -> String? {
-+        var total = 0.0
-+        for term in text.components(separatedBy: "+") {
-+            guard let m = match(#"^\s*(\d+(?:[.,]\d+)?)\s*(д|дн|дня|дней|день|ч|час|часа|часов|мин|минут|минута|минуты|сек|секунд|секунда|секунды|ч\.|h|min|s)\s*$"#, term), let n = math(m[0]) else { return nil }
-+            let scale: Double
-+            switch m[1] {
-+            case "д", "дн", "дня", "дней", "день": scale = 86400
-+            case "ч", "ч.", "час", "часа", "часов", "h": scale = 3600
-+            case "мин", "минут", "минута", "минуты", "min": scale = 60
-+            default: scale = 1
-+            }
-+            total += scale * n
-+        }
-+        guard var seconds = Int(exactly: total.rounded()) else { return nil }
-+        var parts = [String]()
-+        for (size, name) in [(86400, "д"), (3600, "ч"), (60, "мин"), (1, "сек")] {
-+            if seconds >= size { parts.append("\(seconds / size) " + name) }
-+            seconds %= size
-+        }
-+        return parts.isEmpty ? "0 сек" : parts.joined(separator: " ")
++    private struct Measure {
++        let kind: String
++        let label: String
++        let scale: Double
++        let offset: Double
++        let metric: String
++        let imperial: String
 +    }
 +
-+    private static func unit(_ value: Double, _ input: String, _ output: String) -> String? {
-+        let system = prefs.integer(forKey: "ChatMods.calc.system")
-+        let imperial = system == 2 || (system == 0 && !(((Locale.current as NSLocale).object(forKey: .usesMetricSystem) as? Bool) ?? true))
-+        let units: [(String, String, Double, String, String)] = [
-+            ("км km километров", "км", 1000, "length", imperial ? "mi" : "м"),
-+            ("м m метров", "м", 1, "length", imperial ? "ft" : "км"),
-+            ("см cm", "см", 0.01, "length", imperial ? "in" : "м"),
-+            ("mi миль мили миля", "mi", 1609.344, "length", "км"),
-+            ("ft футов фута", "ft", 0.3048, "length", "м"),
-+            ("in дюймов", "in", 0.0254, "length", "см"),
-+            ("кг kg", "кг", 1, "weight", imperial ? "lb" : "г"),
-+            ("г g", "г", 0.001, "weight", "кг"),
-+            ("lb lbs фунт фунтов фунтах", "lb", 0.45359237, "weight", "кг"),
-+            ("км/ч km/h", "км/ч", 1, "speed", "mph"),
-+            ("mph миль/ч", "mph", 1.609344, "speed", "км/ч"),
-+            ("м/с m/s", "м/с", 3.6, "speed", "км/ч"),
-+            ("°f f", "°F", 1, "temp", "°c"), ("°c °с c", "°C", 1, "temp", "°f")
-+        ]
-+        guard let from = units.first(where: { $0.0.components(separatedBy: " ").contains(input) }) else { return nil }
-+        let target = output.isEmpty ? from.4 : output
-+        guard let to = units.first(where: { $0.0.components(separatedBy: " ").contains(target) }), from.3 == to.3 else { return nil }
-+        var result = value * from.2 / to.2
-+        if from.3 == "temp" && from.1 != to.1 { result = from.1 == "°F" ? (value - 32) / 1.8 : value * 1.8 + 32 }
-+        return format(result, digits: 2) + " " + to.1
++    private static let measures: [String: Measure] = {
++        var table = [String: Measure]()
++        func register(_ kind: String, _ label: String, _ scale: Double, _ metric: String, _ imperial: String, _ aliases: String, offset: Double = 0) {
++            let item = Measure(kind: kind, label: label, scale: scale, offset: offset, metric: metric, imperial: imperial)
++            table[label.lowercased()] = item
++            for alias in aliases.split(separator: " ") { table[String(alias)] = item }
++        }
++        register("length", "мм", 0.001, "см", "in", "mm миллиметр миллиметра миллиметров millimeters")
++        register("length", "см", 0.01, "м", "in", "cm сантиметр сантиметра сантиметров сантиметрах centimeters")
++        register("length", "м", 1, "км", "ft", "m метр метра метров метрах meter meters metres")
++        register("length", "км", 1000, "м", "mi", "km километр километра километров километрах kilometer kilometers kilometres")
++        register("length", "in", 0.0254, "см", "ft", "inch inches дюйм дюйма дюймов дюймах")
++        register("length", "ft", 0.3048, "м", "in", "foot feet фут фута футов футах")
++        register("length", "yd", 0.9144, "м", "ft", "yard yards ярд ярда ярдов ярдах")
++        register("length", "mi", 1609.344, "км", "yd", "mile miles миль мили миля милях")
++        register("mass", "мг", 0.000001, "г", "г", "mg миллиграмм миллиграмма миллиграммов")
++        register("mass", "г", 0.001, "кг", "oz", "g гр грамм грамма граммов граммах grams")
++        register("mass", "кг", 1, "г", "lb", "kg килограмм килограмма килограммов килограммах kilogram kilograms")
++        register("mass", "т", 1000, "кг", "lb", "t тонна тонны тонн ton tons")
++        register("mass", "lb", 0.45359237, "кг", "oz", "lbs pound pounds фунт фунта фунтов фунтах")
++        register("mass", "oz", 0.028349523125, "г", "lb", "ounce ounces унция унции унций унциях")
++        register("volume", "мл", 0.001, "л", "л", "ml миллилитр миллилитра миллилитров")
++        register("volume", "л", 1, "мл", "gal", "l литр литра литров литрах liter liters litres")
++        register("volume", "gal", 3.785411784, "л", "л", "gallon gallons галлон галлона галлонов галлонах")
++        register("area", "м²", 1, "га", "ft²", "m2 m² м2 sqm")
++        register("area", "км²", 1e6, "га", "mi²", "km2 km² км2")
++        register("area", "га", 1e4, "м²", "ac", "ha гектар гектара гектаров гектарах hectare hectares")
++        register("area", "ft²", 0.09290304, "м²", "ac", "ft2 sqft")
++        register("area", "mi²", 2589988.110336, "км²", "ac", "mi2")
++        register("area", "ac", 4046.8564224, "га", "ft²", "acre acres акр акра акров акрах")
++        register("speed", "км/ч", 1, "mph", "mph", "km/h kmh kph")
++        register("speed", "mph", 1.609344, "км/ч", "км/ч", "миль/ч")
++        register("speed", "м/с", 3.6, "км/ч", "mph", "m/s mps")
++        register("speed", "уз", 1.852, "км/ч", "mph", "kn knot knots узел узла узлов узлах")
++        register("temp", "°C", 1, "°f", "°f", "°с c celsius цельсия")
++        register("temp", "°F", 5 / 9, "°c", "°c", "f fahrenheit фаренгейта", offset: -32 * 5 / 9)
++        register("temp", "K", 1, "°c", "°f", "kelvin kelvins кельвин кельвина кельвинов", offset: -273.15)
++        register("time", "мс", 0.001, "сек", "сек", "ms millisecond milliseconds миллисекунда миллисекунды миллисекунд")
++        register("time", "сек", 1, "мин", "мин", "s sec secs second seconds с секунда секунды секунд секундах")
++        register("time", "мин", 60, "ч", "ч", "min mins minute minutes минута минуты минут минутах")
++        register("time", "ч", 3600, "мин", "мин", "ч. h hr hrs hour hours час часа часов часах")
++        register("time", "д", 86400, "ч", "ч", "d day days дн день дня дней днях сут сутки суток")
++        register("time", "нед", 604800, "д", "д", "w wk week weeks неделя недели недель неделях")
++        return table
++    }()
++
++    private static func measure(_ text: String) -> String? {
++        guard let parts = match(#"^(.+?)(?:\s+(?:в|in|to)\s+([^\s]+))?$"#, text) else { return nil }
++        var body = parts[0].replacingOccurrences(of: "−", with: "-")
++        let negative = body.hasPrefix("-")
++        if negative || body.hasPrefix("+") { body.removeFirst() }
++        let terms = body.replacingOccurrences(of: "-", with: "+-").split(separator: "+", omittingEmptySubsequences: false)
++        guard terms.count <= 32, !parts[0].hasSuffix("+") else { return nil }
++        var first: Measure?
++        var total = 0.0
++        for (index, term) in terms.enumerated() {
++            guard let m = match(#"^\s*(-?)\s*(\d+(?:[.,]\d+)?)\s*([^\s\d][^\s]*)\s*$"#, String(term)),
++                  let amount = Double(m[1].replacingOccurrences(of: ",", with: ".")), amount.isFinite,
++                  let unit = measures[m[2]], first == nil || (first?.kind == unit.kind && unit.kind != "temp") else { return nil }
++            if m[2] == "k" && parts[1].isEmpty { return nil }
++            if first == nil { first = unit }
++            total += (m[0] == "-" || (index == 0 && negative) ? -amount : amount) * unit.scale + unit.offset
++        }
++        guard let first, total.isFinite else { return nil }
++        var target = parts[1]
++        if target.isEmpty {
++            if first.kind == "time", total >= 0, first.label != "мс" {
++                guard var seconds = Int(exactly: total.rounded()) else { return nil }
++                var output = [String]()
++                for (scale, label) in [(86400, "д"), (3600, "ч"), (60, "мин"), (1, "сек")] {
++                    if seconds >= scale { output.append("\(seconds / scale) " + label) }
++                    seconds %= scale
++                }
++                return output.isEmpty ? "0 сек" : output.joined(separator: " ")
++            }
++            let system = prefs.integer(forKey: "ChatMods.calc.system")
++            let imperial = system == 2 || (system == 0 && !(((Locale.current as NSLocale).object(forKey: .usesMetricSystem) as? Bool) ?? true))
++            target = terms.count > 1 ? first.label.lowercased() : (imperial ? first.imperial : first.metric)
++        }
++        guard let to = measures[target], to.kind == first.kind else { return nil }
++        let value = (total - to.offset) / to.scale
++        guard value.isFinite else { return nil }
++        return format(abs(value) < 1e-12 ? 0 : value, digits: 2) + " " + to.label
 +    }
 +
 +    private static func time(_ text: String) -> String? {
@@ -10082,7 +10657,8 @@ index 00000000..79e52f2c
 +        let aliases = ["₽":"RUB", "руб":"RUB", "рублей":"RUB", "$":"USD", "долларов":"USD", "€":"EUR", "евро":"EUR", "gram":"TON", "биткоин":"BTC", "₿":"BTC", "рубля":"RUB", "рубль":"RUB", "доллара":"USD", "доллар":"USD", "звёзд":"XTR", "звезд":"XTR", "звезда":"XTR", "звёзды":"XTR", "звезды":"XTR", "stars":"XTR", "⭐":"XTR", "⭐️":"XTR"]
 +        let options = [(Locale.current as NSLocale).object(forKey: .currencyCode) as? String ?? "USD", "RUB", "USD", "EUR", "GBP", "CNY", "KZT", "UAH"]
 +        let input = aliases[from] ?? from.uppercased()
-+        let target = to.isEmpty ? options[min(7, max(0, prefs.integer(forKey: "ChatMods.calc.currency")))] : (aliases[to] ?? to.uppercased())
++        let local = options[min(7, max(0, prefs.integer(forKey: "ChatMods.calc.currency")))]
++        let target = to.isEmpty ? (input == local ? "USD" : local) : (aliases[to] ?? to.uppercased())
 +        guard input.count == 3 && target.count == 3 && input != target else { return nil }
 +        // Telegram reports cents per thousand Stars in this account's app config.
 +        var amountUSD = amount
@@ -10362,10 +10938,10 @@ index 00000000..560d1f71
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsPills.swift b/submodules/TelegramUIPreferences/Sources/ChatModsPills.swift
 new file mode 100644
-index 00000000..a80a0cbb
+index 00000000..b96c7f79
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsPills.swift
-@@ -0,0 +1,196 @@
+@@ -0,0 +1,379 @@
 +import Foundation
 +
 +// Stable keys keep the previous active list intact across upgrades.
@@ -10389,7 +10965,150 @@ index 00000000..a80a0cbb
 +        NotificationCenter.default.post(name: updated, object: nil)
 +    }
 +    public enum Tap: Int {
-+        case cycle, copy, refresh
++        case cycle, copy, refresh, details, disabled
++    }
++
++    // Local subset of exteraGram CustomPillSpec v1. Imported data never defines a network request.
++    public static let palette: [(String, UInt32)] = [
++        ("NEUTRAL", 0x8699aa), ("RED", 0xf45255), ("ORANGE_DEEP", 0xe26314), ("ORANGE_BRIGHT", 0xefa612),
++        ("YELLOW", 0xf4c430), ("GREEN", 0x55ca47), ("GREEN_DEEP", 0x1d8b5d), ("TEAL", 0x169884),
++        ("CYAN", 0x32c0ce), ("BLUE", 0x1488e1), ("BLUE_DEEP", 0x3568e8), ("INDIGO", 0x5b54e0),
++        ("PURPLE", 0x9f55df), ("PINK", 0xe0498f), ("BROWN", 0x8f6547), ("GRAY", 0x6e8397), ("GRAPHITE", 0x434a53)
++    ]
++    public static func rgb(_ color: String) -> UInt32? {
++        if color.first == "#", color.utf8.count == 7, color.dropFirst().allSatisfy({ $0.isHexDigit }) {
++            return UInt32(color.dropFirst(), radix: 16)
++        }
++        return palette.first(where: { $0.0 == color })?.1
++    }
++
++    private static let stylesKey = "ChatMods.pills.styles"
++    public struct Style: Equatable {
++        public var color: String
++        public var emoji: String
++        public init(color: String = "NEUTRAL", emoji: String = "") {
++            self.color = color
++            self.emoji = emoji
++        }
++        public var valid: Bool {
++            rgb(color) != nil && (emoji.isEmpty || (emoji.count == 1 && emoji.utf16.count <= 32 && !emoji.contains(where: { $0.isWhitespace }) && !emoji.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) && $0.value != 0x200d })))
++        }
++    }
++
++    public static func style(_ key: String) -> Style {
++        guard let data = prefs.dictionary(forKey: stylesKey)?[key] as? [String: String],
++              let color = data["color"], let emoji = data["emoji"] else { return Style() }
++        let value = Style(color: color, emoji: emoji)
++        return value.valid ? value : Style()
++    }
++
++    private static func moveStyle(_ original: String, to name: String?) {
++        var styles = prefs.dictionary(forKey: stylesKey) ?? [:]
++        let previous = styles.removeValue(forKey: original)
++        if let name { styles[name] = previous }
++        prefs.set(styles, forKey: stylesKey)
++    }
++
++    public struct Draft {
++        public var name: String
++        public var text: String
++        public var style: Style
++        public var tap: Tap
++        public init(name: String = "", text: String = "", style: Style = Style(), tap: Tap = .cycle) {
++            self.name = name
++            self.text = text
++            self.style = style
++            self.tap = tap
++        }
++    }
++    public static func draft(_ name: String) -> Draft? {
++        guard let text = custom[name] else { return nil }
++        return Draft(name: name, text: text, style: style(name), tap: tap(name))
++    }
++    public static func uniqueName(_ base: String) -> String {
++        let known = Set(all)
++        if !known.contains(base) { return base }
++        var index = 2
++        while true {
++            let suffix = " " + String(index)
++            var prefix = base
++            while prefix.utf16.count + suffix.utf16.count > 32 && !prefix.isEmpty { prefix.removeLast() }
++            let candidate = prefix + suffix
++            if !known.contains(candidate) { return candidate }
++            index += 1
++        }
++    }
++
++    public static let fileLimit = 64 * 1024
++    public enum ImportIssue: Error { case invalid, unsupported }
++    public static func exportWidget(_ key: String) -> Data? {
++        guard let item = draft(key) else { return nil }
++        let action: String
++        switch item.tap {
++        case .copy: action = "copy"
++        case .refresh: action = "refresh"
++        case .details: action = "details"
++        case .cycle, .disabled: action = "none"
++        }
++        let icon = item.style.emoji.isEmpty ? ["type": "res", "value": "pillstack_code"] : ["type": "emoji", "value": item.style.emoji]
++        var spec: [String: Any] = ["v": 1, "name": item.name, "text": item.text, "color": item.style.color, "icon": icon, "tap": action]
++        if item.tap == .cycle { spec["chatModsCycle"] = true }
++        return try? JSONSerialization.data(withJSONObject: spec, options: [.sortedKeys, .prettyPrinted])
++    }
++
++    public static func importWidget(_ data: Data) throws -> Draft {
++        guard data.count <= fileLimit, let raw = String(data: data, encoding: .utf8) else { throw ImportIssue.invalid }
++        let trimmed = raw.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{feff}")))
++        guard trimmed.first == "{" else { throw ImportIssue.invalid }
++        let data = Data(trimmed.utf8)
++        guard let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw ImportIssue.invalid }
++        guard fields["request"] == nil, fields["secrets"] == nil, fields["rules"] == nil,
++              fields["tap"] == nil || fields["tap"] is String else { throw ImportIssue.unsupported }
++        guard let rawName = fields["name"] as? String, let rawText = fields["text"] as? String,
++              let version = fields["v"] as? Int, fields["color"] == nil || fields["color"] is String else { throw ImportIssue.invalid }
++        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
++        let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
++        guard !name.isEmpty, name.utf16.count <= 32, !text.isEmpty, text.utf16.count <= 256,
++              name.rangeOfCharacter(from: .newlines) == nil, text.rangeOfCharacter(from: .newlines) == nil else { throw ImportIssue.invalid }
++        guard version == 1, !text.contains("{secret."), !text.contains("{$body"), !text.contains("{$status") else { throw ImportIssue.unsupported }
++        let action: Tap
++        switch fields["tap"] as? String ?? "refresh" {
++        case "copy": action = .copy
++        case "none": action = fields["chatModsCycle"] as? Bool == true ? .cycle : .disabled
++        case "refresh": action = .refresh
++        case "details": action = .details
++        default: throw ImportIssue.unsupported
++        }
++        var emoji = ""
++        if let rawIcon = fields["icon"] {
++            guard let icon = rawIcon as? [String: String], let type = icon["type"], let value = icon["value"] else { throw ImportIssue.invalid }
++            switch type {
++            case "emoji": emoji = value
++            case "res": emoji = value == "filled_poll_deadline_24" ? "⏳" : ""
++            default: throw ImportIssue.unsupported
++            }
++        }
++        let style = Style(color: fields["color"] as? String ?? "NEUTRAL", emoji: emoji)
++        guard style.valid else { throw ImportIssue.invalid }
++        return Draft(name: uniqueName(name), text: text, style: style, tap: action)
++    }
++
++    private static func clockTokens(_ template: String, now: Date) -> String {
++        guard template.contains("{$now") else { return template }
++        var result = template.replacingOccurrences(of: "{$now|time}", with: DateFormatter.localizedString(from: now, dateStyle: .none, timeStyle: .short))
++        result = result.replacingOccurrences(of: "{$now}", with: String(Int(now.timeIntervalSince1970)))
++        guard result.contains("{$now|until:"), let pattern = try? NSRegularExpression(pattern: #"\{\$now\|until:([0-9]{4}-[0-9]{2}-[0-9]{2})\}"#) else { return result }
++        let formatter = DateFormatter()
++        formatter.locale = Locale(identifier: "en_US_POSIX")
++        formatter.calendar = Calendar(identifier: .gregorian)
++        formatter.dateFormat = "yyyy-MM-dd"
++        formatter.isLenient = false
++        for match in pattern.matches(in: result, range: NSRange(result.startIndex..., in: result)).reversed() {
++            guard let range = Range(match.range, in: result), let date = Range(match.range(at: 1), in: result) else { continue }
++            let days = formatter.date(from: String(result[date])).map { String(max(0, Int(ceil($0.timeIntervalSince(now) / 86400)))) }
++            result.replaceSubrange(range, with: days ?? "—")
++        }
++        return result
 +    }
 +
 +    private static let actionsKey = "ChatMods.pills.taps"
@@ -10408,17 +11127,19 @@ index 00000000..a80a0cbb
 +    }
 +
 +    @discardableResult
-+    public static func saveWidget(original: String?, name: String, template: String) -> Bool {
++    public static func saveWidget(original: String?, name: String, template: String, style: Style? = nil, tap: Tap? = nil) -> Bool {
 +        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
 +        let template = template.trimmingCharacters(in: .whitespacesAndNewlines)
 +        var entries = custom
-+        guard !name.isEmpty, name.count <= 30, !template.isEmpty, template.count <= 80,
++        guard !name.isEmpty, name.utf16.count <= 32, !template.isEmpty, template.utf16.count <= 256, style?.valid != false,
++              name.rangeOfCharacter(from: .newlines) == nil, template.rangeOfCharacter(from: .newlines) == nil,
 +              !builtins.contains(name), name == original || entries[name] == nil else { return false }
 +        var list = active
 +        if let original {
 +            guard entries[original] != nil else { return false }
 +            if original != name {
 +                entries.removeValue(forKey: original)
++                moveStyle(original, to: name)
 +                list = list.map { $0 == original ? name : $0 }
 +                var actions = prefs.dictionary(forKey: actionsKey) ?? [:]
 +                actions[name] = actions.removeValue(forKey: original)
@@ -10426,6 +11147,16 @@ index 00000000..a80a0cbb
 +            }
 +        } else {
 +            list.append(name)
++        }
++        if let style {
++            var styles = prefs.dictionary(forKey: stylesKey) ?? [:]
++            styles[name] = ["color": style.color, "emoji": style.emoji]
++            prefs.set(styles, forKey: stylesKey)
++        }
++        if let tap {
++            var actions = prefs.dictionary(forKey: actionsKey) ?? [:]
++            actions[name] = tap == .cycle ? nil : tap.rawValue
++            prefs.set(actions, forKey: actionsKey)
 +        }
 +        entries[name] = template
 +        prefs.set(entries, forKey: "ChatMods.pills.custom")
@@ -10439,6 +11170,7 @@ index 00000000..a80a0cbb
 +        var list = active
 +        entries[key] = template
 +        if template == nil {
++            moveStyle(key, to: nil)
 +            list.removeAll(where: { $0 == key })
 +            var actions = prefs.dictionary(forKey: actionsKey) ?? [:]
 +            actions.removeValue(forKey: key)
@@ -10488,7 +11220,7 @@ index 00000000..a80a0cbb
 +                }
 +                text = text.replacingOccurrences(of: pattern, with: replacement)
 +            }
-+            return text
++            return clockTokens(text, now: now)
 +        }
 +    }
 +
@@ -10559,6 +11291,33 @@ index 00000000..a80a0cbb
 +                }
 +            }.resume()
 +        }.resume()
++    }
++}
++#endif
++
++#if os(iOS)
++import UIKit
++
++extension ChatModsPills.Style {
++    public var prefix: String { emoji.isEmpty ? "" : emoji + " " }
++    private var components: (CGFloat, CGFloat, CGFloat) {
++        let rgb = ChatModsPills.rgb(color) ?? 0x8699aa
++        return (CGFloat(rgb >> 16) / 255, CGFloat((rgb >> 8) & 255) / 255, CGFloat(rgb & 255) / 255)
++    }
++    public var background: UIColor {
++        if color == "NEUTRAL" { return UIColor.systemBlue.withAlphaComponent(0.12) }
++        let (r, g, b) = components
++        return UIColor(red: r, green: g, blue: b, alpha: 1)
++    }
++    public var foreground: UIColor {
++        if color == "NEUTRAL" { return .systemBlue }
++        let (r, g, b) = components
++        func linear(_ channel: CGFloat) -> Double {
++            let c = Double(channel)
++            return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
++        }
++        let brightness = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
++        return brightness > 0.179 ? .black : .white
 +    }
 +}
 +#endif
