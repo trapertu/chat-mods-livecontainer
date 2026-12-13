@@ -54,6 +54,9 @@ jobs:
           swiftc "$preferences/ChatModsCalculation.swift" "$preferences/ChatModsPills.swift" \
             checks/calculation/main.swift -o "${RUNNER_TEMP}/chat-mods-calculation-check"
           "${RUNNER_TEMP}/chat-mods-calculation-check"
+          swiftc Telegram-iOS/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsGhostSettings.swift \
+            checks/ayu/main.swift -o "${RUNNER_TEMP}/chat-mods-ayu-check"
+          "${RUNNER_TEMP}/chat-mods-ayu-check"
 
       - name: Restore Bazel build cache
         id: bazel_cache

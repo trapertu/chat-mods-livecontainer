@@ -2,7 +2,7 @@ import Foundation
 
 // Compile with ChatModsCalculation.swift and ChatModsPills.swift, in a standalone test process.
 let store = UserDefaults.standard
-let keys = ["calc", "calc.math", "calc.time", "calc.units", "calc.money", "calc.system", "calc.groups", "calc.angle", "calc.currency", "pills", "pills.city", "pills.custom", "rates.at", "rates", "weather", "weatherRetry"].map { "ChatMods." + $0 }
+let keys = ["calc", "calc.math", "calc.time", "calc.units", "calc.money", "calc.system", "calc.groups", "calc.angle", "calc.currency", "pills", "pills.city", "pills.custom", "pills.taps", "rates.at", "rates", "weather", "weatherRetry"].map { "ChatMods." + $0 }
 let snapshot = store.dictionaryRepresentation()
 defer { for key in keys { store.set(snapshot[key], forKey: key) } }
 for key in keys { store.removeObject(forKey: key) }
@@ -52,4 +52,18 @@ store.set(["at": Date().timeIntervalSince1970, "temp": -2.0, "icon": "❄️"] a
 precondition(ChatModsPills.render("Погода") == "❄️ -2°C")
 ChatModsPills.setCity("")
 precondition(ChatModsPills.render("Погода") == "Нет города")
+ChatModsPills.update(["Время"])
+precondition(ChatModsPills.saveWidget(original: nil, name: " my ", template: " {USD} "))
+ChatModsPills.setTap("my", .copy)
+precondition(ChatModsPills.tap("my") == .copy)
+ChatModsPills.update(["my", "Время"])
+precondition(!ChatModsPills.saveWidget(original: "my", name: "USD", template: "x"))
+precondition(!ChatModsPills.saveWidget(original: nil, name: "my", template: "x"))
+precondition(!ChatModsPills.saveWidget(original: nil, name: "bad", template: " "))
+precondition(ChatModsPills.saveWidget(original: "my", name: "new", template: "{BTC}"))
+precondition(ChatModsPills.active == ["new", "Время"])
+precondition(ChatModsPills.tap("new") == .copy && ChatModsPills.tap("my") == .cycle)
+precondition(ChatModsPills.render("", preview: "{BTC}") == ChatModsPills.render("new"))
+ChatModsPills.edit("new", template: nil)
+precondition(ChatModsPills.tap("new") == .cycle)
 print("Calculation and Pill Stack tests passed")
