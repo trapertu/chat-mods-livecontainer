@@ -1644,7 +1644,7 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..c968d900
+index 00000000..56add65e
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 @@ -0,0 +1,853 @@
@@ -1990,8 +1990,8 @@ index 00000000..c968d900
 +            let text = label(value, 15, modsBlue)
 +            text.textAlignment = .right
 +            text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-+            text.widthAnchor.constraint(lessThanOrEqualTo: line.widthAnchor, multiplier: 0.43).isActive = true
 +            line.addArrangedSubview(text)
++            text.widthAnchor.constraint(lessThanOrEqualTo: line.widthAnchor, multiplier: 0.43).isActive = true
 +        }
 +        let holder = stack(.horizontal)
 +        if let tap {
@@ -2378,10 +2378,10 @@ index 00000000..c968d900
 +            sample.layer.cornerRadius = 15
 +            sample.clipsToBounds = true
 +            sample.textAlignment = .center
-+            sample.widthAnchor.constraint(equalTo: line.widthAnchor, multiplier: 0.58).isActive = true
 +            sample.heightAnchor.constraint(equalToConstant: 46).isActive = true
 +            if i == 1 { line.addArrangedSubview(UIView()) }
 +            line.addArrangedSubview(sample)
++            sample.widthAnchor.constraint(equalTo: line.widthAnchor, multiplier: 0.58).isActive = true
 +            if i == 0 { line.addArrangedSubview(UIView()) }
 +            demo.addArrangedSubview(line)
 +        }
