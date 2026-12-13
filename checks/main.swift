@@ -117,3 +117,11 @@ precondition(archive.contains("A &amp; B"))
 precondition(archive.contains("&lt;script&gt;alert(1)&lt;/script&gt;\nПривет"))
 precondition(!archive.contains("<script>"))
 precondition(archive.contains("datetime=\"1970-01-01T00:00:00Z\""))
+
+// Examples from the Android settings. Use locale-independent integer checks.
+for (input, expected) in [("(120 + 80) / 4", "50"), ("√144 + 2^3", "20"), ("max(12, 40, 7)", "40"), ("hex(255)", "0xFF"), ("dec(ff, 16)", "255"), ("0xff + 1", "256"), ("12% от 1200", "144"), ("2 ч + 45 мин", "2 ч 45 мин"), ("90 мин", "1 ч 30 мин")] {
+    precondition(ChatModsCalculation.result(input) == expected, input)
+}
+for invalid in ["", "2/0", "1+", "dec(ff, 37)", "0x", String(repeating: "-", count: 60) + "5", "5 кг в м"] {
+    precondition(ChatModsCalculation.result(invalid) == nil)
+}
