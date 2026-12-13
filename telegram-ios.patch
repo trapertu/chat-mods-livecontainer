@@ -1110,7 +1110,7 @@ index dabc5a19..c75e4714 100644
          self.shimmerEffectNode = ShimmerEffectForegroundNode()
          
 diff --git a/submodules/GalleryUI/Sources/Items/UniversalVideoGalleryItem.swift b/submodules/GalleryUI/Sources/Items/UniversalVideoGalleryItem.swift
-index 57ba58cb..93b124e0 100644
+index 57ba58cb..ed6120ae 100644
 --- a/submodules/GalleryUI/Sources/Items/UniversalVideoGalleryItem.swift
 +++ b/submodules/GalleryUI/Sources/Items/UniversalVideoGalleryItem.swift
 @@ -826,13 +826,21 @@ private final class NativePictureInPictureContentImpl: NSObject, AVPictureInPict
@@ -1152,7 +1152,24 @@ index 57ba58cb..93b124e0 100644
          self.clipsToBounds = true
          
          self.footerContentNode.shareMediaParameters = { [weak self] in
-@@ -1200,6 +1210,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -1093,13 +1103,9 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+             if let strongSelf = self, let videoNode = strongSelf.videoNode {
+                 let _ = (videoNode.status |> take(1)).start(next: { [weak videoNode] status in
+                     if let strongVideoNode = videoNode, let timestamp = status?.timestamp, let duration = status?.duration {
+-                        let nextTimestamp = timestamp + delta
+-                        if nextTimestamp > duration {
+-                            strongVideoNode.seek(0.0)
+-                            strongVideoNode.play()
+-                        } else {
+-                            strongVideoNode.seek(min(duration, timestamp + delta))
+-                        }
++                        // Seeking past the end must not restart a playing or paused clip.
++                        guard duration - timestamp > delta else { return }
++                        strongVideoNode.seek(timestamp + delta)
+                     }
+                 })
+             }
+@@ -1200,6 +1206,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
      }
      
      deinit {
@@ -1160,31 +1177,35 @@ index 57ba58cb..93b124e0 100644
          self.statusDisposable.dispose()
          self.moreButtonStateDisposable.dispose()
          self.mediaPlaybackStateDisposable.dispose()
-@@ -1229,9 +1240,9 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -1228,10 +1235,12 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+         }
          
          if case let .playback(_, seekable) = self.footerContentNode.content, seekable {
-             if location.x >= self.bounds.width * 0.3 {
+-            if location.x >= self.bounds.width * 0.3 {
 -                self.footerContentNode.seekForward?(15.0)
-+                self.footerContentNode.seekForward?(Double(UserDefaults.standard.object(forKey: "ChatMods.seek") as? Int ?? 15))
++            if location.x >= self.bounds.width * 2.0 / 3.0 {
++                self.footerContentNode.seekForward?(Double(VideoPlaybackControlsComponent.chatModsSeekSeconds))
++            } else if location.x < self.bounds.width / 3.0 {
++                self.footerContentNode.seekBackward?(Double(VideoPlaybackControlsComponent.chatModsSeekSeconds))
              } else {
 -                self.footerContentNode.seekBackward?(15.0)
-+                self.footerContentNode.seekBackward?(Double(UserDefaults.standard.object(forKey: "ChatMods.seek") as? Int ?? 15))
++                return false
              }
              return true
          }
-@@ -1303,9 +1314,9 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -1303,9 +1312,9 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                          return
                      }
                      if isForward {
 -                        self.footerContentNode.seekForward?(15.0)
-+                        self.footerContentNode.seekForward?(Double(UserDefaults.standard.object(forKey: "ChatMods.seek") as? Int ?? 15))
++                        self.footerContentNode.seekForward?(Double(VideoPlaybackControlsComponent.chatModsSeekSeconds))
                      } else {
 -                        self.footerContentNode.seekBackward?(15.0)
-+                        self.footerContentNode.seekBackward?(Double(UserDefaults.standard.object(forKey: "ChatMods.seek") as? Int ?? 15))
++                        self.footerContentNode.seekBackward?(Double(VideoPlaybackControlsComponent.chatModsSeekSeconds))
                      }
                  },
                  accessibilityStrings: self.presentationData.strings
-@@ -1595,6 +1606,15 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -1595,6 +1604,15 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                  }
              }
              self.videoNode = videoNode
@@ -1200,7 +1221,25 @@ index 57ba58cb..93b124e0 100644
              self.videoNodeUserInteractionEnabled = disablePlayerControls || forceEnableUserInteraction
              videoNode.isUserInteractionEnabled = disablePlayerControls || forceEnableUserInteraction
              videoNode.backgroundColor = UIColor.black
-@@ -2951,7 +2971,15 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -1657,7 +1675,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+                 }
+                 if let file = file {
+                     for attribute in file.attributes {
+-                        if case let .Video(duration, _, _, _, _, _) = attribute, duration >= 30 {
++                        if case let .Video(duration, _, _, _, _, _) = attribute, duration > VideoPlaybackControlsComponent.chatModsMinimumDuration {
+                             hintSeekable = true
+                             break
+                         }
+@@ -1812,7 +1830,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+                                 }
+                         }
+                         if !value.duration.isZero {
+-                            seekable = value.duration >= 30.0
++                            seekable = value.duration > VideoPlaybackControlsComponent.chatModsMinimumDuration
+                         }
+                     }
+                     
+@@ -2951,7 +2969,15 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
          })
      }
      
@@ -1216,7 +1255,7 @@ index 57ba58cb..93b124e0 100644
          if let data = self.context.currentAppConfiguration.with({ $0 }).data {
              if let _ = data["ios_killswitch_disable_swipe_pip"] {
                  return false
-@@ -2963,7 +2991,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -2963,7 +2989,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                  swipeUpToClose = true
              }
              
@@ -1225,7 +1264,7 @@ index 57ba58cb..93b124e0 100644
                  self.context.engine.accountData.addAppLogEvent(type: "swipe_up_close")
                  
                  return false
-@@ -2971,7 +2999,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -2971,7 +2997,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
          }
          
          if #available(iOS 15.0, *) {
@@ -2034,10 +2073,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..c50c82ab
+index 00000000..7e296e44
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,1365 @@
+@@ -0,0 +1,1427 @@
 +import UIKit
 +import SpeechToTextSettingsScreen
 +import AsyncDisplayKit
@@ -2056,9 +2095,6 @@ index 00000000..c50c82ab
 +    let sectionRadius = ChatModsAppearanceOption.sectionRadius
 +    let folderBadges = ChatModsFolderBadgeMode.current
 +    let chatListTitle = ChatModsChatListTitleMode.current
-+    let incomingDoubleTap = ChatModsMessageGestureAction.current(incoming: true)
-+    let outgoingDoubleTap = ChatModsMessageGestureAction.current(incoming: false)
-+    let messageSwipe = ChatModsMessageGestureAction.swipe
 +    let sectionDividers = ChatModsSectionDividerStyle.current
 +    let headerBlur = ChatModsHeaderBlurStyle.current
 +    let folderTabs = ChatModsFolderTabStyle.current
@@ -2067,24 +2103,18 @@ index 00000000..c50c82ab
 +private enum ChatModsSettingsMenu: Int32, CaseIterable {
 +    case chatListTitle
 +    case folderCounters
-+    case incomingDoubleTap
-+    case outgoingDoubleTap
 +    case sectionDividers
 +    case headerBlur
 +    case folderTabs
-+    case messageSwipe
 +
 +    func title(languageCode: String) -> String {
 +        let isRussian = languageCode == "ru"
 +        switch self {
 +        case .chatListTitle: return isRussian ? "Заголовок списка чатов" : "Chat List Title"
 +        case .folderCounters: return isRussian ? "Счётчики папок" : "Folder Counters"
-+        case .incomingDoubleTap: return isRussian ? "Двойное нажатие по входящим" : "Double Tap Incoming"
-+        case .outgoingDoubleTap: return isRussian ? "Двойное нажатие по исходящим" : "Double Tap Outgoing"
 +        case .sectionDividers: return isRussian ? "Разделители секций" : "Section Dividers"
 +        case .headerBlur: return isRussian ? "Размытие заголовка" : "Header Blur"
 +        case .folderTabs: return isRussian ? "Вкладки папок" : "Folder Tabs"
-+        case .messageSwipe: return isRussian ? "Свайп по сообщению" : "Swipe a Message"
 +        }
 +    }
 +
@@ -2092,12 +2122,9 @@ index 00000000..c50c82ab
 +        switch self {
 +        case .chatListTitle: return snapshot.chatListTitle.title(languageCode: languageCode)
 +        case .folderCounters: return snapshot.folderBadges.title(languageCode: languageCode)
-+        case .incomingDoubleTap: return snapshot.incomingDoubleTap.title(languageCode: languageCode)
-+        case .outgoingDoubleTap: return snapshot.outgoingDoubleTap.title(languageCode: languageCode)
 +        case .sectionDividers: return snapshot.sectionDividers.title(languageCode: languageCode)
 +        case .headerBlur: return snapshot.headerBlur.title(languageCode: languageCode)
 +        case .folderTabs: return snapshot.folderTabs.title(languageCode: languageCode)
-+        case .messageSwipe: return snapshot.messageSwipe.title(languageCode: languageCode)
 +        }
 +    }
 +
@@ -2114,14 +2141,6 @@ index 00000000..c50c82ab
 +            return ChatModsFolderBadgeMode.allCases.map { mode in
 +                TextAlertAction(type: .defaultAction, title: mode.title(languageCode: languageCode), action: {
 +                    mode.select()
-+                    onChange()
-+                })
-+            }
-+        case .incomingDoubleTap, .outgoingDoubleTap:
-+            let incoming = self == .incomingDoubleTap
-+            return ChatModsMessageGestureAction.allCases.filter { !incoming || $0 != .edit }.map { mode in
-+                TextAlertAction(type: .defaultAction, title: mode.title(languageCode: languageCode), action: {
-+                    mode.select(incoming: incoming)
 +                    onChange()
 +                })
 +            }
@@ -2146,13 +2165,7 @@ index 00000000..c50c82ab
 +                    onChange()
 +                })
 +            }
-+        case .messageSwipe:
-+            return ChatModsMessageGestureAction.allCases.map { action in
-+                TextAlertAction(type: .defaultAction, title: action.title(languageCode: languageCode), action: {
-+                    action.selectForSwipe()
-+                    onChange()
-+                })
-+            }
++
 +        }
 +    }
 +}
@@ -2169,6 +2182,9 @@ index 00000000..c50c82ab
 +    case other = "Другое"
 +    case navigation = "Навигация в приложении"
 +    case calculator = "Результаты вычислений"
++    case swipe = "Действия свайпом"
++    case incoming = "Входящие сообщения"
++    case outgoing = "Исходящие сообщения"
 +    case pills = "Pill Stack"
 +    case icons = "Наборы иконок"
 +}
@@ -2377,7 +2393,7 @@ index 00000000..c50c82ab
 +
 +    override func viewWillAppear(_ animated: Bool) {
 +        super.viewWillAppear(animated)
-+        if (page == .home || page == .appearance) && self.isNodeLoaded { rebuild() }
++        if (page == .home || page == .appearance || page == .chats) && self.isNodeLoaded { rebuild() }
 +    }
 +
 +    override func loadDisplayNode() {
@@ -2681,6 +2697,8 @@ index 00000000..c50c82ab
 +        case .appearance: appearance()
 +        case .chats: chats()
 +        case .calculator: calculator()
++        case .swipe: swipeSettings()
++        case .incoming, .outgoing: doubleTapSettings(incoming: page == .incoming)
 +        case .pills: pills()
 +        case .icons: iconPacks()
 +        case .navigation:
@@ -3043,7 +3061,15 @@ index 00000000..c50c82ab
 +            if i == 0 { line.addArrangedSubview(UIView()) }
 +            demo.addArrangedSubview(line)
 +        }
-+        section("Жесты", [demo, menu("Входящие сообщения", .incomingDoubleTap), menu("Исходящие сообщения", .outgoingDoubleTap), menu("Действия свайпом", .messageSwipe)], "Некоторые действия требуют прав администратора в чате или канале.")
++        let actions = ChatModsMessageGestureAction.swipeActions
++        let first = actions.first ?? .disabled
++        let swipeLabel = first.title(languageCode: language) + (actions.count > 1 ? "  +\(actions.count - 1)" : "")
++        section("Жесты", [
++            demo,
++            row(ModsPage.incoming.rawValue, incoming.title(languageCode: language)) { $0.show(ModsScreen($0.context, .incoming)) },
++            row(ModsPage.outgoing.rawValue, outgoing.title(languageCode: language)) { $0.show(ModsScreen($0.context, .outgoing)) },
++            row(ModsPage.swipe.rawValue, swipeLabel) { $0.show(ModsScreen($0.context, .swipe)) }
++        ], "Некоторые действия требуют прав администратора в чате или канале.")
 +        var chatRows = [
 +            picker("Нижняя кнопка", "channelButton", ["Скрыть", "Уведомления", "Обсудить"], 1)
 +        ]
@@ -3053,6 +3079,7 @@ index 00000000..c50c82ab
 +        chatRows += group("Быстрый переход свайпом", [("Каналы", "nextChannel", true), ("Темы", "nextTopic", true)])
 +        chatRows += [
 +            option("Скрыть приветственный стикер", .hideGreetingSticker),
++            pref("Автозапуск виджетов", "autoRunWidgets", false, note: "Иначе виджет в сообщении запустится только после нажатия. Откройте чат заново."),
 +            option("Скрывать клавиатуру при прокрутке", .dismissKeyboardOnScroll),
 +            option("Запятая после упоминания", .addCommaAfterMention),
 +            option("Скрыть кнопку «Отправить как…»", .hideSendAsButton)
@@ -3087,7 +3114,7 @@ index 00000000..c50c82ab
 +        let configuration = context.currentAppConfiguration.with({ $0 }).data
 +        let close = (configuration?["video_swipe_up_to_close"] as? NSNumber)?.boolValue ?? false
 +        var video = [
-+            select("Перемотка двойным нажатием", "\(number("seek", 15)) сек.", seconds.map { "\($0) сек." }) { _, index in save("seek", seconds[index]) },
++            select("Перемотка двойным нажатием", "\(number("seek", 10)) сек.", seconds.map { "\($0) сек." }) { _, index in save("seek", seconds[index]) },
 +            pref("Предпочитать исходное качество", "videoQuality", note: "Выбирать максимальное доступное разрешение в галерее")
 +        ]
 +        if configuration?["ios_killswitch_disable_swipe_pip"] == nil {
@@ -3186,22 +3213,99 @@ index 00000000..c50c82ab
 +        section("Возможности", rows)
 +    }
 +
-+    private var widgetRows: [UIView] = []
++    private func doubleTapSettings(incoming: Bool) {
++        let current = ChatModsMessageGestureAction.current(incoming: incoming)
++        let choices = ChatModsMessageGestureAction.allCases.filter { !incoming || $0 != .edit }
++        let rows = choices.map { action -> UIView in
++            let check = action == current ? symbol("checkmark.circle.fill", modsBlue) : nil
++            return row(action.title(languageCode: language), icon: action.symbolName, accessory: check) { screen in
++                action.select(incoming: incoming)
++                screen.rebuild()
++            }
++        }
++        section("Двойное нажатие", rows, "«В Избранное» пересылает сообщение себе. «Повторить» добавляет текст в черновик. Удаление открывает стандартный диалог Telegram.")
++    }
++
++    private func addHandle(to line: UIStackView, index: Int) {
++        let handle = UIImageView(image: UIImage(systemName: "line.3.horizontal"))
++        handle.tintColor = .tertiaryLabel
++        handle.contentMode = .center
++        handle.tag = index
++        handle.isUserInteractionEnabled = true
++        handle.widthAnchor.constraint(equalToConstant: 44).isActive = true
++        handle.heightAnchor.constraint(equalToConstant: 44).isActive = true
++        let pan = UIPanGestureRecognizer(target: self, action: #selector(self.dragRow(_:)))
++        handle.addGestureRecognizer(pan)
++        scroll.panGestureRecognizer.require(toFail: pan)
++        line.addArrangedSubview(handle)
++    }
++
++    private func swipeSettings() {
++        let enabled = ChatModsMessageGestureAction.swipeActions
++        let available = ChatModsMessageGestureAction.allCases.filter { $0 != .disabled && !enabled.contains($0) }
++        section("Настройки", [
++            pref("Бесконечная прокрутка", "gestures.loop"),
++            pref("Обратное направление", "gestures.reversed")
++        ], "Потяните сообщение влево до вибрации. Не отпуская палец, двигайте его вниз или вверх для выбора действия. Верните сообщение на место для отмены.")
++        reorderRows = enabled.enumerated().map { index, action in
++            let line = stack(.horizontal)
++            inset(line, 0, 12)
++            line.addArrangedSubview(row(action.title(languageCode: language), icon: action.symbolName) { screen in
++                var choices: [TextAlertAction] = []
++                if index > 0 {
++                    choices.append(TextAlertAction(type: .genericAction, title: "Сделать первым", action: { [weak screen] in
++                        ChatModsMessageGestureAction.setSwipeActions([action] + enabled.filter { $0 != action })
++                        screen?.rebuild()
++                    }))
++                }
++                choices.append(TextAlertAction(type: .genericAction, title: "Отключить", action: { [weak screen] in
++                    ChatModsMessageGestureAction.setSwipeActions(enabled.filter { $0 != action })
++                    screen?.rebuild()
++                }))
++                screen.choose(action.title(languageCode: screen.language), choices)
++            })
++            addHandle(to: line, index: index)
++            return line
++        }
++        if reorderRows.isEmpty {
++            section("Активные действия", [row("Свайп выключен", note: "Добавьте действие из списка ниже")])
++        } else {
++            section("Активные действия", reorderRows, "Первое действие сработает при обычном свайпе. Для изменения порядка перетащите за маркер. Нажмите на действие, чтобы отключить его.")
++        }
++        if !available.isEmpty {
++            let rows = available.map { action -> UIView in
++                let button = UIButton(type: .system)
++                button.setImage(UIImage(systemName: "plus.circle.fill"), for: .normal)
++                button.accessibilityLabel = "Добавить " + action.title(languageCode: language)
++                let enable: (ModsScreen) -> Void = { screen in
++                    ChatModsMessageGestureAction.setSwipeActions(enabled + [action])
++                    screen.rebuild()
++                }
++                button.addAction(UIAction { [weak self] _ in if let self { enable(self) } }, for: .touchUpInside)
++                button.widthAnchor.constraint(equalToConstant: 44).isActive = true
++                button.heightAnchor.constraint(equalToConstant: 44).isActive = true
++                return row(action.title(languageCode: language), icon: action.symbolName, accessory: button, tap: enable)
++            }
++            section("Доступные действия", rows, "«В Избранное» пересылает сообщение себе. «Повторить» добавляет текст в черновик. Действия доступны с учётом ограничений чата.")
++        }
++    }
++
++    private var reorderRows: [UIView] = []
 +    private var dragTarget: Int?
 +
-+    @objc private func dragWidget(_ gesture: UIPanGestureRecognizer) {
-+        guard let handle = gesture.view, widgetRows.indices.contains(handle.tag) else { return }
++    @objc private func dragRow(_ gesture: UIPanGestureRecognizer) {
++        guard let handle = gesture.view, reorderRows.indices.contains(handle.tag) else { return }
 +        let source = handle.tag
-+        let view = widgetRows[source]
++        let view = reorderRows[source]
 +        switch gesture.state {
 +        case .began, .changed:
 +            let y = gesture.location(in: content).y
-+            let target = widgetRows.indices.min {
-+                abs(widgetRows[$0].convert(widgetRows[$0].bounds, to: content).midY - y) <
-+                    abs(widgetRows[$1].convert(widgetRows[$1].bounds, to: content).midY - y)
++            let target = reorderRows.indices.min {
++                abs(reorderRows[$0].convert(reorderRows[$0].bounds, to: content).midY - y) <
++                    abs(reorderRows[$1].convert(reorderRows[$1].bounds, to: content).midY - y)
 +            }
 +            if dragTarget != target {
-+                for (i, row) in widgetRows.enumerated() {
++                for (i, row) in reorderRows.enumerated() {
 +                    row.backgroundColor = i == target ? modsBlue.withAlphaComponent(0.13) : .clear
 +                }
 +                dragTarget = target
@@ -3209,14 +3313,21 @@ index 00000000..c50c82ab
 +            view.alpha = 0.55
 +        default:
 +            view.alpha = 1
-+            widgetRows.forEach { $0.backgroundColor = .clear }
++            reorderRows.forEach { $0.backgroundColor = .clear }
 +            defer { dragTarget = nil }
-+            var list = ChatModsPills.active
-+            guard gesture.state == .ended, let target = dragTarget, target != source,
-+                  list.indices.contains(source), list.indices.contains(target) else { return }
-+            let key = list.remove(at: source)
-+            list.insert(key, at: target)
-+            ChatModsPills.update(list)
++            guard gesture.state == .ended, let target = dragTarget, target != source else { return }
++            func moved<T>(_ list: [T]) -> [T] {
++                guard list.indices.contains(source), list.indices.contains(target) else { return list }
++                var list = list
++                let key = list.remove(at: source)
++                list.insert(key, at: target)
++                return list
++            }
++            if page == .swipe {
++                ChatModsMessageGestureAction.setSwipeActions(moved(ChatModsMessageGestureAction.swipeActions))
++            } else {
++                ChatModsPills.update(moved(ChatModsPills.active))
++            }
 +            rebuild()
 +        }
 +    }
@@ -3313,17 +3424,7 @@ index 00000000..c50c82ab
 +        let hint = name == "Погода" ? ChatModsPills.city : (custom ?? "")
 +        line.addArrangedSubview(row(name, note: hint, tap: tap))
 +        if let index {
-+            let handle = UIImageView(image: UIImage(systemName: "line.3.horizontal"))
-+            handle.tintColor = .tertiaryLabel
-+            handle.contentMode = .center
-+            handle.tag = index
-+            handle.isUserInteractionEnabled = true
-+            handle.widthAnchor.constraint(equalToConstant: 44).isActive = true
-+            handle.heightAnchor.constraint(equalToConstant: 44).isActive = true
-+            let pan = UIPanGestureRecognizer(target: self, action: #selector(self.dragWidget(_:)))
-+            handle.addGestureRecognizer(pan)
-+            scroll.panGestureRecognizer.require(toFail: pan)
-+            line.addArrangedSubview(handle)
++            addHandle(to: line, index: index)
 +        } else {
 +            let button = UIButton(type: .system)
 +            button.setImage(UIImage(systemName: "plus.circle"), for: .normal)
@@ -3339,9 +3440,9 @@ index 00000000..c50c82ab
 +    private func pills() {
 +        section("Настройки", [pref("Бесконечная прокрутка", "pills.loop", true)])
 +        let active = ChatModsPills.active
-+        widgetRows.removeAll()
++        reorderRows.removeAll()
 +        for (index, name) in active.enumerated() {
-+            widgetRows.append(widgetRow(name, index) { screen in
++            reorderRows.append(widgetRow(name, index) { screen in
 +                var choices = [TextAlertAction]()
 +                if name == "Погода" || ChatModsPills.custom[name] != nil {
 +                    choices.append(TextAlertAction(type: .genericAction, title: name == "Погода" ? "Изменить город" : "Название и шаблон", action: { [weak screen] in
@@ -3382,7 +3483,7 @@ index 00000000..c50c82ab
 +            })
 +        }
 +        let create = row("Создать виджет", icon: "plus.circle.fill") { $0.newWidget() }
-+        section("Активные виджеты", [create] + widgetRows, "Нажмите на виджет, чтобы настроить или скрыть его. Перетащите за маркер справа, чтобы изменить порядок. В строке поиска листайте виджеты свайпом. Действие по нажатию настраивается отдельно.")
++        section("Активные виджеты", [create] + reorderRows, "Нажмите на виджет, чтобы настроить или скрыть его. Перетащите за маркер справа, чтобы изменить порядок. В строке поиска листайте виджеты свайпом. Действие по нажатию настраивается отдельно.")
 +        let hidden = ChatModsPills.all.filter { !active.contains($0) }
 +        if !hidden.isEmpty {
 +            section("Скрытые виджеты", hidden.map { name in
@@ -4840,7 +4941,7 @@ index 22010ec1..0d40e113 100644
          "//submodules/AccountContext",
          "//submodules/MediaResources",
 diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageAnimatedStickerItemNode/Sources/ChatMessageAnimatedStickerItemNode.swift b/submodules/TelegramUI/Components/Chat/ChatMessageAnimatedStickerItemNode/Sources/ChatMessageAnimatedStickerItemNode.swift
-index 6b2da6e4..4aff143e 100644
+index 6b2da6e4..b74da8e0 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatMessageAnimatedStickerItemNode/Sources/ChatMessageAnimatedStickerItemNode.swift
 +++ b/submodules/TelegramUI/Components/Chat/ChatMessageAnimatedStickerItemNode/Sources/ChatMessageAnimatedStickerItemNode.swift
 @@ -7,6 +7,7 @@ import SwiftSignalKit
@@ -4851,16 +4952,28 @@ index 6b2da6e4..4aff143e 100644
  import Compression
  import TextFormat
  import AccountContext
-@@ -380,7 +381,7 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
+@@ -176,7 +177,7 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
+     private var appliedForwardInfo: ChatMessageAppliedForwardInfo?
+     
+     private var replyRecognizer: ChatSwipeToReplyRecognizer?
+-    private var currentSwipeAction: ChatControllerInteractionSwipeAction?
++    private var modsSwipeSelection: ChatModsSwipeSelection?
+     
+     private var wasPending: Bool = false
+     private var didChangeFromPendingToSent: Bool = false
+@@ -380,8 +381,9 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                      return false
                  }
                  
 -                let action = item.controllerInteraction.canSetupReply(item.message)
-+                let action = item.controllerInteraction.chatModsSwipeAction(item.message)
-                 strongSelf.currentSwipeAction = action
+-                strongSelf.currentSwipeAction = action
++                let selection = item.controllerInteraction.chatModsSwipeSelection(item.message)
++                strongSelf.modsSwipeSelection = selection
++                let action = selection.current
                  if case .none = action {
                      return false
-@@ -1057,7 +1058,7 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
+                 } else {
+@@ -1057,7 +1059,7 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
              }
              
              // Without bubbles there is no share button beside an incoming sticker: sharing stays in the menu.
@@ -4869,7 +4982,7 @@ index 6b2da6e4..4aff143e 100644
                  needsShareButton = false
              }
              if let subject = item.associatedData.subject, case .messageOptions = subject {
-@@ -1071,6 +1072,9 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
+@@ -1071,6 +1073,9 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
              if let _ = telegramDice {
                  imageSize = displaySize
              } else if let telegramFile = telegramFile {
@@ -4879,7 +4992,7 @@ index 6b2da6e4..4aff143e 100644
                  if let dimensions = telegramFile.dimensions {
                      imageSize = dimensions.cgSize.aspectFitted(displaySize)
                  } else if let thumbnailSize = telegramFile.previewRepresentations.first?.dimensions {
-@@ -1857,11 +1861,25 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
+@@ -1857,11 +1862,25 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                      }
                      
                      let dateAndStatusFrame = CGRect(origin: CGPoint(x: max(displayLeftInset, updatedImageFrame.maxX - dateAndStatusSize.width - 4.0), y: updatedImageFrame.maxY - dateAndStatusSize.height - 4.0 + imageBottomPadding), size: dateAndStatusSize)
@@ -4907,7 +5020,7 @@ index 6b2da6e4..4aff143e 100644
                          strongSelf.hidesStatusWithoutBubbles = true
                          strongSelf.dateAndStatusNode.isHidden = true
                      } else if strongSelf.hidesStatusWithoutBubbles {
-@@ -2208,6 +2226,9 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
+@@ -2208,6 +2227,9 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                      case let .optionalAction(f):
                          f()
                      case let .openContextMenu(openContextMenu):
@@ -4917,7 +5030,7 @@ index 6b2da6e4..4aff143e 100644
                          if canAddMessageReactions(message: EngineMessage(item.message)) {
                              item.controllerInteraction.updateMessageReaction(item.message, .default, false, nil)
                          } else {
-@@ -2217,6 +2238,9 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
+@@ -2217,6 +2239,9 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                  } else if case .tap = gesture {
                      item.controllerInteraction.clickThroughMessage(self.view, location)
                  } else if case .doubleTap = gesture {
@@ -4927,7 +5040,34 @@ index 6b2da6e4..4aff143e 100644
                      if canAddMessageReactions(message: EngineMessage(item.message)) {
                          item.controllerInteraction.updateMessageReaction(item.message, .default, false, nil)
                      }
-@@ -2906,6 +2930,8 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
+@@ -2851,7 +2876,7 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
+                 }
+             
+                 if let item = self.item, self.swipeToReplyNode == nil {
+-                    let swipeToReplyNode = ChatMessageSwipeToReplyNode(fillColor: selectDateFillStaticColor(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper), enableBlur: item.controllerInteraction.enableFullTranslucency && dateFillNeedsBlur(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper), foregroundColor: bubbleVariableColor(variableColor: item.presentationData.theme.theme.chat.message.shareButtonForegroundColor, wallpaper: item.presentationData.theme.wallpaper), backgroundNode: item.controllerInteraction.presentationContext.backgroundNode, action: ChatMessageSwipeToReplyNode.Action(self.currentSwipeAction))
++                    let swipeToReplyNode = ChatMessageSwipeToReplyNode(fillColor: selectDateFillStaticColor(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper), enableBlur: item.controllerInteraction.enableFullTranslucency && dateFillNeedsBlur(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper), foregroundColor: bubbleVariableColor(variableColor: item.presentationData.theme.theme.chat.message.shareButtonForegroundColor, wallpaper: item.presentationData.theme.wallpaper), backgroundNode: item.controllerInteraction.presentationContext.backgroundNode, action: ChatMessageSwipeToReplyNode.Action(self.modsSwipeSelection?.current))
+                     self.swipeToReplyNode = swipeToReplyNode
+                     self.insertSubnode(swipeToReplyNode, at: 0)
+                 }
+@@ -2879,6 +2904,10 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
+                     }
+                     
+                     let progress = abs(translation.x) / swipeOffset
++                    if let selection = self.modsSwipeSelection, selection.update(progress: progress, y: translation.y) {
++                        swipeToReplyNode.setSwipeAction(ChatMessageSwipeToReplyNode.Action(selection.current))
++                        self.swipeToReplyFeedback?.impact(.light)
++                    }
+                     swipeToReplyNode.updateProgress(progress)
+                     
+                     if progress > 1.0 - .ulpOfOne && !self.playedSwipeToReplyHaptic {
+@@ -2900,12 +2929,14 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
+             
+                 if case .ended = recognizer.state, gestureRecognized {
+                     if let item = self.item {
+-                        if let currentSwipeAction = currentSwipeAction {
++                        if let currentSwipeAction = self.modsSwipeSelection?.current {
+                             switch currentSwipeAction {
+                             case .none:
                                  break
                              case .reply:
                                  item.controllerInteraction.setupReply(item.message.id)
@@ -4937,19 +5077,31 @@ index 6b2da6e4..4aff143e 100644
                          }
                      }
 diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift b/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift
-index 6013f525..0d0c798c 100644
+index 6013f525..b6f4195c 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift
 +++ b/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift
-@@ -1654,7 +1654,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+@@ -934,7 +934,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+     private var tapRecognizer: TapLongTapOrDoubleTapGestureRecognizer?
+     
+     private var replyRecognizer: ChatSwipeToReplyRecognizer?
+-    private var currentSwipeAction: ChatControllerInteractionSwipeAction?
++    private var modsSwipeSelection: ChatModsSwipeSelection?
+     
+     override public var visibility: ListViewItemNodeVisibility {
+         didSet {
+@@ -1654,8 +1654,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                      return false
                  }
                  
 -                let action = item.controllerInteraction.canSetupReply(item.message)
-+                let action = item.controllerInteraction.chatModsSwipeAction(item.message)
-                 strongSelf.currentSwipeAction = action
+-                strongSelf.currentSwipeAction = action
++                let selection = item.controllerInteraction.chatModsSwipeSelection(item.message)
++                strongSelf.modsSwipeSelection = selection
++                let action = selection.current
                  if case .none = action {
                      return false
-@@ -2113,7 +2113,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+                 } else {
+@@ -2113,7 +2114,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
              }
              
              if let _ = item.message.attributes.first(where: { $0 is SummarizationMessageAttribute }) {
@@ -4958,7 +5110,7 @@ index 6013f525..0d0c798c 100644
              }
              
              if let peer = item.message.peers[item.message.id.peerId] {
-@@ -2223,7 +2223,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+@@ -2223,7 +2224,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
          
          // Without bubbles there is no share button beside incoming messages: sharing stays in the context menu. An ad
          // keeps its close and more buttons there.
@@ -4967,7 +5119,7 @@ index 6013f525..0d0c798c 100644
              needsShareButton = false
          }
  
-@@ -2237,6 +2237,10 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+@@ -2237,6 +2238,10 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
              }
          } else {
              tmpWidth = layoutConstants.bubble.maximumWidthFill.widthFor(baseWidth)
@@ -4978,7 +5130,7 @@ index 6013f525..0d0c798c 100644
              if ((needsShareButton && !isSidePanelOpen) || isAd) && tmpWidth + 32.0 > baseWidth {
                  tmpWidth = baseWidth - 32.0
              }
-@@ -6693,6 +6697,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+@@ -6693,6 +6698,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                      case let .optionalAction(f):
                          f()
                      case let .openContextMenu(openContextMenu):
@@ -4988,7 +5140,7 @@ index 6013f525..0d0c798c 100644
                          if canAddMessageReactions(message: EngineMessage(openContextMenu.tapMessage)) {
                              item.controllerInteraction.updateMessageReaction(openContextMenu.tapMessage, .default, false, nil)
                          } else {
-@@ -6702,6 +6709,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+@@ -6702,6 +6710,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                  } else if case .tap = gesture {
                      item.controllerInteraction.clickThroughMessage(self.view, location)
                  } else if case .doubleTap = gesture {
@@ -4998,7 +5150,34 @@ index 6013f525..0d0c798c 100644
                      if canAddMessageReactions(message: EngineMessage(item.message)) {
                          item.controllerInteraction.updateMessageReaction(item.message, .default, false, nil)
                      }
-@@ -8293,6 +8303,8 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+@@ -8238,7 +8249,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+                 }
+             
+                 if let item = self.item, self.swipeToReplyNode == nil {
+-                    let swipeToReplyNode = ChatMessageSwipeToReplyNode(fillColor: selectDateFillStaticColor(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper), enableBlur: item.controllerInteraction.enableFullTranslucency && dateFillNeedsBlur(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper), foregroundColor: bubbleVariableColor(variableColor: item.presentationData.theme.theme.chat.message.shareButtonForegroundColor, wallpaper: item.presentationData.theme.wallpaper), backgroundNode: item.controllerInteraction.presentationContext.backgroundNode, action: ChatMessageSwipeToReplyNode.Action(self.currentSwipeAction))
++                    let swipeToReplyNode = ChatMessageSwipeToReplyNode(fillColor: selectDateFillStaticColor(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper), enableBlur: item.controllerInteraction.enableFullTranslucency && dateFillNeedsBlur(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper), foregroundColor: bubbleVariableColor(variableColor: item.presentationData.theme.theme.chat.message.shareButtonForegroundColor, wallpaper: item.presentationData.theme.wallpaper), backgroundNode: item.controllerInteraction.presentationContext.backgroundNode, action: ChatMessageSwipeToReplyNode.Action(self.modsSwipeSelection?.current))
+                     self.swipeToReplyNode = swipeToReplyNode
+                     self.insertSubnode(swipeToReplyNode, at: 0)
+                 }
+@@ -8268,6 +8279,10 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+                     }
+                     
+                     let progress = abs(translation.x) / swipeOffset
++                    if let selection = self.modsSwipeSelection, selection.update(progress: progress, y: translation.y) {
++                        swipeToReplyNode.setSwipeAction(ChatMessageSwipeToReplyNode.Action(selection.current))
++                        self.swipeToReplyFeedback?.impact(.light)
++                    }
+                     swipeToReplyNode.updateProgress(progress)
+                     
+                     if progress > 1.0 - .ulpOfOne && !self.playedSwipeToReplyHaptic {
+@@ -8287,12 +8302,14 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+                 }
+                 if case .ended = recognizer.state, gestureRecognized {
+                     if let item = self.item {
+-                        if let currentSwipeAction = currentSwipeAction {
++                        if let currentSwipeAction = self.modsSwipeSelection?.current {
+                             switch currentSwipeAction {
+                             case .none:
                                  break
                              case .reply:
                                  item.controllerInteraction.setupReply(item.message.id)
@@ -5082,19 +5261,31 @@ index bf71cb20..fafc4d46 100644
      return dateText
  }
 diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageInstantVideoItemNode/Sources/ChatMessageInstantVideoItemNode.swift b/submodules/TelegramUI/Components/Chat/ChatMessageInstantVideoItemNode/Sources/ChatMessageInstantVideoItemNode.swift
-index 7012ff8f..e5f4f4ad 100644
+index 7012ff8f..8513e802 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatMessageInstantVideoItemNode/Sources/ChatMessageInstantVideoItemNode.swift
 +++ b/submodules/TelegramUI/Components/Chat/ChatMessageInstantVideoItemNode/Sources/ChatMessageInstantVideoItemNode.swift
-@@ -224,7 +224,7 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
+@@ -72,7 +72,7 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
+     public var recognizer: TapLongTapOrDoubleTapGestureRecognizer?
+     
+     private var replyRecognizer: ChatSwipeToReplyRecognizer?
+-    public var currentSwipeAction: ChatControllerInteractionSwipeAction?
++    public var modsSwipeSelection: ChatModsSwipeSelection?
+     
+     override public var visibility: ListViewItemNodeVisibility {
+         didSet {
+@@ -224,8 +224,9 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
                      return false
                  }
                  
 -                let action = item.controllerInteraction.canSetupReply(item.message)
-+                let action = item.controllerInteraction.chatModsSwipeAction(item.message)
-                 strongSelf.currentSwipeAction = action
+-                strongSelf.currentSwipeAction = action
++                let selection = item.controllerInteraction.chatModsSwipeSelection(item.message)
++                strongSelf.modsSwipeSelection = selection
++                let action = selection.current
                  if case .none = action {
                      return false
-@@ -392,7 +392,7 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
+                 } else {
+@@ -392,7 +393,7 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
              }
              
              // Without bubbles there is no share button beside an incoming round video: sharing stays in the menu.
@@ -5103,7 +5294,7 @@ index 7012ff8f..e5f4f4ad 100644
                  needsShareButton = false
              }
              if let subject = item.associatedData.subject, case .messageOptions = subject {
-@@ -983,11 +983,15 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
+@@ -983,11 +984,15 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
                          f.action()
                      case let .optionalAction(f):
                          f()
@@ -5121,7 +5312,34 @@ index 7012ff8f..e5f4f4ad 100644
                  }
              }
          default:
-@@ -1184,6 +1188,8 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
+@@ -1131,7 +1136,7 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
+                 }
+             
+                 if let item = self.item, self.swipeToReplyNode == nil {
+-                    let swipeToReplyNode = ChatMessageSwipeToReplyNode(fillColor: selectDateFillStaticColor(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper), enableBlur: item.controllerInteraction.enableFullTranslucency && dateFillNeedsBlur(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper), foregroundColor: bubbleVariableColor(variableColor: item.presentationData.theme.theme.chat.message.shareButtonForegroundColor, wallpaper: item.presentationData.theme.wallpaper), backgroundNode: item.controllerInteraction.presentationContext.backgroundNode, action: ChatMessageSwipeToReplyNode.Action(self.currentSwipeAction))
++                    let swipeToReplyNode = ChatMessageSwipeToReplyNode(fillColor: selectDateFillStaticColor(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper), enableBlur: item.controllerInteraction.enableFullTranslucency && dateFillNeedsBlur(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper), foregroundColor: bubbleVariableColor(variableColor: item.presentationData.theme.theme.chat.message.shareButtonForegroundColor, wallpaper: item.presentationData.theme.wallpaper), backgroundNode: item.controllerInteraction.presentationContext.backgroundNode, action: ChatMessageSwipeToReplyNode.Action(self.modsSwipeSelection?.current))
+                     self.swipeToReplyNode = swipeToReplyNode
+                     self.insertSubnode(swipeToReplyNode, at: 0)
+                 }
+@@ -1159,6 +1164,10 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
+                     }
+                     
+                     let progress = abs(translation.x) / swipeOffset
++                    if let selection = self.modsSwipeSelection, selection.update(progress: progress, y: translation.y) {
++                        swipeToReplyNode.setSwipeAction(ChatMessageSwipeToReplyNode.Action(selection.current))
++                        self.swipeToReplyFeedback?.impact(.light)
++                    }
+                     swipeToReplyNode.updateProgress(progress)
+                     
+                     if progress > 1.0 - .ulpOfOne && !self.playedSwipeToReplyHaptic {
+@@ -1178,12 +1187,14 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
+                 }
+                 if case .ended = recognizer.state, gestureRecognized {
+                     if let item = self.item {
+-                        if let currentSwipeAction = currentSwipeAction {
++                        if let currentSwipeAction = self.modsSwipeSelection?.current {
+                             switch currentSwipeAction {
+                             case .none:
                                  break
                              case .reply:
                                  item.controllerInteraction.setupReply(item.message.id)
@@ -5440,7 +5658,7 @@ index 9498ab74..27d24ced 100644
          "//submodules/AccountContext",
          "//submodules/StickerResources",
 diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageStickerItemNode/Sources/ChatMessageStickerItemNode.swift b/submodules/TelegramUI/Components/Chat/ChatMessageStickerItemNode/Sources/ChatMessageStickerItemNode.swift
-index 069165a2..81798b35 100644
+index 069165a2..6593f9bb 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatMessageStickerItemNode/Sources/ChatMessageStickerItemNode.swift
 +++ b/submodules/TelegramUI/Components/Chat/ChatMessageStickerItemNode/Sources/ChatMessageStickerItemNode.swift
 @@ -5,6 +5,7 @@ import Display
@@ -5451,16 +5669,28 @@ index 069165a2..81798b35 100644
  import TextFormat
  import AccountContext
  import StickerResources
-@@ -314,7 +315,7 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
+@@ -110,7 +111,7 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
+     private var currentSwipeToReplyTranslation: CGFloat = 0.0
+     
+     private var replyRecognizer: ChatSwipeToReplyRecognizer?
+-    private var currentSwipeAction: ChatControllerInteractionSwipeAction?
++    private var modsSwipeSelection: ChatModsSwipeSelection?
+     
+     private var appliedForwardInfo: ChatMessageAppliedForwardInfo?
+ 
+@@ -314,8 +315,9 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
                      return false
                  }
                  
 -                let action = item.controllerInteraction.canSetupReply(item.message)
-+                let action = item.controllerInteraction.chatModsSwipeAction(item.message)
-                 strongSelf.currentSwipeAction = action
+-                strongSelf.currentSwipeAction = action
++                let selection = item.controllerInteraction.chatModsSwipeSelection(item.message)
++                strongSelf.modsSwipeSelection = selection
++                let action = selection.current
                  if case .none = action {
                      return false
-@@ -468,6 +469,9 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
+                 } else {
+@@ -468,6 +470,9 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
              let incoming = item.content.effectivelyIncoming(item.context.account.peerId, associatedData: item.associatedData)
              var imageSize: CGSize = CGSize(width: 100.0, height: 100.0)
              if let telegramFile = telegramFile {
@@ -5470,7 +5700,7 @@ index 069165a2..81798b35 100644
                  if let dimensions = telegramFile.dimensions {
                      imageSize = dimensions.cgSize.aspectFitted(displaySize)
                  } else if let thumbnailSize = telegramFile.previewRepresentations.first?.dimensions {
-@@ -603,7 +607,7 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
+@@ -603,7 +608,7 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
              }
              
              // Without bubbles there is no share button beside an incoming sticker: sharing stays in the menu.
@@ -5479,7 +5709,7 @@ index 069165a2..81798b35 100644
                  needsShareButton = false
              }
              if let subject = item.associatedData.subject, case .messageOptions = subject {
-@@ -1218,11 +1222,23 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
+@@ -1218,11 +1223,23 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
                      strongSelf.contextSourceNode.contentRect = strongSelf.imageNode.frame
                      strongSelf.containerNode.targetNodeForActivationProgressContentRect = strongSelf.contextSourceNode.contentRect
                      
@@ -5505,7 +5735,7 @@ index 069165a2..81798b35 100644
                          strongSelf.hidesStatusWithoutBubbles = true
                          strongSelf.dateAndStatusNode.isHidden = true
                      } else if strongSelf.hidesStatusWithoutBubbles {
-@@ -1626,6 +1642,9 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
+@@ -1626,6 +1643,9 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
                      case let .optionalAction(f):
                          f()
                      case let .openContextMenu(openContextMenu):
@@ -5515,7 +5745,7 @@ index 069165a2..81798b35 100644
                          if canAddMessageReactions(message: EngineMessage(item.message)) {
                              item.controllerInteraction.updateMessageReaction(openContextMenu.tapMessage, .default, false, nil)
                          } else {
-@@ -1634,6 +1653,8 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
+@@ -1634,6 +1654,8 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
                      }
                  } else if case .tap = gesture {
                      self.item?.controllerInteraction.clickThroughMessage(self.view, location)
@@ -5524,7 +5754,34 @@ index 069165a2..81798b35 100644
                  }
              }
          default:
-@@ -1874,6 +1895,8 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
+@@ -1821,7 +1843,7 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
+                 }
+             
+                 if let item = self.item, self.swipeToReplyNode == nil {
+-                    let swipeToReplyNode = ChatMessageSwipeToReplyNode(fillColor: selectDateFillStaticColor(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper), enableBlur: item.controllerInteraction.enableFullTranslucency && dateFillNeedsBlur(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper), foregroundColor: bubbleVariableColor(variableColor: item.presentationData.theme.theme.chat.message.shareButtonForegroundColor, wallpaper: item.presentationData.theme.wallpaper), backgroundNode: item.controllerInteraction.presentationContext.backgroundNode, action: ChatMessageSwipeToReplyNode.Action(self.currentSwipeAction))
++                    let swipeToReplyNode = ChatMessageSwipeToReplyNode(fillColor: selectDateFillStaticColor(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper), enableBlur: item.controllerInteraction.enableFullTranslucency && dateFillNeedsBlur(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper), foregroundColor: bubbleVariableColor(variableColor: item.presentationData.theme.theme.chat.message.shareButtonForegroundColor, wallpaper: item.presentationData.theme.wallpaper), backgroundNode: item.controllerInteraction.presentationContext.backgroundNode, action: ChatMessageSwipeToReplyNode.Action(self.modsSwipeSelection?.current))
+                     self.swipeToReplyNode = swipeToReplyNode
+                     self.insertSubnode(swipeToReplyNode, at: 0)
+                 }
+@@ -1849,6 +1871,10 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
+                     }
+                     
+                     let progress = abs(translation.x) / swipeOffset
++                    if let selection = self.modsSwipeSelection, selection.update(progress: progress, y: translation.y) {
++                        swipeToReplyNode.setSwipeAction(ChatMessageSwipeToReplyNode.Action(selection.current))
++                        self.swipeToReplyFeedback?.impact(.light)
++                    }
+                     swipeToReplyNode.updateProgress(progress)
+                     
+                     if progress > 1.0 - .ulpOfOne && !self.playedSwipeToReplyHaptic {
+@@ -1868,12 +1894,14 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
+                 }
+                 if case .ended = recognizer.state, gestureRecognized {
+                     if let item = self.item {
+-                        if let currentSwipeAction = currentSwipeAction {
++                        if let currentSwipeAction = self.modsSwipeSelection?.current {
+                             switch currentSwipeAction {
+                             case .none:
                                  break
                              case .reply:
                                  item.controllerInteraction.setupReply(item.message.id)
@@ -5533,11 +5790,28 @@ index 069165a2..81798b35 100644
                              }
                          }
                      }
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageSwipeToReplyNode/BUILD b/submodules/TelegramUI/Components/Chat/ChatMessageSwipeToReplyNode/BUILD
+index 150eeba1..3922e69b 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageSwipeToReplyNode/BUILD
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageSwipeToReplyNode/BUILD
+@@ -11,6 +11,7 @@ swift_library(
+     ],
+     deps = [
+         "//submodules/Display",
++        "//submodules/TelegramUIPreferences",
+         "//submodules/AsyncDisplayKit",
+         "//submodules/AppBundle",
+         "//submodules/WallpaperBackgroundNode",
 diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageSwipeToReplyNode/Sources/ChatMessageSwipeToReplyNode.swift b/submodules/TelegramUI/Components/Chat/ChatMessageSwipeToReplyNode/Sources/ChatMessageSwipeToReplyNode.swift
-index f57eab10..f1990247 100644
+index f57eab10..dfc4e8df 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatMessageSwipeToReplyNode/Sources/ChatMessageSwipeToReplyNode.swift
 +++ b/submodules/TelegramUI/Components/Chat/ChatMessageSwipeToReplyNode/Sources/ChatMessageSwipeToReplyNode.swift
-@@ -9,10 +9,11 @@ import ChatControllerInteraction
+@@ -5,14 +5,16 @@ import AsyncDisplayKit
+ import AppBundle
+ import WallpaperBackgroundNode
+ import ChatControllerInteraction
++import TelegramUIPreferences
+ 
  private let size = CGSize(width: 33.0, height: 33.0)
  
  public final class ChatMessageSwipeToReplyNode: ASDisplayNode {
@@ -5550,7 +5824,25 @@ index f57eab10..f1990247 100644
      }
      
      private var backgroundContent: WallpaperBubbleBackgroundNode?
-@@ -65,8 +66,14 @@ public final class ChatMessageSwipeToReplyNode: ASDisplayNode {
+@@ -27,13 +29,11 @@ public final class ChatMessageSwipeToReplyNode: ASDisplayNode {
+     
+     private var absolutePosition: (CGRect, CGSize)?
+     
+-    public init(fillColor: UIColor, enableBlur: Bool, foregroundColor: UIColor, backgroundNode: WallpaperBackgroundNode?, action: ChatMessageSwipeToReplyNode.Action) {
+-        self.backgroundNode = NavigationBackgroundNode(color: fillColor, enableBlur: enableBlur)
+-        self.backgroundNode.isUserInteractionEnabled = false
+-
+-        self.foregroundNode = ASImageNode()
+-        self.foregroundNode.isUserInteractionEnabled = false
++    private let modsForegroundColor: UIColor
+ 
++    public func setSwipeAction(_ action: Action) {
++        let foregroundColor = self.modsForegroundColor
++        self.foregroundNode.contentMode = .scaleToFill
+         self.foregroundNode.image = generateImage(CGSize(width: 33.0, height: 33.0), rotatedContext: { size, context in
+             context.clear(CGRect(origin: CGPoint(), size: size))
+             
+@@ -65,15 +65,31 @@ public final class ChatMessageSwipeToReplyNode: ASDisplayNode {
                      context.setFillColor(foregroundColor.cgColor)
                      context.fill(imageRect)
                  }
@@ -5558,24 +5850,40 @@ index f57eab10..f1990247 100644
 +                break
              }
          })
+-        
 +        if case let .customIcon(name) = action {
 +            self.foregroundNode.contentMode = .center
 +            self.foregroundNode.image = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: 16.0, weight: .semibold))?.withTintColor(foregroundColor, renderingMode: .alwaysOriginal)
 +        }
-         
++    }
++
++    public init(fillColor: UIColor, enableBlur: Bool, foregroundColor: UIColor, backgroundNode: WallpaperBackgroundNode?, action: ChatMessageSwipeToReplyNode.Action) {
++        self.backgroundNode = NavigationBackgroundNode(color: fillColor, enableBlur: enableBlur)
++        self.backgroundNode.isUserInteractionEnabled = false
++
++        self.foregroundNode = ASImageNode()
++        self.foregroundNode.isUserInteractionEnabled = false
++
++        self.modsForegroundColor = foregroundColor
          self.maskNode = ASDisplayNode()
          self.progressLayer = SimpleShapeLayer()
-@@ -221,6 +228,15 @@ public extension ChatMessageSwipeToReplyNode.Action {
+         self.fillLayer = SimpleShapeLayer()
+         self.semiFillLayer = SimpleShapeLayer()
+     
+         super.init()
++        self.setSwipeAction(action)
+         
+         self.allowsGroupOpacity = true
+         
+@@ -221,6 +237,13 @@ public extension ChatMessageSwipeToReplyNode.Action {
                  self = .reply
              case .reply:
                  self = .reply
 +            case let .custom(action):
 +                switch action {
 +                case .reaction: self = .like
-+                case .copy: self = .customIcon("doc.on.doc")
-+                case .forward: self = .customIcon("arrowshape.turn.up.right")
-+                case .edit: self = .customIcon("pencil")
-+                case .translate: self = .customIcon("character.bubble")
++                case .copy, .forward, .edit, .translate, .repeatText, .saveMessage, .delete:
++                    self = .customIcon(action.symbolName)
 +                case .disabled, .reply: self = .reply
 +                }
              }
@@ -5614,10 +5922,69 @@ index 6ef950d4..cb95c19b 100644
                      
                      for attribute in item.message.attributes {
 diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageWidgetBubbleContentNode/Sources/ChatMessageWidgetBubbleContentNode.swift b/submodules/TelegramUI/Components/Chat/ChatMessageWidgetBubbleContentNode/Sources/ChatMessageWidgetBubbleContentNode.swift
-index 846c1f22..6b312d67 100644
+index 846c1f22..4a072d43 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatMessageWidgetBubbleContentNode/Sources/ChatMessageWidgetBubbleContentNode.swift
 +++ b/submodules/TelegramUI/Components/Chat/ChatMessageWidgetBubbleContentNode/Sources/ChatMessageWidgetBubbleContentNode.swift
-@@ -597,7 +597,8 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
+@@ -80,6 +80,9 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
+     /// The network marker (sdk-v1 §5.11) while the message has can_query.
+     /// Shown instead of the widget when it cannot run.
+     private let pillView: UnsupportedContentPillView
++    // A user tap applies only to this message and this exact widget while its node is alive.
++    private let startedWidget = Atomic<(id: EngineMessage.Id, source: String)?>(value: nil)
++    private var waitingForWidgetTap = false
+     /// Under the widget where the bubble's tail joins its bottom corner: the tail's shape (`chatBubbleMediaCorner`, the
+     /// mask a photo's tail corner uses) in the colour the widget shows at that corner, so a widget that paints to its
+     /// edge continues into the tail as a photo does.
+@@ -151,10 +154,16 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
+         super.init()
+ 
+         self.pillView.action = { [weak self] in
+-            guard let item = self?.item else {
+-                return
++            guard let self, let item = self.item else { return }
++            if self.waitingForWidgetTap {
++                guard chatMessageWidgetRenderingEnabled(),
++                      let widget = item.message.media.first(where: { $0 is TelegramMediaWidget }) as? TelegramMediaWidget else { return }
++                let source = widget.html() ?? ""
++                let _ = self.startedWidget.swap((id: item.message.id, source: source))
++                item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
++            } else {
++                item.controllerInteraction.openAppStorePage()
+             }
+-            item.controllerInteraction.openAppStorePage()
+         }
+ 
+         // Both arrive on the main queue after a widget's snapshot is applied (MessageWidgetInstance), so neither can
+@@ -342,7 +351,13 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
+             let enabled = chatMessageWidgetRenderingEnabled()
+             let placement = MessageWidgetIsolation.placement
+             let engine = MessageWidgetEngine.engine(for: placement)
+-            let renderable = enabled && !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
++            let supported = enabled && !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
++            let manual = !UserDefaults.standard.bool(forKey: "ChatMods.autoRunWidgets")
++            let didStart = self?.startedWidget.with { key in
++                key?.id == item.message.id && key?.source == source
++            } ?? false
++            let waitsForTap = supported && manual && !item.presentationData.isPreview && !didStart
++            let renderable = supported && !waitsForTap
+             let heightKey = AnyHashable(item.message.stableId)
+             // A standalone preview of a message not sent yet (a Mini App's Share Message sheet): the widget runs as an
+             // inline result's preview does (sdk-v1 §2.16), cut off at `MessageWidgetPreviewLayout.maximumBubbleHeight`.
+@@ -573,7 +588,12 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
+                     statusApply = nil
+                 }
+                 let presentationData = item.presentationData
+-                let pillStrings = UnsupportedContentPillStrings(strings: presentationData.strings)
++                let russian = presentationData.strings.baseLanguageCode == "ru"
++                let pillStrings = waitsForTap ? UnsupportedContentPillStrings(
++                    title: russian ? "Виджет" : "Widget",
++                    text: russian ? "Автозапуск выключен" : "Autoplay is off",
++                    action: russian ? "Запустить" : "Start"
++                ) : UnsupportedContentPillStrings(strings: presentationData.strings)
+                 let pillColors = UnsupportedContentPillColors(
+                     fill: selectDateFillStaticColor(theme: presentationData.theme.theme, wallpaper: presentationData.theme.wallpaper),
+                     primaryText: serviceMessageColorComponents(theme: presentationData.theme.theme, wallpaper: presentationData.theme.wallpaper).primaryText,
+@@ -597,7 +617,8 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                      let normalRadius = max(0.0, bubbleCorners.mainRadius - bubbleInsets.left)
                      let corners = chatMessageBubbleImageContentCorners(relativeContentPosition: position, normalRadius: normalRadius, mergedRadius: max(0.0, mergedRadius - bubbleInsets.left), mergedWithAnotherContentRadius: layoutConstants.image.contentMergedCornerRadius, layoutConstants: layoutConstants, chatPresentationData: item.presentationData)
                      // The bubble's body is square where its tail joins it; an incoming bubble without tails is rounded there.
@@ -5627,6 +5994,15 @@ index 846c1f22..6b312d67 100644
                      var tailOnLeft: Bool?
                      if drawsTail && !showsPill {
                          if case .Tail = corners.bottomLeft {
+@@ -615,6 +636,8 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
+                             return
+                         }
+                         self.item = item
++                        self.waitingForWidgetTap = waitsForTap
++                        if !didStart { let _ = self.startedWidget.swap(nil) }
+                         self.updatePublicDataPolling()
+                         self.laidOutEnabled = enabled
+                         if isMainThreadPass {
 diff --git a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
 index 22e73b77..188822ff 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
@@ -5790,10 +6166,10 @@ index 22e73b77..188822ff 100644
              return
          }
 diff --git a/submodules/TelegramUI/Components/ChatControllerInteraction/Sources/ChatControllerInteraction.swift b/submodules/TelegramUI/Components/ChatControllerInteraction/Sources/ChatControllerInteraction.swift
-index 8ebe8b4a..13c149f1 100644
+index 8ebe8b4a..42cc740f 100644
 --- a/submodules/TelegramUI/Components/ChatControllerInteraction/Sources/ChatControllerInteraction.swift
 +++ b/submodules/TelegramUI/Components/ChatControllerInteraction/Sources/ChatControllerInteraction.swift
-@@ -47,9 +47,10 @@ public struct ChatInterfacePollActionState: Equatable {
+@@ -47,9 +47,31 @@ public struct ChatInterfacePollActionState: Equatable {
      }
  }
  
@@ -5802,32 +6178,57 @@ index 8ebe8b4a..13c149f1 100644
      case none
      case reply
 +    case custom(ChatModsMessageGestureAction)
++}
++
++public final class ChatModsSwipeSelection {
++    private let actions: [ChatControllerInteractionSwipeAction]
++    private var cursor = ChatModsSwipeCursor(
++        loop: UserDefaults.standard.bool(forKey: "ChatMods.gestures.loop"),
++        reversed: UserDefaults.standard.bool(forKey: "ChatMods.gestures.reversed")
++    )
++
++    fileprivate init(_ actions: [ChatControllerInteractionSwipeAction]) {
++        self.actions = actions
++    }
++
++    public var current: ChatControllerInteractionSwipeAction {
++        return self.actions.isEmpty ? .none : self.actions[self.cursor.index]
++    }
++
++    public func update(progress: CGFloat, y: CGFloat) -> Bool {
++        let previous = self.cursor.index
++        return self.cursor.update(count: self.actions.count, progress: progress, y: y) != previous
++    }
  }
  
  public enum ChatControllerInteractionReaction {
-@@ -387,6 +388,22 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol
+@@ -387,7 +409,25 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol
      public var feedMentionTapped: ((EngineMessage.Id) -> Void)?
      /// This message's forward header opened its source (reads.md §5: `open_channel` of a source channel).
      public var feedForwardHeaderTapped: ((EngineMessage.Id) -> Void)?
+-    
 +    public var chatModsHandleDoubleTap: ((EngineRawMessage) -> Bool)?
 +    public var chatModsPerformGestureAction: ((EngineRawMessage, ChatModsMessageGestureAction) -> Void)?
 +
-+    public func chatModsSwipeAction(_ message: EngineRawMessage) -> ChatControllerInteractionSwipeAction {
++    public func chatModsSwipeSelection(_ message: EngineRawMessage) -> ChatModsSwipeSelection {
 +        guard self.chatModsPerformGestureAction != nil else {
-+            return self.canSetupReply(message)
++            return ChatModsSwipeSelection([self.canSetupReply(message)])
 +        }
-+        switch ChatModsMessageGestureAction.swipe {
-+        case .disabled:
-+            return .none
-+        case .reply:
-+            return self.canSetupReply(message)
-+        case let action:
++        let configured = ChatModsMessageGestureAction.swipeActions
++        // Never promote a secondary action to first when the primary is unavailable.
++        let actions = configured.map { action -> ChatControllerInteractionSwipeAction in
++            if action == .reply {
++                let reply = self.canSetupReply(message)
++                if configured.count == 1 || reply != .none { return reply }
++            }
 +            return .custom(action)
 +        }
++        return ChatModsSwipeSelection(actions)
 +    }
-     
++
      private var isOpeningMediaValue: Bool = false
      public var isOpeningMedia: Bool {
+         return self.isOpeningMediaValue
 diff --git a/submodules/TelegramUI/Components/ChatList/ChatListV2Model/Sources/ChatListV2Folders.swift b/submodules/TelegramUI/Components/ChatList/ChatListV2Model/Sources/ChatListV2Folders.swift
 index 70462ae3..4eb89d16 100644
 --- a/submodules/TelegramUI/Components/ChatList/ChatListV2Model/Sources/ChatListV2Folders.swift
@@ -7601,6 +8002,35 @@ index e18edc04..51e0fc8c 100644
              if let previewState = self.previewState {
                  if previewState.composition !== self.resultPreviewView?.composition {
                      self.resultPreviewView?.removeFromSuperview()
+diff --git a/submodules/TelegramUI/Components/VideoPlaybackControlsComponent/Sources/VideoPlaybackControlsComponent.swift b/submodules/TelegramUI/Components/VideoPlaybackControlsComponent/Sources/VideoPlaybackControlsComponent.swift
+index d4effd3c..9471fed2 100644
+--- a/submodules/TelegramUI/Components/VideoPlaybackControlsComponent/Sources/VideoPlaybackControlsComponent.swift
++++ b/submodules/TelegramUI/Components/VideoPlaybackControlsComponent/Sources/VideoPlaybackControlsComponent.swift
+@@ -9,6 +9,15 @@ import MultilineTextComponent
+ import AppBundle
+ 
+ public final class VideoPlaybackControlsComponent: Component {
++    public static var chatModsSeekSeconds: Int {
++        let saved = UserDefaults.standard.integer(forKey: "ChatMods.seek")
++        return [5, 10, 15, 20, 30, 60].contains(saved) ? saved : 10
++    }
++
++    public static var chatModsMinimumDuration: Double {
++        return chatModsSeekSeconds == 5 ? 10.0 : 15.0
++    }
++
+     public struct LayoutParams: Equatable {
+         public var sideButtonSize: CGFloat
+         public var centerButtonSize: CGFloat
+@@ -379,7 +388,7 @@ private final class PlaybackIconView: HighlightTrackingButton {
+         let textSize = self.text.update(
+             transition: .immediate,
+             component: AnyComponent(MultilineTextComponent(
+-                text: .plain(NSAttributedString(string: "15", font: Font.with(size: 16.0, design: .round, weight: .semibold, traits: []), textColor: .white))
++                text: .plain(NSAttributedString(string: String(VideoPlaybackControlsComponent.chatModsSeekSeconds), font: Font.with(size: 16.0, design: .round, weight: .semibold, traits: []), textColor: .white))
+             )),
+             environment: {},
+             containerSize: size
 diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
 index 6444271d..743d593e 100644
 --- a/submodules/TelegramUI/Sources/AppDelegate.swift
@@ -7969,10 +8399,10 @@ index 00000000..055290e4
 +    }
 +}
 diff --git a/submodules/TelegramUI/Sources/ChatController.swift b/submodules/TelegramUI/Sources/ChatController.swift
-index 51ea8df4..8142e0cd 100644
+index 51ea8df4..dd6ad209 100644
 --- a/submodules/TelegramUI/Sources/ChatController.swift
 +++ b/submodules/TelegramUI/Sources/ChatController.swift
-@@ -6049,6 +6049,56 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -6049,6 +6049,58 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
          controllerInteraction.enableFullTranslucency = context.sharedContext.energyUsageSettings.fullTranslucency
          
          self.controllerInteraction = controllerInteraction
@@ -8002,14 +8432,16 @@ index 51ea8df4..8142e0cd 100644
 +                if case .reply = interaction.canSetupReply(message) {
 +                    interaction.setupReply(message.id)
 +                }
-+            case .copy, .forward, .edit, .translate:
++            case .copy, .forward, .edit, .translate, .repeatText, .saveMessage, .delete:
++                if action == .saveMessage && self.presentAccountFrozenInfoIfNeeded(delay: true) { return }
 +                let contextMenu = contextMenuForChatPresentationInterfaceState(
 +                    chatPresentationInterfaceState: self.presentationInterfaceState,
 +                    context: self.context,
 +                    messages: [message],
 +                    controllerInteraction: interaction,
 +                    selectAll: false,
-+                    interfaceInteraction: self.interfaceInteraction
++                    interfaceInteraction: self.interfaceInteraction,
++                    modsGesture: action
 +                )
 +                let _ = (contextMenu
 +                |> take(1)
@@ -8029,7 +8461,7 @@ index 51ea8df4..8142e0cd 100644
          controllerInteraction.feedMentionTapped = { [weak self] messageId in
              self?.chatDisplayNode.historyNode.beginFeedVisitAction(.openLink(.inApp), messageId: messageId)
          }
-@@ -6103,6 +6153,40 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -6103,6 +6155,40 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                              self?.navigationButtonAction(.openChatInfo(expandAvatar: true, section: nil))
                          })))
                          
@@ -8070,7 +8502,7 @@ index 51ea8df4..8142e0cd 100644
                          if canViewStats {
                              items.append(.action(ContextMenuActionItem(text: strongSelf.presentationData.strings.ChannelInfo_Stats, icon: { theme in
                                  return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Statistics"), color: theme.actionSheet.primaryTextColor)
-@@ -6713,6 +6797,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -6713,6 +6799,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
          }
          
          let chatTheme: Signal<ChatTheme?, NoError> = self.chatThemePromise.get()
@@ -8541,7 +8973,7 @@ index 8ca5944c..fb9a9f39 100644
                  if case let .customChatContents(customChatContents) = strongSelf.subject, let messageLimit = customChatContents.messageLimit {
                      hasReachedLimits = transition.historyView.originalView.entries.count >= messageLimit
 diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
-index 43adb0dd..73287e1b 100644
+index 43adb0dd..4d82b27a 100644
 --- a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
 +++ b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
 @@ -419,7 +419,7 @@ private func ephemeralReplacementContextMenuItems(chatPresentationInterfaceState
@@ -8553,6 +8985,15 @@ index 43adb0dd..73287e1b 100644
          if hasCopyableContent && !isCopyProtected && !isExpired && !isPoll {
              actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopy, icon: { theme in
                  return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor)
+@@ -491,7 +491,7 @@ private func ephemeralReplacementContextMenuItems(chatPresentationInterfaceState
+     }
+ }
+ 
+-func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState: ChatPresentationInterfaceState, context: AccountContext, messages: [EngineRawMessage], controllerInteraction: ChatControllerInteraction?, selectAll: Bool, interfaceInteraction: ChatPanelInterfaceInteraction?, readStats: MessageReadStats? = nil, messageNode: ChatMessageItemView? = nil) -> Signal<ContextController.Items, NoError> {
++func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState: ChatPresentationInterfaceState, context: AccountContext, messages: [EngineRawMessage], controllerInteraction: ChatControllerInteraction?, selectAll: Bool, interfaceInteraction: ChatPanelInterfaceInteraction?, readStats: MessageReadStats? = nil, messageNode: ChatMessageItemView? = nil, modsGesture: ChatModsMessageGestureAction? = nil) -> Signal<ContextController.Items, NoError> {
+     guard let interfaceInteraction = interfaceInteraction, let controllerInteraction = controllerInteraction else {
+         return .single(ContextController.Items(content: .list([])))
+     }
 @@ -960,9 +960,17 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          return (data, updatingMessageMedia, infoSummaryData, appConfig, isMessageRead, messageViewsPrivacyTips, availableReactions, translationSettings, loggingSettings, notificationSoundList, accountPeer)
      }
@@ -8573,7 +9014,7 @@ index 43adb0dd..73287e1b 100644
          let isPremium = accountPeer?.isPremium ?? false
  
          var actions: [ContextMenuItem] = []
-@@ -1368,11 +1376,151 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1368,11 +1376,169 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          }
          
          let isCopyProtected = chatPresentationInterfaceState.copyProtectionEnabled || message.isCopyProtected()
@@ -8585,17 +9026,35 @@ index 43adb0dd..73287e1b 100644
 +            && !message.containsSecretMedia
 +            && !message.attributes.contains(where: { $0 is RestrictedContentMessageAttribute })
 +        if allowsChatModsMessageActions && message.id.namespace == Namespaces.Message.Cloud {
-+            if !message.text.isEmpty, UserDefaults.standard.bool(forKey: "ChatMods.menu.repeat"), chatPresentationInterfaceState.interfaceState.editMessage == nil {
-+                actions.append(.action(ContextMenuActionItem(text: "Повторить в черновике", icon: { theme in
++            if modsGesture == .saveMessage, data.messageActions.options.contains(.forward), message.id.peerId != context.account.peerId {
++                actions.append(.action(ContextMenuActionItem(id: ChatModsMessageGestureAction.saveMessage, text: "В Избранное", icon: { _ in
++                    UIImage(systemName: "bookmark")
++                }, action: { _, _ in
++                    let forward = EnqueueMessage.forward(source: message.id, threadId: nil, grouping: .auto, attributes: [], correlationId: nil)
++                    let _ = (enqueueMessages(account: context.account, peerId: context.account.peerId, messages: [forward])
++                    |> deliverOnMainQueue).startStandalone(next: { ids in
++                        guard ids.contains(where: { $0 != nil }) else { return }
++                        let presentation = context.sharedContext.currentPresentationData.with { $0 }
++                        controllerInteraction.presentControllerInCurrent(UndoOverlayController(presentationData: presentation, content: .forward(savedMessages: true, text: presentation.strings.Conversation_ForwardTooltip_SavedMessages_One), action: { _ in true }), nil)
++                    })
++                })))
++            }
++            if !message.text.isEmpty, (modsGesture == .repeatText || UserDefaults.standard.bool(forKey: "ChatMods.menu.repeat")), chatPresentationInterfaceState.interfaceState.editMessage == nil {
++                actions.append(.action(ContextMenuActionItem(id: ChatModsMessageGestureAction.repeatText, text: "Повторить в черновике", icon: { theme in
 +                    generateTintedImage(image: UIImage(systemName: "arrow.clockwise"), color: theme.contextMenu.primaryColor)
 +                }, action: { controller, _ in
-+                    controller?.dismiss(completion: {
++                    let insert: () -> Void = {
 +                        interfaceInteraction.updateTextInputStateAndMode { state, mode in
 +                            let length = state.content.plainText.utf16.count
 +                            let suffix = (length > 0 ? "\n" : "") + message.text
 +                            return (state.replacingFlatRange(NSRange(location: length, length: 0), with: suffix), mode)
 +                        }
-+                    })
++                    }
++                    if let controller {
++                        controller.dismiss(completion: insert)
++                    } else {
++                        insert()
++                    }
 +                })))
 +            }
 +            if UserDefaults.standard.bool(forKey: "ChatMods.menu.clear"), resourceAvailable {
@@ -8727,7 +9186,7 @@ index 43adb0dd..73287e1b 100644
                              return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor)
                          }, action: { _, f in
                              if let diceEmoji = diceEmoji {
-@@ -1473,6 +1621,27 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1473,6 +1639,27 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      }
                  }
                  
@@ -8755,7 +9214,7 @@ index 43adb0dd..73287e1b 100644
                  var showTranslateIfTopical = false
                  if let peer = chatPresentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramChannel, !(peer.addressName ?? "").isEmpty {
                      showTranslateIfTopical = true
-@@ -1494,7 +1663,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1494,7 +1681,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      canTranslate = false
                  }
                  if canTranslate {
@@ -8764,7 +9223,7 @@ index 43adb0dd..73287e1b 100644
                          return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.actionSheet.primaryTextColor)
                      }, action: { _, f in
                          if let richTranslationPage {
-@@ -1551,7 +1720,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1551,7 +1738,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      break
                  }
              }
@@ -8773,7 +9232,7 @@ index 43adb0dd..73287e1b 100644
                  actions.append(.action(ContextMenuActionItem(text: isVideo ? chatPresentationInterfaceState.strings.Gallery_SaveVideo : chatPresentationInterfaceState.strings.Gallery_SaveImage, icon: { theme in
                      return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Save"), color: theme.actionSheet.primaryTextColor)
                  }, action: { _, f in
-@@ -1670,7 +1839,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1670,7 +1857,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          }
          
          if data.canEdit && !isPinnedMessages && !isMigrated {
@@ -8782,7 +9241,7 @@ index 43adb0dd..73287e1b 100644
                  return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Edit"), color: theme.actionSheet.primaryTextColor)
              }, action: { c, f in
                  if let _ = activeTodo {
-@@ -1991,7 +2160,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1991,7 +2178,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
  
          if data.messageActions.options.contains(.forward) {
              if !isCopyProtected {
@@ -8791,7 +9250,7 @@ index 43adb0dd..73287e1b 100644
                      return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.actionSheet.primaryTextColor)
                  }, action: { _, f in
                      interfaceInteraction.forwardMessages(selectAll || isImage ? messages : [message])
-@@ -2000,7 +2169,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -2000,7 +2187,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
              }
          }
          
@@ -8800,7 +9259,19 @@ index 43adb0dd..73287e1b 100644
              actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuReport, icon: { theme in
                  return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Report"), color: theme.actionSheet.primaryTextColor)
              }, action: { controller, f in
-@@ -2407,6 +2576,23 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -2143,7 +2330,10 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+                     iconName = "Chat/Context Menu/DeletePaid"
+                 }
+                 
+-                actions.append(.action(ContextMenuActionItem(text: title, textColor: .destructive, icon: { theme in
++                // A gesture must never turn into cancelling a send or deleting a service action immediately.
++                let canDeleteByGesture = !isSending && !isEditing && message.id.namespace == Namespaces.Message.Cloud && !message.media.contains(where: { $0 is TelegramMediaAction })
++                let gestureId: AnyHashable? = canDeleteByGesture && modsGesture == .delete ? AnyHashable(ChatModsMessageGestureAction.delete) : nil
++                actions.append(.action(ContextMenuActionItem(id: gestureId, text: title, textColor: .destructive, icon: { theme in
+                     return generateTintedImage(image: UIImage(bundleImageName: iconName), color: theme.actionSheet.destructiveActionTextColor)
+                 }, action: { controller, f in
+                     if isEditing {
+@@ -2407,6 +2597,23 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
              actions.insert(contentsOf: infoRows, at: editedRowShowsSentTime ? 1 : 0)
          }
          
@@ -8824,7 +9295,7 @@ index 43adb0dd..73287e1b 100644
          if !actions.isEmpty, case .separator = actions[0] {
              actions.removeFirst()
          }
-@@ -2425,7 +2611,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -2425,7 +2632,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                          f(.dismissWithoutContent)
                      })))
                  }
@@ -8957,10 +9428,10 @@ index 66e74ffe..e1c842fc 100644
          if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..945701e3
+index 00000000..cbbe1540
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
-@@ -0,0 +1,351 @@
+@@ -0,0 +1,418 @@
 +import Foundation
 +
 +public enum ChatModsAppearanceOption: Int32, CaseIterable {
@@ -9125,16 +9596,46 @@ index 00000000..945701e3
 +    case forward = 4
 +    case edit = 5
 +    case translate = 6
++    case saveMessage = 7
++    case repeatText = 8
++    case delete = 9
 +
 +    private static let swipeKey = "ChatMods.gestures.swipeAction"
++    private static let swipeListKey = "ChatMods.gestures.swipeActions"
 +
-+    public static var swipe: ChatModsMessageGestureAction {
-+        let value = UserDefaults.standard.object(forKey: swipeKey) as? Int ?? Self.reply.rawValue
-+        return Self(rawValue: value) ?? .reply
++    public static var swipeActions: [Self] {
++        let defaults = UserDefaults.standard
++        if let values = defaults.array(forKey: swipeListKey) as? [Int] {
++            var seen = Set<Int>()
++            return values.compactMap { value -> Self? in
++                guard let action = Self(rawValue: value), action != .disabled, seen.insert(value).inserted else { return nil }
++                return action
++            }
++        }
++        let value = defaults.object(forKey: swipeKey) as? Int ?? Self.reply.rawValue
++        let single = Self(rawValue: value) ?? .reply
++        return single == .disabled ? [] : [single]
 +    }
 +
-+    public func selectForSwipe() {
-+        UserDefaults.standard.set(self.rawValue, forKey: Self.swipeKey)
++    public static func setSwipeActions(_ actions: [Self]) {
++        let values = actions.filter { $0 != .disabled }.map { $0.rawValue }
++        UserDefaults.standard.set(values, forKey: swipeListKey)
++        UserDefaults.standard.set(values.first ?? Self.disabled.rawValue, forKey: swipeKey)
++    }
++
++    public var symbolName: String {
++        switch self {
++        case .reaction: return "heart.fill"
++        case .disabled: return "nosign"
++        case .reply: return "arrowshape.turn.up.left"
++        case .copy: return "doc.on.doc"
++        case .forward: return "arrowshape.turn.up.right"
++        case .edit: return "pencil"
++        case .translate: return "character.bubble"
++        case .saveMessage: return "bookmark"
++        case .repeatText: return "arrow.clockwise"
++        case .delete: return "trash"
++        }
 +    }
 +
 +    private static func key(incoming: Bool) -> String {
@@ -9162,7 +9663,44 @@ index 00000000..945701e3
 +        case .forward: return isRussian ? "Переслать" : "Forward"
 +        case .edit: return isRussian ? "Редактировать" : "Edit"
 +        case .translate: return isRussian ? "Перевести" : "Translate"
++        case .saveMessage: return isRussian ? "В Избранное" : "Save to Saved Messages"
++        case .repeatText: return isRussian ? "Повторить в черновике" : "Repeat in Draft"
++        case .delete: return isRussian ? "Удалить…" : "Delete…"
 +        }
++    }
++}
++
++/// The first vertical step has a wider dead zone to avoid switching on a diagonal swipe.
++public struct ChatModsSwipeCursor {
++    public private(set) var index = 0
++    private var anchor: CGFloat?
++    private var stepped = false
++    private let loop: Bool
++    private let reversed: Bool
++
++    public init(loop: Bool, reversed: Bool) {
++        self.loop = loop
++        self.reversed = reversed
++    }
++
++    public mutating func update(count: Int, progress: CGFloat, y: CGFloat) -> Int {
++        guard count > 1, progress >= 1.0 - CGFloat.ulpOfOne else {
++            self.anchor = nil
++            self.index = 0
++            self.stepped = false
++            return 0
++        }
++        guard let anchor = self.anchor else {
++            self.anchor = y
++            return 0
++        }
++        let distance = (y - anchor) * (self.reversed ? -1 : 1)
++        guard abs(distance) >= (self.stepped ? 36 : 44) else { return self.index }
++        self.anchor = y
++        self.stepped = true
++        let next = self.index + (distance > 0 ? 1 : -1)
++        self.index = self.loop ? (next + count) % count : min(count - 1, max(0, next))
++        return self.index
 +    }
 +}
 +
