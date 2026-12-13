@@ -140,6 +140,26 @@ index 2c266a1a..aa04b6b7 100644
      buildParser.add_argument(
          '--configuration',
          choices=[
+diff --git a/submodules/AccountContext/Sources/AccountContext.swift b/submodules/AccountContext/Sources/AccountContext.swift
+index 79198e7e..cc6d53a6 100644
+--- a/submodules/AccountContext/Sources/AccountContext.swift
++++ b/submodules/AccountContext/Sources/AccountContext.swift
+@@ -2392,7 +2392,14 @@ public struct TranslationConfiguration {
+     
+     public static func with(appConfiguration: AppConfiguration) -> TranslationConfiguration {
+         if let data = appConfiguration.data {
+-            let manualValue = data["translations_manual_enabled"] as? String ?? "disabled"
++            var manualValue = data["translations_manual_enabled"] as? String ?? "disabled"
++            #if os(iOS) && !targetEnvironment(macCatalyst)
++            // Opt in to the native sheet for manual translations only. Keep the server's restrictions.
++            if #available(iOS 18.0, *), (manualValue == "enabled" || manualValue == "alternative"),
++               UserDefaults.standard.integer(forKey: "ChatMods.translationProvider") == 1 {
++                manualValue = "system"
++            }
++            #endif
+             var autoValue = data["translations_auto_enabled"] as? String ?? "disabled"
+             if autoValue == "alternative" {
+                 autoValue = "disabled"
 diff --git a/submodules/ActivityIndicator/Sources/ActivityIndicator.swift b/submodules/ActivityIndicator/Sources/ActivityIndicator.swift
 index b740ff67..59d1c993 100644
 --- a/submodules/ActivityIndicator/Sources/ActivityIndicator.swift
@@ -274,7 +294,7 @@ index caf06427..c965ba54 100644
                              case .bubble:
                                  let rect = CGRect(origin: CGPoint(), size: displayDimensions).insetBy(dx: inset, dy: inset)
 diff --git a/submodules/ChatListUI/Sources/ChatListController.swift b/submodules/ChatListUI/Sources/ChatListController.swift
-index 044aa755..af64e50e 100644
+index 044aa755..309f18f6 100644
 --- a/submodules/ChatListUI/Sources/ChatListController.swift
 +++ b/submodules/ChatListUI/Sources/ChatListController.swift
 @@ -238,6 +238,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
@@ -415,7 +435,7 @@ index 044aa755..af64e50e 100644
              let previousFrame = searchContentNode.placeholderNode.frame
              if case .chatList(.root) = self.location {
                  searchContentNode.placeholderNode.frame = previousFrame.offsetBy(dx: 0.0, dy: 79.0)
-@@ -7151,6 +7210,20 @@ public func chatListDownloadsSearchAccessory(state: ChatListDownloadsState, them
+@@ -7151,6 +7210,21 @@ public func chatListDownloadsSearchAccessory(state: ChatListDownloadsState, them
      ))
  }
  
@@ -424,10 +444,11 @@ index 044aa755..af64e50e 100644
 +    if ChatModsAppearanceOption.hideChatListCompose.isEnabled {
 +        return buttons.filter { $0.id != composeId }
 +    }
-+    if ChatModsAppearanceOption.squareChatListCompose.isEnabled, let index = buttons.firstIndex(where: { $0.id == composeId }) {
++    let materialCompose = UserDefaults.standard.bool(forKey: "ChatMods.md.compose")
++    if materialCompose || ChatModsAppearanceOption.squareChatListCompose.isEnabled, let index = buttons.firstIndex(where: { $0.id == composeId }) {
 +        var buttons = buttons
 +        buttons[index].requiresOwnSection = true
-+        buttons[index].glassCornerRadius = 12.0
++        buttons[index].glassCornerRadius = materialCompose ? 16.0 : 12.0
 +        return buttons
 +    }
 +    return buttons
@@ -436,7 +457,7 @@ index 044aa755..af64e50e 100644
  public func chatListHeaderOverflowInfo(strings: PresentationStrings) -> [AnyHashable: NavigationBarComponent.OverflowInfo] {
      return [
          "compose": NavigationBarComponent.OverflowInfo(title: strings.Compose_NewMessage, iconName: "Chat List/ComposeIcon", priority: 3),
-@@ -7177,6 +7250,7 @@ private final class ChatListLocationContext {
+@@ -7177,6 +7251,7 @@ private final class ChatListLocationContext {
      private(set) var title: String = ""
      private(set) var chatTitleComponent: ChatTitleComponent?
      private(set) var chatListTitle: NetworkStatusTitle?
@@ -444,7 +465,7 @@ index 044aa755..af64e50e 100644
      
      var leftButton: NavigationBarComponent.Button?
      var rightButton: NavigationBarComponent.Button?
-@@ -7247,25 +7321,13 @@ private final class ChatListLocationContext {
+@@ -7247,25 +7322,13 @@ private final class ChatListLocationContext {
              return (data.isLockable, false)
          }
          
@@ -473,7 +494,7 @@ index 044aa755..af64e50e 100644
          }
          
          let networkState: Signal<AccountNetworkState, NoError>
-@@ -7314,10 +7376,10 @@ private final class ChatListLocationContext {
+@@ -7314,10 +7377,10 @@ private final class ChatListLocationContext {
                      passcode,
                      containerNode.currentItemState,
                      isReorderingTabs,
@@ -486,7 +507,7 @@ index 044aa755..af64e50e 100644
                      guard let self else {
                          return
                      }
-@@ -7328,7 +7390,7 @@ private final class ChatListLocationContext {
+@@ -7328,7 +7391,7 @@ private final class ChatListLocationContext {
                          passcode: passcode,
                          stateAndFilterId: stateAndFilterId,
                          isReorderingTabs: isReorderingTabs,
@@ -495,7 +516,7 @@ index 044aa755..af64e50e 100644
                          presentationData: presentationData,
                          storyPostingAvailable: storyPostingAvailable
                      )
-@@ -7598,10 +7660,19 @@ private final class ChatListLocationContext {
+@@ -7598,10 +7661,19 @@ private final class ChatListLocationContext {
          passcode: (Bool, Bool),
          stateAndFilterId: (state: ChatListNodeState, filterId: Int32?),
          isReorderingTabs: Bool,
@@ -833,6 +854,37 @@ index fda06c0c..a8b865fb 100644
              videoNode.frame = self.avatarNode.bounds
          }
      }
+diff --git a/submodules/ChatListUI/Sources/Node/ChatListNode.swift b/submodules/ChatListUI/Sources/Node/ChatListNode.swift
+index ab60a3b2..2e81b935 100644
+--- a/submodules/ChatListUI/Sources/Node/ChatListNode.swift
++++ b/submodules/ChatListUI/Sources/Node/ChatListNode.swift
+@@ -3555,6 +3555,8 @@ public final class ChatListNode: ListViewImpl {
+     }
+     
+     func revealScrollHiddenItem() {
++        var openArchive = false
++        let pull = UserDefaults.standard.bool(forKey: "ChatMods.archiveOnPull") && !self.currentState.editing
+         var isHiddenItemVisible = false
+         self.forEachItemNode({ itemNode in
+             if let itemNode = itemNode as? ChatListItemNode, let item = itemNode.item {
+@@ -3564,12 +3566,17 @@ public final class ChatListNode: ListViewImpl {
+                     }
+                 }
+                 if case let .groupReference(groupReference) = item.content {
++                    if pull && groupReference.groupId == .archive { openArchive = true }
+                     if groupReference.hiddenByDefault {
+                         isHiddenItemVisible = true
+                     }
+                 }
+             }
+         })
++        if openArchive, let select = self.groupSelected {
++            DispatchQueue.main.async { select(.archive) }
++            return
++        }
+         if isHiddenItemVisible && !self.currentState.hiddenItemShouldBeTemporaryRevealed {
+             if self.hapticFeedback == nil {
+                 self.hapticFeedback = HapticFeedback()
 diff --git a/submodules/ChatListUI/Sources/TabBarChatListFilterController.swift b/submodules/ChatListUI/Sources/TabBarChatListFilterController.swift
 index e0fe537c..a7ad5a61 100644
 --- a/submodules/ChatListUI/Sources/TabBarChatListFilterController.swift
@@ -1004,11 +1056,48 @@ index 9b585969..82bf706d 100644
          if self.impl == nil {
              self.impl = HapticFeedbackImpl()
          }
+diff --git a/submodules/GalleryUI/Sources/ChatVideoGalleryItemScrubberView.swift b/submodules/GalleryUI/Sources/ChatVideoGalleryItemScrubberView.swift
+index dabc5a19..c75e4714 100644
+--- a/submodules/GalleryUI/Sources/ChatVideoGalleryItemScrubberView.swift
++++ b/submodules/GalleryUI/Sources/ChatVideoGalleryItemScrubberView.swift
+@@ -147,7 +147,8 @@ final class ChatVideoGalleryItemScrubberView: UIView {
+         self.backgroundView.contentView.layer.allowsGroupOpacity = true
+         
+         self.chapters = chapters
+-        self.scrubberNode = MediaPlayerScrubbingNode(content: .standard(lineHeight: 8.0, lineCap: .round, scrubberHandle: .none, backgroundColor: scrubberBackgroundColor, foregroundColor: scrubberForegroundColor, bufferingColor: scrubberBufferingColor, chapters: chapters))
++        let materialTrack = UserDefaults.standard.bool(forKey: "ChatMods.md.player")
++        self.scrubberNode = MediaPlayerScrubbingNode(content: .standard(lineHeight: materialTrack ? 6.0 : 8.0, lineCap: .round, scrubberHandle: materialTrack ? .line : .none, backgroundColor: scrubberBackgroundColor, foregroundColor: materialTrack ? UIColor.systemBlue : scrubberForegroundColor, bufferingColor: scrubberBufferingColor, chapters: chapters))
+         self.scrubberNode.layer.allowsGroupOpacity = true
+         self.shimmerEffectNode = ShimmerEffectForegroundNode()
+         
 diff --git a/submodules/GalleryUI/Sources/Items/UniversalVideoGalleryItem.swift b/submodules/GalleryUI/Sources/Items/UniversalVideoGalleryItem.swift
-index 57ba58cb..6a0cc106 100644
+index 57ba58cb..93b124e0 100644
 --- a/submodules/GalleryUI/Sources/Items/UniversalVideoGalleryItem.swift
 +++ b/submodules/GalleryUI/Sources/Items/UniversalVideoGalleryItem.swift
-@@ -962,6 +962,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -826,13 +826,21 @@ private final class NativePictureInPictureContentImpl: NSObject, AVPictureInPict
+             return
+         }
+         
+-        if isCentral {
++        if isCentral && !UserDefaults.standard.bool(forKey: "ChatMods.pause.video") {
+             pictureInPictureController.canStartPictureInPictureAutomaticallyFromInline = true
+         } else {
+             pictureInPictureController.canStartPictureInPictureAutomaticallyFromInline = false
+         }
+     }
+     
++    var canStartForSwipe: Bool {
++        return self.pictureInPictureController?.isPictureInPicturePossible == true
++    }
++
++    var isPlayingInPicture: Bool {
++        return self.pictureInPictureController?.isPictureInPictureActive == true
++    }
++
+     func beginPictureInPicture() {
+         guard let pictureInPictureController = self.pictureInPictureController else {
+             return
+@@ -962,6 +970,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
      
      private(set) var item: UniversalVideoGalleryItem?
      private var playbackRate: Double?
@@ -1016,7 +1105,15 @@ index 57ba58cb..6a0cc106 100644
      private var videoQuality: UniversalVideoContentVideoQuality = .auto
      private let playbackRatePromise = ValuePromise<Double>()
      private let videoQualityPromise = ValuePromise<UniversalVideoContentVideoQuality>()
-@@ -1200,6 +1201,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -1037,6 +1046,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+         
+         super.init()
+ 
++        NotificationCenter.default.addObserver(self, selector: #selector(self.modsDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+         self.clipsToBounds = true
+         
+         self.footerContentNode.shareMediaParameters = { [weak self] in
+@@ -1200,6 +1210,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
      }
      
      deinit {
@@ -1024,7 +1121,7 @@ index 57ba58cb..6a0cc106 100644
          self.statusDisposable.dispose()
          self.moreButtonStateDisposable.dispose()
          self.mediaPlaybackStateDisposable.dispose()
-@@ -1229,9 +1231,9 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -1229,9 +1240,9 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
          
          if case let .playback(_, seekable) = self.footerContentNode.content, seekable {
              if location.x >= self.bounds.width * 0.3 {
@@ -1036,7 +1133,7 @@ index 57ba58cb..6a0cc106 100644
              }
              return true
          }
-@@ -1303,9 +1305,9 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -1303,9 +1314,9 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                          return
                      }
                      if isForward {
@@ -1048,7 +1145,7 @@ index 57ba58cb..6a0cc106 100644
                      }
                  },
                  accessibilityStrings: self.presentationData.strings
-@@ -1595,6 +1597,15 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -1595,6 +1606,15 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                  }
              }
              self.videoNode = videoNode
@@ -1064,6 +1161,40 @@ index 57ba58cb..6a0cc106 100644
              self.videoNodeUserInteractionEnabled = disablePlayerControls || forceEnableUserInteraction
              videoNode.isUserInteractionEnabled = disablePlayerControls || forceEnableUserInteraction
              videoNode.backgroundColor = UIColor.black
+@@ -2951,7 +2971,15 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+         })
+     }
+     
++    @objc private func modsDidEnterBackground() {
++        guard self.isCentral == true, UserDefaults.standard.bool(forKey: "ChatMods.pause.video") else { return }
++        if #available(iOS 15.0, *), let pip = self.nativePictureInPictureContent as? NativePictureInPictureContentImpl, pip.isPlayingInPicture { return }
++        self.videoNode?.pause()
++    }
++
+     override func maybePerformActionForSwipeDismiss() -> Bool {
++        let swipe = UserDefaults.standard.object(forKey: "ChatMods.swipePiP") as? Bool
++        if swipe == false { return false }
+         if let data = self.context.currentAppConfiguration.with({ $0 }).data {
+             if let _ = data["ios_killswitch_disable_swipe_pip"] {
+                 return false
+@@ -2963,7 +2991,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+                 swipeUpToClose = true
+             }
+             
+-            if swipeUpToClose {
++            if swipeUpToClose && swipe != true {
+                 self.context.engine.accountData.addAppLogEvent(type: "swipe_up_close")
+                 
+                 return false
+@@ -2971,7 +2999,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+         }
+         
+         if #available(iOS 15.0, *) {
+-            if let nativePictureInPictureContent = self.nativePictureInPictureContent as? NativePictureInPictureContentImpl {
++            if let nativePictureInPictureContent = self.nativePictureInPictureContent as? NativePictureInPictureContentImpl, nativePictureInPictureContent.canStartForSwipe {
+                 self.context.engine.accountData.addAppLogEvent(type: "swipe_up_pip")
+                 nativePictureInPictureContent.beginPictureInPicture()
+                 return true
 diff --git a/submodules/ItemListUI/BUILD b/submodules/ItemListUI/BUILD
 index 16eff3d6..62b95f87 100644
 --- a/submodules/ItemListUI/BUILD
@@ -1143,23 +1274,166 @@ index c1af77cf..60bedfa4 100644
          } else {
              bottomNeighbor = .sameSection(alwaysPlain: bottomFacet.isAlwaysPlain)
          }
+diff --git a/submodules/LocalizedPeerData/Sources/PeerTitle.swift b/submodules/LocalizedPeerData/Sources/PeerTitle.swift
+index 9e230a90..879ad75d 100644
+--- a/submodules/LocalizedPeerData/Sources/PeerTitle.swift
++++ b/submodules/LocalizedPeerData/Sources/PeerTitle.swift
+@@ -4,25 +4,43 @@ import TelegramPresentationData
+ import TelegramUIPreferences
+ //import PhoneNumberFormat
+ 
++// Do not change the stored peer or its search index. Only strip excessive
++// combining runs from the displayed name, preserving normal accents and emoji.
++private func modsPeerTitle(_ name: String) -> String {
++    guard UserDefaults.standard.bool(forKey: "ChatMods.zalgo") else { return name }
++    var marks = 0
++    var filtered: String?
++    for index in name.unicodeScalars.indices {
++        let scalar = name.unicodeScalars[index]
++        marks = scalar.properties.canonicalCombiningClass.rawValue == 0 ? 0 : marks + 1
++        if marks > 2 {
++            if filtered == nil { filtered = String(name.unicodeScalars[..<index]) }
++        } else {
++            filtered?.unicodeScalars.append(scalar)
++        }
++    }
++    return filtered ?? name
++}
++
+ public extension EnginePeer {
+     var compactDisplayTitle: String {
+         switch self {
+         case let .user(user):
+             if let firstName = user.firstName, !firstName.isEmpty {
+-                return firstName
++                return modsPeerTitle(firstName)
+             } else if let lastName = user.lastName, !lastName.isEmpty {
+-                return lastName
++                return modsPeerTitle(lastName)
+             } else if let _ = user.phone {
+                 return "" //formatPhoneNumber("+\(phone)")
+             } else {
+                 return "Deleted Account"
+             }
+         case let .legacyGroup(group):
+-            return group.title
++            return modsPeerTitle(group.title)
+         case let .channel(channel):
+-            return channel.title
++            return modsPeerTitle(channel.title)
+         case let .community(community):
+-            return community.title
++            return modsPeerTitle(community.title)
+         case .secretChat:
+             return ""
+         }
+@@ -38,26 +56,26 @@ public extension EnginePeer {
+                 if let lastName = user.lastName, !lastName.isEmpty {
+                     switch displayOrder {
+                     case .firstLast:
+-                        return "\(firstName) \(lastName)"
++                        return modsPeerTitle("\(firstName) \(lastName)")
+                     case .lastFirst:
+-                        return "\(lastName) \(firstName)"
++                        return modsPeerTitle("\(lastName) \(firstName)")
+                     }
+                 } else {
+-                    return firstName
++                    return modsPeerTitle(firstName)
+                 }
+             } else if let lastName = user.lastName, !lastName.isEmpty {
+-                return lastName
++                return modsPeerTitle(lastName)
+             } else if let _ = user.phone {
+                 return "" //formatPhoneNumber("+\(phone)")
+             } else {
+                 return strings.User_DeletedAccount
+             }
+         case let .legacyGroup(group):
+-            return group.title
++            return modsPeerTitle(group.title)
+         case let .channel(channel):
+-            return channel.title
++            return modsPeerTitle(channel.title)
+         case let .community(community):
+-            return community.title
++            return modsPeerTitle(community.title)
+         case .secretChat:
+             return ""
+         }
 diff --git a/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift b/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
-index 9b8d11dc..e5807b58 100644
+index 9b8d11dc..fdf90fb8 100644
 --- a/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
 +++ b/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
-@@ -525,6 +525,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+@@ -39,6 +39,19 @@ import MultilineTextComponent
+ import MediaGrid
+ import MediaGridPhotoLibrary
+ 
++private final class ModsPhotoDelegate: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
++    var finish: ((UIImage?) -> Void)?
++
++    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
++        picker.dismiss(animated: true) { [weak self] in self?.finish?(nil) }
++    }
++
++    func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
++        let photo = info[.originalImage] as? UIImage
++        picker.dismiss(animated: true) { [weak self] in self?.finish?(photo) }
++    }
++}
++
+ final class MediaPickerInteraction {
+     let downloadManager: AssetDownloadManager
+     let openMedia: (PHFetchResult<PHAsset>, Int, UIImage?) -> Void
+@@ -363,6 +376,29 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+     
+     public var openCamera: ((Any?) -> Void)?
+     public var opensChatCameraWithHolder = false
++    public var modsPhotoResult: ((UIImage) -> Void)?
++    private var modsPhotoDelegate: ModsPhotoDelegate?
++
++    @discardableResult
++    public func modsPresentCamera() -> Bool {
++        guard let result = self.modsPhotoResult, UIImagePickerController.isSourceTypeAvailable(.camera),
++              var presenter = self.view.window?.rootViewController else { return false }
++        if self.modsPhotoDelegate != nil { return true }
++        while let child = presenter.presentedViewController { presenter = child }
++        guard !presenter.isBeingDismissed, !presenter.isBeingPresented else { return false }
++        let picker = UIImagePickerController()
++        picker.sourceType = .camera
++        picker.modalPresentationStyle = .fullScreen
++        let delegate = ModsPhotoDelegate()
++        delegate.finish = { [weak self] image in
++            self?.modsPhotoDelegate = nil
++            if let image { result(image) }
++        }
++        self.modsPhotoDelegate = delegate
++        picker.delegate = delegate
++        presenter.present(picker, animated: true)
++        return true
++    }
+     public var presentSchedulePicker: (Bool, @escaping (Int32, Bool) -> Void) -> Void = { _, _ in }
+     public var presentTimerPicker: (@escaping (Int32) -> Void) -> Void = { _ in }
+     public var getCaptionPanelView: () -> TGCaptionPanelView? = { return nil }
+@@ -525,6 +561,13 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
          
          fileprivate var isSuspended = false
          fileprivate var hasGallery = false
 +        private var modsCameraButton: UIButton?
++
++        @objc private func modsHoldCamera(_ gesture: UILongPressGestureRecognizer) {
++            guard gesture.state == .began else { return }
++            self.dismissInput()
++            self.controller?.modsPresentCamera()
++        }
          private var isCameraPreviewVisible = true
          
          private var validLayout: (ContainerViewLayout, CGFloat)?
-@@ -2453,6 +2454,30 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+@@ -2453,6 +2496,33 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                  cameraRect = nil
              }
                          
-+            if cameraRect != nil && UserDefaults.standard.bool(forKey: "ChatMods.hideCameraTile") {
++            if cameraRect != nil && self.controller?.opensChatCameraWithHolder == true && UserDefaults.standard.bool(forKey: "ChatMods.hideCameraTile") {
 +                cameraRect = nil
 +                let button: UIButton
 +                if let current = self.modsCameraButton {
@@ -1175,6 +1449,9 @@ index 9b8d11dc..e5807b58 100644
 +                        self?.dismissInput()
 +                        self?.controller?.openCamera?(nil)
 +                    }, for: .touchUpInside)
++                    if self.controller?.modsPhotoResult != nil {
++                        button.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(self.modsHoldCamera(_:))))
++                    }
 +                    self.containerNode.view.addSubview(button)
 +                    self.modsCameraButton = button
 +                }
@@ -1186,7 +1463,7 @@ index 9b8d11dc..e5807b58 100644
              let cleanGridInsets = UIEdgeInsets(top: insets.top, left: layout.safeInsets.left, bottom: layout.intrinsicInsets.bottom, right: layout.safeInsets.right)
              let gridInsets = UIEdgeInsets(top: insets.top + manageHeight, left: layout.safeInsets.left, bottom: layout.intrinsicInsets.bottom, right: layout.safeInsets.right)
              transition.updateFrame(node: self.gridContainerNode, frame: innerBounds)
-@@ -3029,7 +3054,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+@@ -3029,7 +3099,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
          }
          self.interaction?.displayLivePhotoIcon = displayLivePhotoIcon
          
@@ -1644,10 +1921,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..56add65e
+index 00000000..5ddaf61e
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,853 @@
+@@ -0,0 +1,1292 @@
 +import UIKit
 +import SpeechToTextSettingsScreen
 +import AsyncDisplayKit
@@ -1818,11 +2095,140 @@ index 00000000..56add65e
 +    NSLayoutConstraint.activate([v.topAnchor.constraint(equalTo: parent.topAnchor), v.bottomAnchor.constraint(equalTo: parent.bottomAnchor), v.leadingAnchor.constraint(equalTo: parent.leadingAnchor), v.trailingAnchor.constraint(equalTo: parent.trailingAnchor)])
 +}
 +private func symbol(_ name: String, _ color: UIColor = .label) -> UIImageView {
-+    let v = UIImageView(image: UIImage(systemName: name))
++    let highlighted = number("iconStyle", 0)
++    let canStyle = !name.contains("circle") && !name.hasSuffix(".fill")
++    let alternate = canStyle && highlighted != 0 ? UIImage(systemName: name + ".fill") : nil
++    let v = UIImageView(image: alternate ?? UIImage(systemName: name))
 +    v.contentMode = .scaleAspectFit
-+    v.tintColor = color
++    v.tintColor = canStyle && highlighted == 2 ? modsBlue : color
 +    v.widthAnchor.constraint(equalToConstant: 22).isActive = true
 +    return v
++}
++
++private final class ModsSlider: UISlider {
++    override func trackRect(forBounds bounds: CGRect) -> CGRect {
++        let rect = super.trackRect(forBounds: bounds)
++        return CGRect(x: rect.minX, y: rect.midY - 4, width: rect.width, height: 8)
++    }
++}
++
++// Draw with the actual available width. No model objects or personal chat content are needed.
++private final class ModsPreview: UIView {
++    enum Kind { case avatar, sticker, bubble, shape, compose }
++    let kind: Kind
++    var value: Int { didSet { setNeedsDisplay() } }
++    var hideTail = false
++
++    init(_ kind: Kind, _ value: Int, height: CGFloat) {
++        self.kind = kind
++        self.value = value
++        super.init(frame: .zero)
++        self.isOpaque = false
++        self.contentMode = .redraw
++        self.isUserInteractionEnabled = false
++        self.heightAnchor.constraint(equalToConstant: height).isActive = true
++    }
++
++    required init?(coder: NSCoder) { return nil }
++
++    override func draw(_ rect: CGRect) {
++        let w = bounds.width
++        let h = bounds.height
++        guard w > 40, h > 10 else { return }
++        func fill(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat, _ radius: CGFloat, _ color: UIColor) {
++            guard width > 0, height > 0 else { return }
++            color.setFill()
++            UIBezierPath(roundedRect: CGRect(x: x, y: y, width: width, height: height), cornerRadius: radius).fill()
++        }
++        func write(_ text: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat, _ color: UIColor, _ bold: Bool = false) {
++            let font = UIFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular)
++            (text as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: [.font: font, .foregroundColor: color])
++        }
++        func online(_ x: CGFloat, _ y: CGFloat) {
++            fill(x - 2, y - 2, 14, 14, 7, .secondarySystemGroupedBackground)
++            fill(x, y, 10, 10, 5, .systemGreen)
++        }
++        if kind == .avatar {
++            fill(0, 0, w, h, 13, .quaternarySystemFill)
++            fill(13, 13, 56, 56, CGFloat(value) * 28 / 30, .systemGray3)
++            online(57, 57)
++            let space = w - 98
++            fill(83, 17, space * 0.53, 8, 4, .systemGray3)
++            fill(w - 43, 17, 29, 8, 4, .systemGray4)
++            fill(83, 38, space * 0.82, 8, 4, .systemGray4)
++            fill(83, 56, space * 0.62, 8, 4, .systemGray4)
++            return
++        }
++        if kind == .shape {
++            let shape = CGRect(x: 8, y: 8, width: w - 16, height: h - 16)
++            UIColor.systemGray4.setFill()
++            let corners: UIRectCorner = value == 2 ? [.topLeft, .topRight, .bottomRight] : .allCorners
++            let radius: CGFloat = value == 2 ? 17 : (value == 1 ? 6 : 0)
++            UIBezierPath(roundedRect: shape, byRoundingCorners: corners, cornerRadii: CGSize(width: radius, height: radius)).fill()
++            return
++        }
++        if kind == .compose {
++            for y: CGFloat in [11, 40] {
++                fill(9, y, 20, 20, 10, .systemGray4)
++                fill(36, y + 3, w - 83, 4, 2, .systemGray3)
++                fill(36, y + 12, w - 80, 4, 2, .systemGray4)
++            }
++            fill(w - 38, h - 38, 30, 30, value == 0 ? 15 : 9, modsBlue)
++            write("+", w - 29, h - 36, 20, .white, true)
++            return
++        }
++
++        let dark = traitCollection.userInterfaceStyle == .dark
++        let base = dark ? UIColor(red: 0.10, green: 0.24, blue: 0.23, alpha: 1) : UIColor(red: 0.54, green: 0.72, blue: 0.54, alpha: 1)
++        fill(0, 0, w, h, 0, base)
++        let symbols = ["paperplane", "moon.stars", "heart", "cloud", "sparkles", "leaf"]
++        for y in 0...Int(h / 45) {
++            for x in 0...Int(w / 49) {
++                let name = symbols[(x + 3 * y) % symbols.count]
++                let xx = CGFloat(x * 49 + (y % 2) * 22)
++                let yy = CGFloat(y * 45 + (x % 2) * 9)
++                let image = UIImage(systemName: name)?.withTintColor(UIColor.black.withAlphaComponent(0.08), renderingMode: .alwaysOriginal)
++                image?.draw(in: CGRect(x: xx, y: yy, width: 25, height: 25))
++            }
++        }
++        let card = UIColor.secondarySystemGroupedBackground
++        if kind == .bubble {
++            let showStatus = ChatModsAppearanceOption.showSenderOnlineStatus.isEnabled
++            let edited = ChatModsAppearanceOption.replaceEditedLabelWithIcon.isEnabled
++            let radius = CGFloat(ChatModsAppearanceOption.avatarRadius) * 20 / 30
++            fill(10, h - 52, 40, 40, radius, .systemPurple)
++            write("C", 23, h - 43, 17, .white, true)
++            if showStatus { online(40, h - 24) }
++            let width = min(w - 70, 298)
++            fill(58, 12, width, h - 24, 16, card)
++            if !hideTail { fill(54, h - 23, 21, 11, 3, card) }
++            write("Chat Mods", 69, 19, 13, .systemPurple, true)
++            write(width > 255 ? "Я могу есть стекло, оно мне не вредит." : "Привет! Как дела?", 69, 37, 13, .label)
++            let stamp = (edited ? "✎" : "изменено") + (flag("seconds") ? "  09:50:12" : "  09:50")
++            write(stamp, 69, 56, 11, .secondaryLabel)
++            return
++        }
++        let side = min(w * 0.48, 36 + CGFloat(value) * 5)
++        let x = w - side - 12
++        let shape = number("stickerShape", 0)
++        fill(x, 12, side, side, shape == 1 ? 9 : (shape == 2 ? 22 : 0), UIColor.white.withAlphaComponent(0.46))
++        write("🐈‍⬛", x + side * 0.06, 12 + side * 0.09, side * 0.72, .label)
++        let timing = number("stickerTime", 0)
++        if timing != 2 {
++            let left = timing == 1 ? x - 61 : w - 71
++            fill(left, side - 8, 57, 17, 8, UIColor.black.withAlphaComponent(0.35))
++            write("09:50 ✓", left + 6, side - 6, 11, .white)
++        }
++        let y = h - 83
++        fill(10, y, 175, 72, 15, card)
++        let accent = flag("reply.colors", true) ? UIColor.systemPurple : modsBlue
++        if flag("reply.background", true) { fill(19, y + 7, 157, 36, 6, accent.withAlphaComponent(0.10)) }
++        fill(19, y + 7, 3, 36, 1, accent)
++        write("Chat Mods", 29, y + 9, 12, accent, true)
++        write(flag("reply.emoji", true) ? "🐈‍⬛ Стикер" : "Стикер", 29, y + 24, 12, .secondaryLabel)
++        write("Ого, какой милый!", 20, y + 48, 13, .label)
++        write("09:51", 150, y + 51, 10, .secondaryLabel)
++    }
 +}
 +
 +private final class ModsScreen: ViewController, UIScrollViewDelegate {
@@ -1836,6 +2242,7 @@ index 00000000..56add65e
 +    private var expanded = Set<String>()
 +    private var translation = TranslationSettings.defaultSettings
 +    private var tails = false
++    private var serif = false
 +    private var premium = false
 +    private var archiveHidden = false
 +    private let accountData = MetaDisposable()
@@ -1853,6 +2260,11 @@ index 00000000..56add65e
 +
 +    required init(coder: NSCoder) { fatalError() }
 +    deinit { self.data.dispose(); self.accountData.dispose() }
++
++    override func viewWillAppear(_ animated: Bool) {
++        super.viewWillAppear(animated)
++        if page == .home && self.isNodeLoaded { rebuild() }
++    }
 +
 +    override func loadDisplayNode() {
 +        self.displayNode = ViewControllerTracingNode()
@@ -1888,6 +2300,9 @@ index 00000000..56add65e
 +        heading.adjustsFontSizeToFitWidth = true
 +        root.addSubview(heading)
 +        rebuild()
++        if page == .calculator {
++            NotificationCenter.default.addObserver(self, selector: #selector(self.ratesUpdated), name: Notification.Name("ChatMods.rates"), object: nil)
++        }
 +        if page == .general {
 +            accountData.set((combineLatest(
 +                context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId)),
@@ -1899,15 +2314,16 @@ index 00000000..56add65e
 +                self.rebuild()
 +            }))
 +        }
-+        if page == .general || page == .chats {
++        if page == .general || page == .chats || page == .appearance {
 +            self.data.set((context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.translationSettings, ApplicationSpecificSharedDataKeys.presentationThemeSettings])
 +            |> deliverOnMainQueue).start(next: { [weak self] view in
 +                guard let self else { return }
 +                let settings = view.entries[ApplicationSpecificSharedDataKeys.translationSettings]?.get(TranslationSettings.self) ?? .defaultSettings
 +                let theme = view.entries[ApplicationSpecificSharedDataKeys.presentationThemeSettings]?.get(PresentationThemeSettings.self) ?? .defaultSettings
-+                if settings != self.translation || theme.chatBubbleSettings.hideBubbleTails != self.tails {
++                if settings != self.translation || theme.chatBubbleSettings.hideBubbleTails != self.tails || theme.chatBubbleSettings.serifMessageFont != self.serif {
 +                    self.translation = settings
 +                    self.tails = theme.chatBubbleSettings.hideBubbleTails
++                    self.serif = theme.chatBubbleSettings.serifMessageFont
 +                    self.rebuild()
 +                }
 +            }))
@@ -1949,7 +2365,11 @@ index 00000000..56add65e
 +            let header = stack()
 +            inset(header, 0, 12)
 +            header.layoutMargins.top = 12
-+            header.addArrangedSubview(label(title, 14, modsBlue, .semibold))
++            let headerLine = stack(.horizontal, 6)
++            headerLine.addArrangedSubview(label(title, 14, modsBlue, .semibold))
++            if title == "Секции" { headerLine.addArrangedSubview(newBadge()) }
++            headerLine.addArrangedSubview(UIView())
++            header.addArrangedSubview(headerLine)
 +            if flag("separateTitles", true) { group.addArrangedSubview(header) }
 +            else { card.addArrangedSubview(header) }
 +        }
@@ -1977,13 +2397,37 @@ index 00000000..56add65e
 +        content.addArrangedSubview(group)
 +    }
 +
++    private func newBadge() -> UILabel {
++        let badge = label(" NEW ", 10, .white, .bold)
++        badge.backgroundColor = modsBlue
++        badge.layer.cornerRadius = 4
++        badge.clipsToBounds = true
++        badge.heightAnchor.constraint(equalToConstant: 16).isActive = true
++        badge.setContentHuggingPriority(.required, for: .horizontal)
++        badge.setContentCompressionResistancePriority(.required, for: .horizontal)
++        return badge
++    }
++
 +    private func row(_ title: String, _ value: String = "", icon: String = "", note: String = "", accessory: UIView? = nil, tap: ((ModsScreen) -> Void)? = nil) -> UIView {
 +        let line = stack(.horizontal, 12)
 +        inset(line, 11)
 +        line.heightAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true
-+        if !icon.isEmpty { line.addArrangedSubview(symbol(icon, icon.contains("circle") ? modsBlue : .label)) }
++        if !icon.isEmpty {
++            let color: UIColor = icon == "circle" ? .tertiaryLabel : (icon.contains("circle.fill") ? modsBlue : .label)
++            line.addArrangedSubview(symbol(icon, color))
++        }
 +        let titleBlock = stack(.vertical, 3)
-+        titleBlock.addArrangedSubview(label(title))
++        let decorated = ["Вкладка по умолчанию", "Папка для сохранения", "Скрыть строку поиска", "Время на стикерах", "Результаты вычислений", "Валюты", "Единицы измерения", "Часовые пояса", "Слайдер зума", "Действия свайпом", "Создать виджет", "Стеклянное меню сообщения"]
++        let headline = label(title, 16, title == "Создать виджет" ? modsBlue : .label)
++        if decorated.contains(title) && !(note.count > 0 && page == .calculator) {
++            let captions = stack(.horizontal, 6)
++            captions.addArrangedSubview(headline)
++            captions.addArrangedSubview(newBadge())
++            captions.addArrangedSubview(UIView())
++            titleBlock.addArrangedSubview(captions)
++        } else {
++            titleBlock.addArrangedSubview(headline)
++        }
 +        if !note.isEmpty { titleBlock.addArrangedSubview(label(note, 13, .secondaryLabel)) }
 +        line.addArrangedSubview(titleBlock)
 +        if !value.isEmpty {
@@ -2015,7 +2459,7 @@ index 00000000..56add65e
 +        return holder
 +    }
 +
-+    private func control(_ title: String, _ on: Bool, _ change: @escaping (ModsScreen, Bool) -> Void) -> UIView {
++    private func control(_ title: String, _ on: Bool, highlighted: Bool = false, _ change: @escaping (ModsScreen, Bool) -> Void) -> UIView {
 +        if flag("md.switches", true) {
 +            let button = UIButton(type: .custom)
 +            button.widthAnchor.constraint(equalToConstant: 46).isActive = true
@@ -2027,7 +2471,7 @@ index 00000000..56add65e
 +            track.layer.cornerRadius = 13
 +            track.layer.borderWidth = on ? 0 : 1.6
 +            track.layer.borderColor = UIColor.systemGray2.cgColor
-+            track.backgroundColor = on ? modsBlue : .systemGray5
++            track.backgroundColor = on ? (highlighted ? UIColor.black.withAlphaComponent(0.20) : modsBlue) : .systemGray5
 +            track.isUserInteractionEnabled = false
 +            let thumb = UIView(frame: on ? CGRect(x: 21, y: 3, width: 20, height: 20) : CGRect(x: 5, y: 6, width: 14, height: 14))
 +            thumb.backgroundColor = on ? .white : .systemGray2
@@ -2038,7 +2482,7 @@ index 00000000..56add65e
 +            return button
 +        }
 +        let toggle = UISwitch()
-+        toggle.onTintColor = modsBlue
++        toggle.onTintColor = highlighted ? UIColor.black.withAlphaComponent(0.20) : modsBlue
 +        toggle.isOn = on
 +        toggle.accessibilityLabel = title
 +        toggle.addAction(UIAction { [weak self, weak toggle] _ in
@@ -2097,10 +2541,14 @@ index 00000000..56add65e
 +        if open {
 +            for (title, key, initial) in items {
 +                let on = flag(key, initial)
-+                rows.append(row(title, icon: on ? "checkmark.circle.fill" : "circle") { screen in
++                let nested = stack(.horizontal)
++                inset(nested, 0, 0)
++                nested.layoutMargins.left = 36
++                nested.addArrangedSubview(row(title, icon: on ? "checkmark.circle.fill" : "circle") { screen in
 +                    save(key, !on)
 +                    screen.rebuild()
 +                })
++                rows.append(nested)
 +            }
 +        }
 +        return rows
@@ -2164,13 +2612,21 @@ index 00000000..56add65e
 +        let locale = Locale(identifier: language)
 +        let languages = ["", "ru", "en", "uk", "de", "fr", "es", "it", "zh", "ja", "ko", "tr", "pl", "pt", "ar"]
 +        let name: (String) -> String = { $0.isEmpty ? "Язык приложения" : (locale.localizedString(forLanguageCode: $0) ?? $0).capitalized }
++        let provider: UIView
++        let config = context.currentAppConfiguration.with { $0 }
++        let service = config.data?["translations_manual_enabled"] as? String
++        if #available(iOS 18.0, *), service == "enabled" || service == "alternative" {
++            provider = picker("Сервис перевода", "translationProvider", ["Telegram", "Перевод iOS"])
++        } else {
++            provider = row("Сервис перевода", service == "system" ? "Перевод iOS" : "Telegram")
++        }
 +        section("Перевод сообщений", [
 +            toggle("Показывать кнопку «Перевести»", translation.showTranslate) { screen, on in screen.updateTranslation { $0.withUpdatedShowTranslate(on) } },
 +            toggle("Переводить чаты целиком", premium && translation.translateChats, note: premium ? "" : "Требуется Telegram Premium") { screen, on in
 +                if screen.premium { screen.updateTranslation { $0.withUpdatedTranslateChats(on) } }
 +                else { screen.rebuild() }
 +            },
-+            row("Сервис перевода", "Telegram"),
++            provider,
 +            select("Целевой язык", name(translation.translateToLanguage ?? ""), languages.map(name)) { screen, index in
 +                screen.updateTranslation { $0.withUpdatedTranslateToLanguage(index == 0 ? nil : languages[index]) }
 +            },
@@ -2181,14 +2637,18 @@ index 00000000..56add65e
 +            pref("Форматировать время с секундами", "seconds", note: "12:34 → 12:34:56"),
 +            pref("Вибрация в приложении", "haptics", true),
 +            pref("Фильтр «Zalgo»", "zalgo")
-+        ], "Убирает длинные цепочки искажающих символов в сообщениях.")
++        ], "Убирает длинные цепочки искажающих символов в именах и сообщениях.")
 +        section("Ускорение загрузки", [
-+            shapes(["Откл.", "Быстро", "Ультра"], number("download", 0)) { save("download", $0) },
++            slider("Ускорение загрузки", "download", 0...2, number("download", 0), "Откл.", "Ультра"),
 +            pref("Ускорение отправки", "upload")
 +        ], "Повышает число одновременных запросов для новых передач. На медленном соединении видео может загружаться хуже.")
++        section("Хранилище", [
++            picker("Папка для сохранения", "album", ["Telegram", "Chat Mods"])
++        ], "Альбом в приложении «Фото» для новых фото и видео при автосохранении. Ранее сохранённые файлы останутся на месте.")
 +        section("Профиль", [
 +            pref("Относительное время онлайна", "relativePresence"),
 +            pref("Скрыть номер телефона", "hidePhone", note: "В шапке настроек на этом устройстве"),
++            picker("Вкладка по умолчанию", "profileTab", ["По умолчанию", "Медиа", "Общие группы"]),
 +            picker("Показывать ID и DC", "peerId", ["Нет", "Telegram API", "Bot API"])
 +        ], "Для групп Bot API добавляет минус, для каналов и супергрупп — префикс −100. DC берётся из данных фотографии, если они доступны.")
 +        section("Архив чатов", [
@@ -2199,6 +2659,7 @@ index 00000000..56add65e
 +                    return updated
 +                }.start()
 +            },
++            pref("Открывать архив при вытягивании", "archiveOnPull"),
 +            pref("Отключить жест «Вернуть»", "noUnarchive"),
 +            row("Настройки архива", icon: "archivebox") { $0.show(archiveSettingsController(context: $0.context)) }
 +        ], "Если жест отключён, свайп влево не будет убирать чаты из архива.")
@@ -2207,20 +2668,31 @@ index 00000000..56add65e
 +    private func slider(_ title: String, _ key: String, _ range: ClosedRange<Int>, _ value: Int, _ left: String, _ right: String) -> UIView {
 +        let box = stack(.vertical, 9)
 +        inset(box, 16)
-+        let head = stack(.horizontal, 8)
-+        head.addArrangedSubview(label(title, 15, modsBlue, .semibold))
 +        let badge = label("", 13, modsBlue, .semibold)
-+        badge.backgroundColor = modsBlue.withAlphaComponent(0.13)
-+        badge.layer.cornerRadius = 5
-+        badge.clipsToBounds = true
-+        badge.setContentHuggingPriority(.required, for: .horizontal)
-+        head.addArrangedSubview(badge)
-+        box.addArrangedSubview(head)
++        if key != "sections" && key != "download" {
++            let head = stack(.horizontal, 8)
++            head.addArrangedSubview(label(title, 15, modsBlue, .semibold))
++            badge.backgroundColor = modsBlue.withAlphaComponent(0.13)
++            badge.layer.cornerRadius = 5
++            badge.clipsToBounds = true
++            badge.setContentHuggingPriority(.required, for: .horizontal)
++            head.addArrangedSubview(badge)
++            head.addArrangedSubview(UIView())
++            box.addArrangedSubview(head)
++        }
 +        let legend = stack(.horizontal)
-+        legend.addArrangedSubview(label(left, 13, .secondaryLabel))
-+        legend.addArrangedSubview(label(right, 13, modsBlue))
++        let low = label(left, 13, .secondaryLabel)
++        let high = label(right, 13, .secondaryLabel)
++        high.textAlignment = .right
++        legend.distribution = .fillEqually
++        legend.addArrangedSubview(low)
++        if key == "sections" || key == "download" {
++            badge.textAlignment = .center
++            legend.addArrangedSubview(badge)
++        }
++        legend.addArrangedSubview(high)
 +        box.addArrangedSubview(legend)
-+        let bar = UISlider()
++        let bar: UISlider = flag("md.sliders", true) ? ModsSlider() : UISlider()
 +        if flag("md.sliders", true) {
 +            let thumb = UIGraphicsImageRenderer(size: CGSize(width: 14, height: 30)).image { _ in
 +                modsBlue.setFill()
@@ -2234,44 +2706,35 @@ index 00000000..56add65e
 +        bar.maximumValue = Float(range.upperBound)
 +        bar.value = Float(value)
 +        box.addArrangedSubview(bar)
-+        let preview = stack(.horizontal, 14)
-+        inset(preview, 12, 12)
-+        preview.backgroundColor = .tertiarySystemFill
-+        preview.layer.cornerRadius = 13
-+        let image = label(key == "stickerSize" ? "🐈‍⬛" : "", 50)
-+        image.textAlignment = .center
-+        image.clipsToBounds = true
-+        let size: CGFloat = key == "avatar" ? 56 : 100
-+        image.widthAnchor.constraint(equalToConstant: size).isActive = true
-+        image.heightAnchor.constraint(equalToConstant: size).isActive = true
++        let preview: ModsPreview?
 +        if key == "avatar" {
-+            image.backgroundColor = .systemGray3
-+            preview.addArrangedSubview(image)
-+            let bars = stack(.vertical, 9)
-+            for i in 0..<3 {
-+                let v = UIView()
-+                v.backgroundColor = i == 0 ? .systemGray3 : .systemGray5
-+                v.layer.cornerRadius = 4
-+                v.heightAnchor.constraint(equalToConstant: 8).isActive = true
-+                bars.addArrangedSubview(v)
-+            }
-+            preview.addArrangedSubview(bars)
-+            box.addArrangedSubview(preview)
++            preview = ModsPreview(.avatar, value, height: 82)
 +        } else if key == "stickerSize" {
-+            preview.backgroundColor = .systemGreen.withAlphaComponent(0.26)
-+            preview.addArrangedSubview(label("Стикер\nОго, какой милый!", 14))
-+            preview.addArrangedSubview(image)
-+            box.addArrangedSubview(preview)
++            preview = ModsPreview(.sticker, value, height: 232)
++        } else {
++            preview = nil
 +        }
-+        let refresh: (Int) -> Void = { n in
-+            badge.text = key == "avatar" && n == 30 ? "  КРУГ  " : "  \(n)  "
-+            image.layer.cornerRadius = CGFloat(n) * 28 / 30
-+            if key == "stickerSize" { image.font = .systemFont(ofSize: CGFloat(n) * 4) }
++        if let preview { box.addArrangedSubview(preview) }
++        let refresh: (Int) -> Void = { [weak bar] n in
++            let titles = ["Откл.", "Быстро", "Ультра"]
++            low.textColor = n == range.lowerBound ? modsBlue : .secondaryLabel
++            high.textColor = n == range.upperBound ? modsBlue : .secondaryLabel
++            if key == "download" {
++                badge.text = titles[1]
++                badge.textColor = n == 1 ? modsBlue : .secondaryLabel
++                bar?.accessibilityValue = titles[min(2, max(0, n))]
++            } else if key == "sections" {
++                badge.text = "\(n) pt"
++            } else {
++                badge.text = key == "avatar" && n == 30 ? "  КРУГ  " : "  \(n)  "
++            }
++            preview?.value = n
 +        }
 +        refresh(value)
 +        bar.addAction(UIAction { [weak bar] _ in
 +            guard let bar else { return }
 +            let n = Int(bar.value.rounded())
++            bar.value = Float(n)
 +            refresh(n)
 +            switch key {
 +            case "avatar": ChatModsAppearanceOption.setAvatarRadius(n)
@@ -2295,14 +2758,22 @@ index 00000000..56add65e
 +            b.layer.cornerRadius = 10
 +            b.layer.borderWidth = index == selected ? 2 : 0
 +            b.layer.borderColor = modsBlue.cgColor
-+            b.setTitle(title, for: .normal)
-+            b.titleLabel?.font = .systemFont(ofSize: 13)
-+            b.titleLabel?.adjustsFontSizeToFitWidth = true
-+            b.setTitleColor(index == selected ? modsBlue : .secondaryLabel, for: .normal)
-+            b.heightAnchor.constraint(equalToConstant: 58).isActive = true
++            let compose = names.count == 2
++            let preview = ModsPreview(compose ? .compose : .shape, index, height: compose ? 70 : 64)
++            fit(preview, to: b)
++            b.accessibilityLabel = title
 +            if index == selected { b.accessibilityTraits.insert(.selected) }
 +            b.addAction(UIAction { [weak self] _ in action(index); self?.rebuild() }, for: .touchUpInside)
-+            line.addArrangedSubview(b)
++            let item = stack(.vertical, 7)
++            item.addArrangedSubview(b)
++            if !compose {
++                let name = label(title, 12, index == selected ? modsBlue : .secondaryLabel, .medium)
++                name.textAlignment = .center
++                name.numberOfLines = 1
++                name.adjustsFontSizeToFitWidth = true
++                item.addArrangedSubview(name)
++            }
++            line.addArrangedSubview(item)
 +        }
 +        return line
 +    }
@@ -2343,11 +2814,43 @@ index 00000000..56add65e
 +            tabs.addArrangedSubview(tab)
 +        }
 +        section("Папки с чатами", [tabs, menu("Заголовки папок", .folderTabs), menu("Счётчик уведомлений", .folderCounters), option("Скрыть вкладку «Все чаты»", .hideAllChatsFolderTab)])
-+        section("", [link(.navigation, "rectangle.portrait.and.arrow.right", "Настройки нижней панели"), row("Иконка приложения", icon: "paintpalette", note: "Оформление Telegram") { $0.show(themeSettingsController(context: $0.context)) }, link(.pills, "magnifyingglass", "Интерактивные виджеты в поле поиска")])
++        let iconStyles = ["Контурные", "Заливка", "Цветные"]
++        let icons = iconStyles[min(iconStyles.count - 1, max(0, number("iconStyle", 0)))]
++        section("", [
++            link(.navigation, "rectangle.portrait.and.arrow.right", "Настройки нижней панели"),
++            row("Иконка приложения", icon: "paintpalette", note: "Оформление Telegram") { $0.show(themeSettingsController(context: $0.context)) },
++            row("Наборы иконок", icons, icon: "square.grid.2x2", note: "Значки в меню Chat Mods") { screen in
++                screen.choose("Наборы иконок", iconStyles.enumerated().map { index, name in
++                    TextAlertAction(type: .genericAction, title: name, action: { [weak screen] in
++                        save("iconStyle", index)
++                        screen?.rebuild()
++                    })
++                })
++            },
++            link(.pills, "magnifyingglass", "Интерактивные виджеты в поле поиска")
++        ])
 +        var styles = [shapes(["◉  Круглая", "▣  Квадратная"], snapshot.enabled.contains(.squareChatListCompose) ? 1 : 0) { ChatModsAppearanceOption.squareChatListCompose.setEnabled($0 == 1) }]
-+        styles += group("Material Design 3", [("Индикаторы загрузки", "md.progress", false), ("Стиль слайдера", "md.sliders", true), ("Стиль переключателей", "md.switches", true)])
++        styles.append(toggle("Системные шрифты", !serif, note: "При отключении текст сообщений набирается шрифтом New York") { screen, value in
++            let _ = updatePresentationThemeSettingsInteractively(accountManager: screen.context.sharedContext.accountManager, { current in
++                var current = current
++                current.chatBubbleSettings.serifMessageFont = !value
++                return current
++            }).start()
++        })
++        styles.append(pref("Системные эмодзи", "systemEmoji", note: "Показывать обычные эмодзи в тексте вместо крупных анимаций Telegram"))
++        styles += group("Material Design 3", [
++            ("Индикаторы загрузки", "md.progress", false),
++            ("Стиль слайдера", "md.sliders", true),
++            ("Стиль переключателей", "md.switches", true),
++            ("Заголовок чата", "md.title", false),
++            ("Нижняя панель навигации", "md.tabs", false),
++            ("Плавающая кнопка", "md.compose", false),
++            ("Кнопки профиля", "md.profile", false),
++            ("Плеер", "md.player", false)
++        ])
++        styles.append(pref("«Липкая» анимация аватарок", "stickyAvatar", true, note: "При прокрутке профиля аватар сливается с верхней частью экрана"))
 +        styles.append(pref("Различные темы в чатах", "chatThemes", true))
-+        section("Внешний вид", styles, "Стили слайдеров и переключателей применяются в настройках Chat Mods.")
++        section("Внешний вид", styles, "Слайдеры и переключатели меняются в Chat Mods. Для обновления остальных элементов откройте нужный экран заново.")
 +        section("Секции", [slider("Закругление секций", "sections", 0...ChatModsAppearanceOption.maxSectionRadius, Int(radius), "Откл.", "Макс."), pref("Отделить заголовки", "separateTitles", true), menu("Тип разделителей", .sectionDividers)])
 +        section("Настройки размытия", [menu("Размытие заголовка", .headerBlur), option("Стеклянное меню сообщения", .clearGlassMessageMenu)])
 +    }
@@ -2363,7 +2866,7 @@ index 00000000..56add65e
 +                        picker("Время на стикерах", "stickerTime", ["По умолчанию", "Сбоку", "Скрыть"])]
 +        stickers += group("Ответы", [("Цвета", "reply.colors", true), ("Эмодзи", "reply.emoji", true), ("Фон", "reply.background", true)])
 +        section("", stickers)
-+        section("Форма стикеров", [shapes(["Обычная", "Закруглённая", "Сообщение"], number("stickerShape", 0)) { save("stickerShape", $0) }])
++        section("Форма стикеров", [shapes(["По умолчанию", "Закруглённая", "Сообщение"], number("stickerShape", 0)) { save("stickerShape", $0) }])
 +        section("", [link(.calculator, "plus.forwardslash.minus", "Калькулятор, валюты, единицы и часовые пояса"),
 +                     row("Настройки чатов", icon: "bubble.left", note: "Оформление, обои и другие настройки Telegram") { $0.show(themeSettingsController(context: $0.context)) }])
 +        section("Стикеры и эмодзи", [pref("Расширенные недавние стикеры", "recentStickers", note: "Хранить до 1 000 записей локально")] + group("Скрыть реакции", [("Каналы", "hideReactions.channels", false), ("Группы", "hideReactions.groups", false), ("Личные чаты", "hideReactions.private", false)]), "Настройка применяется при открытии чата.")
@@ -2386,8 +2889,12 @@ index 00000000..56add65e
 +            demo.addArrangedSubview(line)
 +        }
 +        section("Жесты", [demo, menu("Входящие сообщения", .incomingDoubleTap), menu("Исходящие сообщения", .outgoingDoubleTap), menu("Действия свайпом", .messageSwipe)], "Некоторые действия требуют прав администратора в чате или канале.")
-+        var chatRows = [pref("Широкие посты", "wideChannels", note: "В каналах")]
++        var chatRows = [
++            picker("Нижняя кнопка", "channelButton", ["Скрыть", "Уведомления", "Обсудить"], 1)
++        ]
++        chatRows += group("Широкие посты", [("Лента", "wideFeed", false), ("Каналы", "wideChannels", false)])
 +        chatRows += group("ИИ-функции", [("Редактор", "ai.editor", true), ("Краткие сводки", "ai.summaries", true)])
++        chatRows.append(pref("Быстрые админ-действия", "adminShortcuts", note: "Удерживайте аватар группы или канала, где вы администратор"))
 +        chatRows += group("Быстрый переход свайпом", [("Каналы", "nextChannel", true), ("Темы", "nextTopic", true)])
 +        chatRows += [
 +            option("Скрыть приветственный стикер", .hideGreetingSticker),
@@ -2396,18 +2903,8 @@ index 00000000..56add65e
 +            option("Скрыть кнопку «Отправить как…»", .hideSendAsButton)
 +        ]
 +        section("Чаты", chatRows)
-+        let preview = stack(.horizontal, 8)
-+        preview.backgroundColor = .systemGreen.withAlphaComponent(0.26)
-+        inset(preview, 14)
-+        let sample = stack(.vertical, 2)
-+        inset(sample, 8, 12)
-+        sample.backgroundColor = .secondarySystemGroupedBackground
-+        sample.layer.cornerRadius = 16
-+        if !tails { sample.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner] }
-+        sample.addArrangedSubview(label("Chat Mods", 14, .systemPurple, .semibold))
-+        sample.addArrangedSubview(label("Я могу есть стекло, оно мне не вредит.", 15))
-+        sample.addArrangedSubview(label((ChatModsAppearanceOption.replaceEditedLabelWithIcon.isEnabled ? "✎" : "изменено") + (flag("seconds") ? "  09:50:12" : "  09:50"), 12, .secondaryLabel))
-+        preview.addArrangedSubview(sample)
++        let preview = ModsPreview(.bubble, 0, height: 88)
++        preview.hideTail = tails
 +        var messages = [preview as UIView, toggle("Убрать хвост у сообщений", tails) { screen, value in
 +            let _ = updatePresentationThemeSettingsInteractively(accountManager: screen.context.sharedContext.accountManager, { current in
 +                var current = current
@@ -2424,80 +2921,299 @@ index 00000000..56add65e
 +        section("Сообщения", messages, "Группировка перемещает основные действия в нижнюю часть меню сообщения.")
 +        section("Распознавание голоса", [row("Язык распознавания", "Telegram") { $0.show(SpeechToTextSettingsScreen(context: $0.context)) }], "Выберите языки и загрузите модели для распознавания на устройстве.")
 +        section("Камера", [
++            picker("Тип камеры для фото", "photoCamera", ["Telegram", "Системная"]),
 +            picker("Камера в видеосообщениях", "camera", ["Фронтальная", "Основная"]),
 +            pref("Запоминать последнюю камеру", "rememberCamera", note: "При записи видеосообщений будет выбрана последняя использованная камера."),
 +            pref("Слайдер зума", "zoomSlider"),
 +            pref("Статичный зум", "staticZoom")
 +        ], "Статичный зум сохраняет приближение после того, как вы отпустили пальцы.")
-+        section("Фото", [pref("Всегда отправлять в HD", "alwaysHD"), pref("Скрыть плитку камеры", "hideCameraTile")], "Вместо плитки появится плавающая кнопка камеры Telegram.")
++        section("Фото", [pref("Всегда отправлять в HD", "alwaysHD"), pref("Скрыть плитку камеры", "hideCameraTile")], "Вместо плитки появится плавающая кнопка. Нажмите для выбранной камеры, удерживайте для системной камеры iOS.")
 +        let seconds = [5, 10, 15, 20, 30, 60]
-+        section("Видео", [select("Перемотка двойным нажатием", "\(number("seek", 15)) сек.", seconds.map { "\($0) сек." }) { _, index in save("seek", seconds[index]) }, pref("Предпочитать исходное качество", "videoQuality", note: "Выбирать максимальное доступное разрешение в галерее")])
++        let configuration = context.currentAppConfiguration.with({ $0 }).data
++        let close = (configuration?["video_swipe_up_to_close"] as? NSNumber)?.boolValue ?? false
++        var video = [
++            select("Перемотка двойным нажатием", "\(number("seek", 15)) сек.", seconds.map { "\($0) сек." }) { _, index in save("seek", seconds[index]) },
++            pref("Предпочитать исходное качество", "videoQuality", note: "Выбирать максимальное доступное разрешение в галерее")
++        ]
++        if configuration?["ios_killswitch_disable_swipe_pip"] == nil {
++            video.append(pref("Картинка-в-картинке по свайпу", "swipePiP", !close, note: "Свайп вверх в галерее для поддерживаемых видео"))
++        }
++        video.append(pref("Включение звука кнопками громкости", "volumeUnmute", true, note: "Во время автовоспроизведения видео в чате"))
++        video += group("Автопауза", [("Видео", "pause.video", false), ("Голосовые сообщения", "pause.voice", false), ("Видеосообщения", "pause.round", false)])
++        section("Видео", video, "Пауза при блокировке экрана или сворачивании приложения. Музыка и уже открытое окно «Картинка в картинке» продолжат играть.")
++    }
++
++    @objc private func ratesUpdated() {
++        if expanded.contains("Валюты") { rebuild() }
 +    }
 +
 +    private func calculator() {
-+        section("", [pref("Показывать результат", "calc", true)], "Результат появляется серым после «=». Пробел вставляет его, а удаление сразу после вставки отменяет её.")
-+        section("Функции", [pref("Калькулятор", "calc.math", true), pref("Валюты", "calc.money", true), pref("Единицы измерения", "calc.units", true), pref("Часовые пояса", "calc.time")])
++        let title = "Показывать результат"
++        let enabled = flag("calc", true)
++        let master = stack(.horizontal, 10)
++        master.layer.cornerRadius = 27
++        master.backgroundColor = enabled ? modsBlue : .secondarySystemGroupedBackground
++        inset(master, 6, 18)
++        let button = UIButton(type: .custom)
++        button.contentHorizontalAlignment = .left
++        button.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
++        button.titleLabel?.adjustsFontSizeToFitWidth = true
++        button.setTitle(title, for: .normal)
++        button.setTitleColor(enabled ? .white : .label, for: .normal)
++        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 42).isActive = true
++        button.addAction(UIAction { [weak self] _ in save("calc", !enabled); self?.rebuild() }, for: .touchUpInside)
++        master.addArrangedSubview(button)
++        master.addArrangedSubview(control(title, enabled, highlighted: true) { screen, value in
++            save("calc", value)
++            screen.rebuild()
++        })
++        content.addArrangedSubview(master)
++        let caption = stack()
++        inset(caption, 0, 12)
++        caption.addArrangedSubview(label("Результат появляется серым после «=». Пробел вставляет его, а удаление сразу после вставки отменяет её.", 13, .secondaryLabel))
++        content.addArrangedSubview(caption)
++        let features = [("Калькулятор", "calc.math", "plus.forwardslash.minus", true),
++                        ("Валюты", "calc.money", "dollarsign.circle", true),
++                        ("Единицы измерения", "calc.units", "ruler", true),
++                        ("Часовые пояса", "calc.time", "globe", false)]
++        section("Функции", features.map { name, key, icon, initial in
++            let current = flag(key, initial)
++            let accessory = control(name, current) { screen, on in
++                save(key, on)
++                screen.rebuild()
++            }
++            return row(name, icon: icon, accessory: accessory) { screen in
++                save(key, !current)
++                screen.rebuild()
++            }
++        })
 +        section("Настройки", [
 +            pref("Разделять разряды", "calc.groups", true),
 +            picker("Углы в sin, cos, tan", "calc.angle", ["Градусы", "Радианы"]),
 +            picker("Валюта по умолчанию", "calc.currency", ["Авто", "RUB", "USD", "EUR", "GBP", "CNY", "KZT", "UAH"]),
 +            picker("Система мер", "calc.system", ["Авто", "Метрическая", "Британская"])
 +        ], "Режим «Авто» использует регион устройства. Для конвертации валют загружается таблица курсов. Текст сообщения остаётся на устройстве.")
-+        let help = [
-+            ("Арифметика и функции", "Скобки, степени, функции, системы счисления", "(120 + 80) / 4 = 50\n√144 + 2^3 = 20\nmax(12, 40, 7) = 40\nsin(30) = 0,5\nhex(255) = 0xFF\ndec(ff, 16) = 255\n0xff + 1 = 256"),
-+            ("Проценты и сокращения", "Скидки, наценки, тысячи и миллионы", "2300 - 15% = 1 955\n12% от 1200 = 144\n300к / 12 = 25 000"),
-+            ("Валюты", "Пересчёт по справочным курсам", "100€ =\n100 долларов в евро =\n5к ₽ в $ ="),
-+            ("Единицы измерения", "Длина, вес, температура, скорость, время", "72°F = 22,22 °C\n10 миль = 16,09 км\n5 кг в фунтах = 11,02 lb\n100 км/ч в mph = 62,14 mph\n90 мин = 1 ч 30 мин"),
-+            ("Часовые пояса", "Города, сокращения и смещения UTC", "18:00 utc =\n12:00 в токио =\nсейчас в нью-йорке =")
++        let help: [(String, String, String, String, String, [String])] = [
++            ("Арифметика и функции", "Скобки, степени, функции, системы счисления", "calc.math", "plus.forwardslash.minus", "Аргументы отделяются точкой с запятой или запятой с пробелом. Доступны round, min, max, abs, sqrt, log, ln, sin, cos, tan, pi и e. Для перевода между системами счисления используйте bin, oct, hex и dec.", ["(120 + 80) / 4", "√144 + 2^3", "max(12, 40, 7)", "sin(30)", "hex(255)", "dec(ff, 16)", "0xff + 1"]),
++            ("Проценты и сокращения", "Скидки, наценки, тысячи и миллионы", "calc.math", "percent", "После плюса и минуса процент считается от числа слева. «к» означает тысячу, «кк» — миллион. Можно писать «тыс» и «млн».", ["2300 - 15%", "12% от 1200", "300к / 12"]),
++            ("Валюты", "Деньги, криптовалюты и звёзды Telegram", "calc.money", "dollarsign.circle", "Без «в» сумма переводится в выбранную валюту. Для звёзд нужен курс из настроек сервера Telegram. Прочерк означает, что пересчёт недоступен.", ["100€", "500 звёзд", "100 долларов в евро", "5к ₽ в $", "50$ в GRAM"]),
++            ("Единицы измерения", "Длина, вес, температура, скорость, время", "calc.units", "ruler", "Укажите единицу после «в» или оставьте автоматический выбор. Длительность разбивается на дни, часы, минуты и секунды.", ["72°F", "10 миль", "5 кг в фунтах", "100 км/ч в mph", "90 мин", "2 ч + 45 мин"]),
++            ("Часовые пояса", "Города, сокращения и смещения UTC", "calc.time", "globe", "Без «в» время переводится в ваш часовой пояс. Для обратного перевода добавьте «в» перед городом.", ["18:00 utc", "12:00 в токио", "сейчас в нью-йорке", "18:00 UTC+05:30"])
 +        ]
++        let rate = (context.currentAppConfiguration.with({ $0 }).data?["stars_usd_sell_rate_x1000"] as? NSNumber)?.doubleValue
 +        var rows: [UIView] = []
-+        for (title, hint, examples) in help {
-+            rows.append(row(title, expanded.contains(title) ? "⌃" : "⌄", note: hint) { $0.expand(title) })
-+            if expanded.contains(title) {
-+                let box = stack()
-+                inset(box, 14)
-+                let code = label(examples, 14)
-+                code.font = .monospacedSystemFont(ofSize: 14, weight: .regular)
-+                box.addArrangedSubview(code)
++        for (name, hint, key, icon, note, examples) in help {
++            let active = enabled && flag(key, key != "calc.time")
++            let open = expanded.contains(name)
++            rows.append(row(name, open ? "⌃" : "⌄", icon: icon, note: (active ? "" : "Выключено · ") + hint) { $0.expand(name) })
++            if open {
++                let box = stack(.vertical, 8)
++                box.alignment = .leading
++                inset(box, 12)
++                box.addArrangedSubview(label(note, 13, .secondaryLabel))
++                for example in examples {
++                    let result = active ? ChatModsCalculation.result(example, starsSellRate: rate) : nil
++                    let chip = stack()
++                    inset(chip, 4, 8)
++                    chip.backgroundColor = .tertiarySystemFill
++                    chip.layer.cornerRadius = 6
++                    let code = label("", 13)
++                    let text = NSMutableAttributedString(string: example + " =", attributes: [.foregroundColor: UIColor.label])
++                    text.append(NSAttributedString(string: " " + (result ?? "—"), attributes: [.foregroundColor: UIColor.secondaryLabel]))
++                    code.attributedText = text
++                    code.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
++                    chip.addArrangedSubview(code)
++                    box.addArrangedSubview(chip)
++                }
 +                rows.append(box)
 +            }
 +        }
 +        section("Возможности", rows)
 +    }
 +
++    private var widgetRows: [UIView] = []
++    private var dragTarget: Int?
++
++    @objc private func dragWidget(_ gesture: UIPanGestureRecognizer) {
++        guard let handle = gesture.view, widgetRows.indices.contains(handle.tag) else { return }
++        let source = handle.tag
++        let view = widgetRows[source]
++        switch gesture.state {
++        case .began, .changed:
++            let y = gesture.location(in: content).y
++            let target = widgetRows.indices.min {
++                abs(widgetRows[$0].convert(widgetRows[$0].bounds, to: content).midY - y) <
++                    abs(widgetRows[$1].convert(widgetRows[$1].bounds, to: content).midY - y)
++            }
++            if dragTarget != target {
++                for (i, row) in widgetRows.enumerated() {
++                    row.backgroundColor = i == target ? modsBlue.withAlphaComponent(0.13) : .clear
++                }
++                dragTarget = target
++            }
++            view.alpha = 0.55
++        default:
++            view.alpha = 1
++            widgetRows.forEach { $0.backgroundColor = .clear }
++            defer { dragTarget = nil }
++            var list = ChatModsPills.active
++            guard gesture.state == .ended, let target = dragTarget, target != source,
++                  list.indices.contains(source), list.indices.contains(target) else { return }
++            let key = list.remove(at: source)
++            list.insert(key, at: target)
++            ChatModsPills.update(list)
++            rebuild()
++        }
++    }
++
++    private func widgetEditor(_ key: String? = nil, weather: Bool = false) {
++        let custom = ChatModsPills.custom
++        let title = weather ? "Погода" : (key ?? "Создать виджет")
++        let detail = weather ? "Введите город. Open-Meteo получит название города и координаты первого совпадения. Геолокация телефона не используется." : "Впишите текст и подставьте значения из списка.\n{time}  {date}  {disk}  {weather}\n{USD}  {EUR}  {BTC}  {GRAM}"
++        let alert = UIAlertController(title: title, message: detail, preferredStyle: .alert)
++        if !weather && key == nil {
++            alert.addTextField { field in
++                field.placeholder = "Название"
++                field.autocorrectionType = .no
++            }
++        }
++        alert.addTextField { field in
++            field.placeholder = weather ? "Город" : "Шаблон"
++            field.text = weather ? ChatModsPills.city : (key.flatMap { custom[$0] } ?? "🕒 {time}")
++            field.autocorrectionType = .no
++            field.autocapitalizationType = .none
++        }
++        let submit = UIAlertAction(title: "Сохранить", style: .default) { [weak self, weak alert] _ in
++            guard let self, let fields = alert?.textFields, let value = fields.last?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return }
++            if weather {
++                ChatModsPills.setCity(String(value.prefix(80)))
++            } else {
++                guard let name = key ?? fields.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines),
++                      !name.isEmpty, name.count <= 30, value.count <= 80,
++                      key != nil || !ChatModsPills.all.contains(name) else {
++                    self.choose("Укажите уникальное название до 30 символов и шаблон до 80 символов.", [])
++                    return
++                }
++                ChatModsPills.edit(name, template: value)
++            }
++            self.rebuild()
++        }
++        alert.addAction(submit)
++        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
++        var presenter = self.view.window?.rootViewController
++        while let child = presenter?.presentedViewController { presenter = child }
++        presenter?.present(alert, animated: true)
++    }
++
++    private func widgetIcon(_ name: String) -> UIView {
++        let descriptor: (String, UIColor)
++        switch name {
++        case "Погода": descriptor = ("cloud.fill", modsBlue)
++        case "GRAM": descriptor = ("diamond.fill", .systemBlue)
++        case "BTC": descriptor = ("bitcoinsign", .systemOrange)
++        case "USD": descriptor = ("dollarsign", .systemGreen)
++        case "EUR": descriptor = ("eurosign", .systemTeal)
++        case "Использование памяти": descriptor = ("chart.pie.fill", .systemIndigo)
++        case "Дата": descriptor = ("calendar", .systemRed)
++        case "Время": descriptor = ("clock", .systemBlue)
++        default: descriptor = ("rectangle.stack.fill", .systemPurple)
++        }
++        let icon = UIImageView(image: UIImage(systemName: descriptor.0, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)))
++        icon.tintColor = .white
++        icon.contentMode = .center
++        icon.backgroundColor = descriptor.1
++        icon.clipsToBounds = true
++        icon.layer.cornerRadius = 9
++        icon.widthAnchor.constraint(equalToConstant: 30).isActive = true
++        icon.heightAnchor.constraint(equalToConstant: 30).isActive = true
++        return icon
++    }
++
++    private func widgetRow(_ name: String, _ index: Int?, _ tap: @escaping (ModsScreen) -> Void) -> UIView {
++        let line = stack(.horizontal)
++        inset(line, 0, 16)
++        line.addArrangedSubview(widgetIcon(name))
++        let custom = ChatModsPills.custom[name]
++        let hint = name == "Погода" ? ChatModsPills.city : (custom ?? "")
++        line.addArrangedSubview(row(name, note: hint, tap: tap))
++        if let index {
++            let handle = UIImageView(image: UIImage(systemName: "line.3.horizontal"))
++            handle.tintColor = .tertiaryLabel
++            handle.contentMode = .center
++            handle.tag = index
++            handle.isUserInteractionEnabled = true
++            handle.widthAnchor.constraint(equalToConstant: 44).isActive = true
++            handle.heightAnchor.constraint(equalToConstant: 44).isActive = true
++            let pan = UIPanGestureRecognizer(target: self, action: #selector(self.dragWidget(_:)))
++            handle.addGestureRecognizer(pan)
++            scroll.panGestureRecognizer.require(toFail: pan)
++            line.addArrangedSubview(handle)
++        } else {
++            let button = UIButton(type: .system)
++            button.setImage(UIImage(systemName: "plus.circle"), for: .normal)
++            button.accessibilityLabel = "Добавить " + name
++            button.addAction(UIAction { [weak self] _ in if let self { tap(self) } }, for: .touchUpInside)
++            button.widthAnchor.constraint(equalToConstant: 44).isActive = true
++            button.heightAnchor.constraint(equalToConstant: 44).isActive = true
++            line.addArrangedSubview(button)
++        }
++        return line
++    }
++
 +    private func pills() {
 +        section("Настройки", [pref("Бесконечная прокрутка", "pills.loop", true)])
-+        let widgets = ["Время", "Дата", "Использование памяти", "USD", "EUR"]
-+        let active = (defaults.stringArray(forKey: "ChatMods.pills") ?? []).filter { widgets.contains($0) }
-+        var rows = [UIView]()
++        let active = ChatModsPills.active
++        widgetRows.removeAll()
 +        for (index, name) in active.enumerated() {
-+            rows.append(row(name, "•••", icon: "circle.fill") { screen in
++            widgetRows.append(widgetRow(name, index) { screen in
 +                var choices = [TextAlertAction]()
++                if name == "Погода" || ChatModsPills.custom[name] != nil {
++                    choices.append(TextAlertAction(type: .genericAction, title: name == "Погода" ? "Изменить город" : "Изменить шаблон", action: { [weak screen] in
++                        screen?.widgetEditor(name, weather: name == "Погода")
++                    }))
++                }
 +                for delta in [-1, 1] where active.indices.contains(index + delta) {
 +                    choices.append(TextAlertAction(type: .genericAction, title: delta < 0 ? "Переместить выше" : "Переместить ниже", action: { [weak screen] in
 +                        var list = active
 +                        list.swapAt(index, index + delta)
-+                        save("pills", list)
++                        ChatModsPills.update(list)
 +                        screen?.rebuild()
 +                    }))
 +                }
 +                choices.append(TextAlertAction(type: .genericAction, title: "Скрыть", action: { [weak screen] in
-+                    save("pills", active.filter { $0 != name })
++                    ChatModsPills.update(active.filter { $0 != name })
 +                    screen?.rebuild()
 +                }))
++                if ChatModsPills.custom[name] != nil {
++                    choices.append(TextAlertAction(type: .genericAction, title: "Удалить виджет", action: { [weak screen] in
++                        screen?.choose("Удалить виджет «" + name + "»?", [TextAlertAction(type: .genericAction, title: "Удалить", action: { [weak screen] in
++                            ChatModsPills.edit(name, template: nil)
++                            screen?.rebuild()
++                        })])
++                    }))
++                }
 +                screen.choose(name, choices)
 +            })
 +        }
-+        if rows.isEmpty { rows.append(row("Нет активных виджетов")) }
-+        section("Активные виджеты", rows, "Нажмите на виджет, чтобы переместить или скрыть его. Для показа нужна открытая строка поиска.")
-+        let hidden = widgets.filter { !active.contains($0) }
++        let create = row("Создать виджет", icon: "plus.circle.fill") { $0.widgetEditor() }
++        section("Активные виджеты", [create] + widgetRows, "Нажмите на виджет, чтобы настроить или скрыть его. Перетащите за маркер справа, чтобы изменить порядок. Виджеты видны в развёрнутой строке поиска.")
++        let hidden = ChatModsPills.all.filter { !active.contains($0) }
 +        if !hidden.isEmpty {
 +            section("Скрытые виджеты", hidden.map { name in
-+                row(name, icon: "plus.circle.fill") { screen in
-+                    save("pills", active + [name])
++                widgetRow(name, nil) { screen in
++                    if name == "Погода" && ChatModsPills.city.isEmpty { screen.widgetEditor(weather: true); return }
++                    ChatModsPills.update(active + [name])
 +                    screen.rebuild()
 +                }
 +            })
++        }
++        if !ChatModsPills.city.isEmpty {
++            section("Погода", [row("Город", ChatModsPills.city) { $0.widgetEditor(weather: true) },
++                row("Удалить город") { screen in
++                    ChatModsPills.update(active.filter { $0 != "Погода" })
++                    ChatModsPills.setCity("")
++                    screen.rebuild()
++                }], "Данные Open-Meteo.com · CC BY 4.0. Обновляются раз в 30 минут при показе виджета.")
 +        }
 +    }
 +}
@@ -3637,6 +4353,93 @@ index fb94ff06..025269ea 100644
      public static let language = renderSettingsIcon(name: "Item List/Icons/Language", backgroundColors: [colorPurple])
      public static let powerSaving = renderSettingsIcon(name: "Item List/Icons/PowerSaving", backgroundColors: [colorOrange])
      public static let business = renderSettingsIcon(name: "Item List/Icons/Business", backgroundColors: [UIColor(rgb: 0xA95CE3), UIColor(rgb: 0xF16B80)])
+diff --git a/submodules/TelegramUI/Components/Chat/ChatChannelSubscriberInputPanelNode/Sources/ChatChannelSubscriberInputPanelNode.swift b/submodules/TelegramUI/Components/Chat/ChatChannelSubscriberInputPanelNode/Sources/ChatChannelSubscriberInputPanelNode.swift
+index 38746772..f9ba6b87 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatChannelSubscriberInputPanelNode/Sources/ChatChannelSubscriberInputPanelNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatChannelSubscriberInputPanelNode/Sources/ChatChannelSubscriberInputPanelNode.swift
+@@ -224,6 +224,9 @@ public final class ChatChannelSubscriberInputPanelNode: ChatInputPanelNode {
+     
+     private var action: SubscriberAction?
+     
++    private let modsDiscussion = MetaDisposable()
++    private var modsSourceChannel: EnginePeer.Id?
++    private var modsDiscussionId: EnginePeer.Id?
+     private let actionDisposable = MetaDisposable()
+     private let badgeDisposable = MetaDisposable()
+     private var isJoining: Bool = false
+@@ -280,6 +283,7 @@ public final class ChatChannelSubscriberInputPanelNode: ChatInputPanelNode {
+         // The chat closed or the bar was replaced during the Undo window: the leave goes now, and its toast with it.
+         self.pendingRemoval?.commit()
+         self.barToast?.dismiss()
++        self.modsDiscussion.dispose()
+         self.actionDisposable.dispose()
+         self.newsActionDisposable.dispose()
+         self.badgeDisposable.dispose()
+@@ -902,7 +906,7 @@ public final class ChatChannelSubscriberInputPanelNode: ChatInputPanelNode {
+             centerAction = (title, isAccent)
+         }
+         
+-        let islandContent: NewsChannelIslandView.Content?
++        var islandContent: NewsChannelIslandView.Content?
+         switch self.action {
+         case .addToNews:
+             islandContent = .addToNews
+@@ -914,6 +918,42 @@ public final class ChatChannelSubscriberInputPanelNode: ChatInputPanelNode {
+             islandContent = nil
+         }
+         
++        // Customize only the normal notification action of a joined broadcast.
++        // Leave join requests, moderation, pinned messages and pending news actions alone.
++        var discussion: EnginePeer.Id?
++        let mode = UserDefaults.standard.object(forKey: "ChatMods.channelButton") as? Int ?? 1
++        if let channel = interfaceState.renderedPeer?.peer as? TelegramChannel,
++           case let .broadcast(info) = channel.info, channel.participationStatus == .member {
++            switch self.action {
++            case .muteNotifications, .unmuteNotifications, .addedToChats:
++                if mode == 0 {
++                    centerAction = nil
++                    islandContent = nil
++                } else if mode == 2, info.flags.contains(.hasDiscussionGroup), let context = self.context {
++                    if self.modsSourceChannel != channel.id {
++                        self.modsSourceChannel = channel.id
++                        self.modsDiscussionId = nil
++                        self.modsDiscussion.set((context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.LinkedDiscussionPeerId(id: channel.id))
++                        |> deliverOnMainQueue).startStrict(next: { [weak self] value in
++                            guard let self, self.modsSourceChannel == channel.id else { return }
++                            var linked: EnginePeer.Id?
++                            if case let .known(id) = value { linked = id }
++                            if self.modsDiscussionId != linked {
++                                self.modsDiscussionId = linked
++                                DispatchQueue.main.async { [weak self] in self?.relayoutPanel() }
++                            }
++                        }))
++                    }
++                    if let id = self.modsDiscussionId {
++                        discussion = id
++                        centerAction = ("Обсудить", false)
++                        islandContent = nil
++                    }
++                }
++            default: break
++            }
++        }
++        let linkedGroup = discussion
+         var displayGift = false
+         var displaySuggestPost = false
+         var displayHelp = false
+@@ -969,7 +1009,11 @@ public final class ChatChannelSubscriberInputPanelNode: ChatInputPanelNode {
+         if let centerAction, islandContent == nil {
+             let centerItems: [GlassControlGroupComponent.Item] = [
+                 GlassControlGroupComponent.Item(id: 0, content: .text(centerAction.title), action: { [weak self] in
+-                    self?.buttonPressed()
++                    if let linkedGroup {
++                        self?.interfaceInteraction?.navigateToChat(linkedGroup)
++                    } else {
++                        self?.buttonPressed()
++                    }
+                 })
+             ]
+             centerPanelItem = GlassControlPanelComponent.Item(
 diff --git a/submodules/TelegramUI/Components/Chat/ChatEmptyNode/BUILD b/submodules/TelegramUI/Components/Chat/ChatEmptyNode/BUILD
 index cb03992e..56ce0808 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatEmptyNode/BUILD
@@ -4522,7 +5325,7 @@ index 846c1f22..6b312d67 100644
                      if drawsTail && !showsPill {
                          if case .Tail = corners.bottomLeft {
 diff --git a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
-index 22e73b77..f2d8ac45 100644
+index 22e73b77..188822ff 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
 +++ b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
 @@ -586,6 +586,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
@@ -4581,7 +5384,7 @@ index 22e73b77..f2d8ac45 100644
              let threeLineHeight = self.threeLineFieldHeight(forWidth: baseWidth, node: node, metrics: metrics, bottomInset: bottomInset, textFieldInsets: textFieldInsets)
              if textInputHeight >= threeLineHeight - 0.5 {
                  isAIButtonVisible = true
-@@ -4807,6 +4813,70 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -4807,6 +4813,71 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
          parentController.present(tooltipController, in: .current)
      }
      
@@ -4599,8 +5402,9 @@ index 22e73b77..f2d8ac45 100644
 +        self.modsPendingResult = nil
 +        let text = state.content.plainText
 +        guard text.hasSuffix("="), state.selectionRange.isEmpty, state.selectionRange.lowerBound == text.utf16.count,
-+              let line = text.split(separator: "\n").last, line.utf8.count <= 512,
-+              let result = ChatModsCalculation.result(String(line.dropLast())) else { return }
++              let line = text.split(separator: "\n").last, line.utf8.count <= 512 else { return }
++        let rate = (self.context?.currentAppConfiguration.with({ $0 }).data?["stars_usd_sell_rate_x1000"] as? NSNumber)?.doubleValue
++        guard let result = ChatModsCalculation.result(String(line.dropLast()), starsSellRate: rate) else { return }
 +        self.modsPendingResult = (text, result)
 +        DispatchQueue.main.async { [weak self] in
 +            guard let self, self.modsPendingResult?.source == text, self.inputTextState.content.plainText == text,
@@ -4652,7 +5456,7 @@ index 22e73b77..f2d8ac45 100644
      public func chatInputTextNodeDidUpdateText() {
          if self.ignoreChatInputTextNodeDidUpdateText {
              return
-@@ -4819,7 +4889,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -4819,7 +4890,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
              // overlays) now; the panel hands it the current theme/energy inputs and then reads interface state back.
              richTextInputNode.decorateAfterTextChange(context: context, baseFontSize: baseFontSize, textColor: presentationInterfaceState.theme.chat.inputPanel.inputTextColor, primaryTextColor: presentationInterfaceState.theme.chat.inputPanel.primaryTextColor, accentTextColor: presentationInterfaceState.theme.chat.inputPanel.panelControlAccentColor, spoilersRevealed: richTextInputNode.spoilersRevealed, fullTranslucency: fullTranslucency, availableEmojis: (self.context?.animatedEmojiStickersValue.keys).flatMap(Set.init) ?? Set(), emojiViewProvider: self.emojiViewProvider)
  
@@ -4661,7 +5465,7 @@ index 22e73b77..f2d8ac45 100644
              
              self.interfaceInteraction?.updateTextInputStateAndMode({ _, inputMode in return (inputTextState, inputMode) })
              self.interfaceInteraction?.updateInputLanguage({ _ in return self.richTextInputNode?.primaryLanguage })
-@@ -5717,6 +5787,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -5717,6 +5788,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
      }
      
      public func chatInputTextNodeDidChangeSelection(dueToEditing: Bool) {
@@ -4672,7 +5476,7 @@ index 22e73b77..f2d8ac45 100644
          if !dueToEditing && !self.updatingInputState {
              let inputTextState = self.inputTextState
              self.interfaceInteraction?.updateTextInputStateAndMode({ _, inputMode in return (inputTextState, inputMode) })
-@@ -5774,6 +5848,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -5774,6 +5849,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
      
      public var skipPresentationInterfaceStateUpdate = false
      public func chatInputTextNodeDidFinishEditing() {
@@ -5003,6 +5807,27 @@ index 939dbdb9..54d3c70d 100644
          let defaultTitle: String
          switch location {
          case let .chatList(groupId):
+diff --git a/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2PageView.swift b/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2PageView.swift
+index 497effc9..5e4c6686 100644
+--- a/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2PageView.swift
++++ b/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2PageView.swift
+@@ -234,6 +234,16 @@ final class ChatListV2PageView: UIView {
+ 
+     /// `ChatListNode.revealScrollHiddenItem`: the overscroll reveals the hidden row, with a medium haptic.
+     func revealScrollHiddenItem() {
++        let host = self.data.interactionHost
++        if UserDefaults.standard.bool(forKey: "ChatMods.archiveOnPull"), !host.currentState.editing,
++           let select = host.groupSelected, self.loadedRows().contains(where: { row in
++               if case let .GroupReferenceEntry(group) = row.entry { return group.groupId == .archive }
++               return false
++           }) {
++            // Navigation must happen after the list finishes its current layout pass.
++            DispatchQueue.main.async { select(.archive) }
++            return
++        }
+         guard self.hasItemsToBeRevealed() else {
+             return
+         }
 diff --git a/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2Screen.swift b/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2Screen.swift
 index 2166c081..1da3fcf5 100644
 --- a/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2Screen.swift
@@ -5161,7 +5986,7 @@ index 4f07a69c..b9b01780 100644
          "//submodules/AccountContext",
          "//submodules/TelegramCore",
 diff --git a/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListNavigationBar.swift b/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListNavigationBar.swift
-index e8c7db4f..1212264b 100644
+index e8c7db4f..f2d4384d 100644
 --- a/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListNavigationBar.swift
 +++ b/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListNavigationBar.swift
 @@ -4,6 +4,7 @@ import Display
@@ -5209,7 +6034,7 @@ index e8c7db4f..1212264b 100644
          if lhs.hasOwnGlassContainer != rhs.hasOwnGlassContainer {
              return false
          }
-@@ -251,6 +261,90 @@ public final class ChatListNavigationBar: Component {
+@@ -251,6 +261,89 @@ public final class ChatListNavigationBar: Component {
  
      public final class View: UIView {
          private let edgeEffectView: EdgeEffectView
@@ -5231,28 +6056,17 @@ index e8c7db4f..1212264b 100644
 +        @objc private func modsRenderPill() {
 +            guard let pill = self.modsPill, self.modsValues.indices.contains(self.modsIndex) else { return }
 +            let key = self.modsValues[self.modsIndex]
-+            let text: String
-+            switch key {
-+            case "Дата": text = DateFormatter.localizedString(from: Date(), dateStyle: .short, timeStyle: .none)
-+            case "Время": text = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .short)
-+            case "Использование памяти":
-+                let info = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory())
-+                if let free = info?[.systemFreeSize] as? NSNumber, let total = info?[.systemSize] as? NSNumber, total.doubleValue > 0 {
-+                    text = String(format: "Диск %.0f%%", 100 * (1 - free.doubleValue / total.doubleValue))
-+                } else { text = "Диск —" }
-+            case "USD", "EUR":
-+                if let rate = ChatModsCalculation.convert(1, key, "RUB") {
-+                    text = key + String(format: " %.2f ₽", rate)
-+                } else { text = key + " …" }
-+            default: text = key
-+            }
++            let text = ChatModsPills.render(key)
 +            pill.setTitle(text, for: .normal)
 +            pill.accessibilityLabel = key + ", " + text
 +        }
 +
 +        private func modsUpdatePill(in node: NavigationBarSearchContentNode, frame: CGRect, show: Bool) {
-+            let values = show ? UserDefaults.standard.stringArray(forKey: "ChatMods.pills") ?? [] : []
++            let values = show ? ChatModsPills.active : []
 +            if values.isEmpty {
++                if self.modsPill != nil {
++                    NotificationCenter.default.removeObserver(self, name: Notification.Name("ChatMods.rates"), object: nil)
++                }
 +                self.modsPill?.removeFromSuperview()
 +                self.modsPill = nil
 +                self.modsRefresh?.invalidate()
@@ -5276,6 +6090,7 @@ index e8c7db4f..1212264b 100644
 +                next.direction = .left
 +                button.addGestureRecognizer(next)
 +                self.modsPill = button
++                NotificationCenter.default.addObserver(self, selector: #selector(self.modsRenderPill), name: Notification.Name("ChatMods.rates"), object: nil)
 +                self.modsRefresh = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] timer in
 +                    guard let self else { timer.invalidate(); return }
 +                    if self.window != nil { self.modsRenderPill() }
@@ -5290,6 +6105,15 @@ index e8c7db4f..1212264b 100644
 +            }
 +        }
 +
++        @objc private func modsReloadPill() {
++            let previous = self.modsValues.indices.contains(self.modsIndex) ? self.modsValues[self.modsIndex] : nil
++            self.modsValues = ChatModsPills.active
++            self.modsIndex = previous.flatMap { self.modsValues.firstIndex(of: $0) } ?? 0
++            self.modsPill?.isHidden = self.modsValues.isEmpty
++            self.modsRenderPill()
++            self.state?.updated(transition: .immediate)
++        }
++
 +        @objc private func modsBack() {
 +            if self.modsIndex > 0 { self.modsIndex -= 1 }
 +            else if UserDefaults.standard.object(forKey: "ChatMods.pills.loop") as? Bool != false {
@@ -5300,6 +6124,14 @@ index e8c7db4f..1212264b 100644
  
          // Layout remains in navigation bar coordinates when this view is hosted externally.
          public var edgeEffectBackgroundView: UIView {
+@@ -342,6 +435,7 @@ public final class ChatListNavigationBar: Component {
+             self.bottomContentsContainer.layer.anchorPoint = CGPoint()
+             
+             super.init(frame: frame)
++            NotificationCenter.default.addObserver(self, selector: #selector(self.modsReloadPill), name: ChatModsPills.updated, object: nil)
+             
+             self.addSubview(self.contentView)
+             self.contentView.addSubview(self.edgeEffectView)
 @@ -648,6 +742,10 @@ public final class ChatListNavigationBar: Component {
                  if let activeSearch = component.activeSearch, !activeSearch.isExternal {
                      searchRightInset += component.trailingButtonsInset
@@ -5448,6 +6280,43 @@ index 3d9e915c..d1101efe 100644
  }
  
  public func chatMediaSendPersistHighQualityPhoto(_ value: Bool, defaults: UserDefaults = .standard) {
+diff --git a/submodules/TelegramUI/Components/ChatTitleView/Sources/ChatTitleView.swift b/submodules/TelegramUI/Components/ChatTitleView/Sources/ChatTitleView.swift
+index 00c3c2f9..4b0599f3 100644
+--- a/submodules/TelegramUI/Components/ChatTitleView/Sources/ChatTitleView.swift
++++ b/submodules/TelegramUI/Components/ChatTitleView/Sources/ChatTitleView.swift
+@@ -1089,7 +1089,8 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
+         }
+         
+         let activitySize = self.activityNode.updateLayout(CGSize(width: size.width - titleSideInset * 2.0, height: size.height), alignment: .center)
+-        let titleInfoSpacing: CGFloat = 0.0
++        let material = UserDefaults.standard.bool(forKey: "ChatMods.md.title")
++        let titleInfoSpacing: CGFloat = material ? 2 : 0
+         
+         var activityFrame = CGRect()
+         
+@@ -1109,11 +1110,12 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
+             
+             titleFrame = CGRect(origin: CGPoint(x: contentX + floor((contentWidth - titleSize.width) / 2.0), y: floor((size.height - combinedHeight) / 2.0)), size: titleSize)
+             
++            if material { titleFrame.origin.x = contentX }
+             titleFrame.origin.x = max(titleFrame.origin.x, leftIconWidth)
+             titleTransition.updateFrameAdditive(view: self.titleContainerView, frame: titleFrame)
+             titleTransition.updateFrameAdditive(node: self.titleTextNode, frame: CGRect(origin: CGPoint(), size: titleFrame.size))
+             
+-            activityFrame = CGRect(origin: CGPoint(x: titleFrame.minX + floor((titleFrame.width - activitySize.width) / 2.0), y: floor((size.height - combinedHeight) / 2.0) + titleSize.height + titleInfoSpacing), size: activitySize)
++            activityFrame = CGRect(origin: CGPoint(x: material ? contentX : titleFrame.minX + floor((titleFrame.width - activitySize.width) / 2.0), y: floor((size.height - combinedHeight) / 2.0) + titleSize.height + titleInfoSpacing), size: activitySize)
+             titleTransition.updateFrameAdditiveToCenter(node: self.activityNode, frame: activityFrame.offsetBy(dx: activitySize.width * 0.5, dy: 0.0))
+         }
+         
+@@ -1149,7 +1151,7 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
+         backgroundFrame = backgroundFrame.insetBy(dx: -12.0, dy: 0.0)
+         let componentTransition = ComponentTransition(transition)
+         componentTransition.setFrame(view: self.backgroundView, frame: backgroundFrame)
+-        self.backgroundView.update(size: backgroundFrame.size, cornerRadius: backgroundFrame.height * 0.5, isDark: self.theme.overallDarkAppearance, tintColor: .init(kind: .panel), isInteractive: false, transition: componentTransition)
++        self.backgroundView.update(size: backgroundFrame.size, cornerRadius: material ? 14.0 : backgroundFrame.height * 0.5, isDark: self.theme.overallDarkAppearance, tintColor: .init(kind: .panel), isInteractive: false, transition: componentTransition)
+         
+         return availableSize
+     }
 diff --git a/submodules/TelegramUI/Components/HorizontalTabsComponent/Sources/HorizontalTabsComponent.swift b/submodules/TelegramUI/Components/HorizontalTabsComponent/Sources/HorizontalTabsComponent.swift
 index befddbbd..da5771a1 100644
 --- a/submodules/TelegramUI/Components/HorizontalTabsComponent/Sources/HorizontalTabsComponent.swift
@@ -5654,6 +6523,21 @@ index b363c134..33c6fc18 100644
          public let action: (UIView) -> Void
          public let contextAction: ((UIView, ContextGesture?) -> Void)?
          /// VoiceOver value: a state the button shows only as its icon (the chat list's proxy shield).
+diff --git a/submodules/TelegramUI/Components/News/NewsFeedSupport/Sources/NewsPostRowLayout.swift b/submodules/TelegramUI/Components/News/NewsFeedSupport/Sources/NewsPostRowLayout.swift
+index 31c41dec..b68e065f 100644
+--- a/submodules/TelegramUI/Components/News/NewsFeedSupport/Sources/NewsPostRowLayout.swift
++++ b/submodules/TelegramUI/Components/News/NewsFeedSupport/Sources/NewsPostRowLayout.swift
+@@ -4,7 +4,9 @@ import CoreGraphics
+ /// A post row's measures (Feed2 FeedRow.swift:379-460, Appearance.swift:41-101). Fonts and line spacing are the
+ /// app's own; only the geometry follows the mockup.
+ public enum NewsPostRowMetrics {
+-    public static let sideInset: CGFloat = 16.0
++    public static var sideInset: CGFloat {
++        return UserDefaults.standard.bool(forKey: "ChatMods.wideFeed") ? 6.0 : 16.0
++    }
+     public static let topInset: CGFloat = 8.0
+     public static let headerHeight: CGFloat = 22.0
+     public static let headerSpacing: CGFloat = 4.0
 diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoData/Sources/PeerInfoData.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoData/Sources/PeerInfoData.swift
 index 31b6b81c..9083cc90 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoData/Sources/PeerInfoData.swift
@@ -5695,6 +6579,59 @@ index 31b6b81c..9083cc90 100644
                              var isHiddenStatus = false
                              switch presence.status {
                              case .recently(let isHidden), .lastWeek(let isHidden), .lastMonth(let isHidden):
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoPanes/Sources/PeerInfoPaneContainerNode.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoPanes/Sources/PeerInfoPaneContainerNode.swift
+index 0abed92a..d4fff537 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoPanes/Sources/PeerInfoPaneContainerNode.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoPanes/Sources/PeerInfoPaneContainerNode.swift
+@@ -1060,7 +1060,19 @@ public final class PeerInfoPaneContainerNode: ASDisplayNode, ASGestureRecognizer
+         let previousCurrentPaneKey = self.currentPaneKey
+         var updateCurrentPaneStatus = false
+         
+-        if let previousAvailablePanes, !previousAvailablePanes.contains(.stories), availablePanes.contains(.stories), peerInfoSelectsAppearingStories(self.storiesAppearing, userSwitchedTabs: self.userSwitchedTabs) {
++        // Respect explicit navigation targets and a tab the user has already selected.
++        var preferredPane: PeerInfoPaneKey?
++        if self.initialPaneKey == nil, !self.isMediaOnly, !self.userSwitchedTabs {
++            switch UserDefaults.standard.integer(forKey: "ChatMods.profileTab") {
++            case 1: preferredPane = .media
++            case 2: preferredPane = .groupsInCommon
++            default: break
++            }
++            if let key = preferredPane, !availablePanes.contains(key) { preferredPane = nil }
++        }
++        if let preferredPane, previousAvailablePanes?.contains(preferredPane) == false {
++            self.pendingSwitchToPaneKey = preferredPane
++        } else if preferredPane == nil, let previousAvailablePanes, !previousAvailablePanes.contains(.stories), availablePanes.contains(.stories), peerInfoSelectsAppearingStories(self.storiesAppearing, userSwitchedTabs: self.userSwitchedTabs) {
+             self.pendingSwitchToPaneKey = .stories
+         }
+         
+@@ -1084,7 +1096,7 @@ public final class PeerInfoPaneContainerNode: ASDisplayNode, ASGestureRecognizer
+                 self.pendingSwitchToPaneKey = nil
+             }
+         } else if self.currentPaneKey == nil {
+-            self.pendingSwitchToPaneKey = self.initialPaneKey ?? availablePanes.first
++            self.pendingSwitchToPaneKey = self.initialPaneKey ?? preferredPane ?? availablePanes.first
+         }
+         
+         let currentIndex: Int?
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderButtonNode.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderButtonNode.swift
+index caefcf62..126bc327 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderButtonNode.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderButtonNode.swift
+@@ -299,11 +299,12 @@ final class PeerInfoHeaderButtonNode: HighlightableButtonNode {
+         
+         transition.updateSublayerTransformScale(node: self.contentNode, scale: 1.0 * fraction + 0.001 * (1.0 - fraction))
+         
+-        transition.updateCornerRadius(layer: self.backgroundView.layer, cornerRadius: min(16.0, backgroundFrame.height * 0.5))
++        let buttonRadius = UserDefaults.standard.bool(forKey: "ChatMods.md.profile") ? backgroundFrame.height * 0.5 : min(16.0, backgroundFrame.height * 0.5)
++        transition.updateCornerRadius(layer: self.backgroundView.layer, cornerRadius: buttonRadius)
+         // The context source contains only the foreground; its backdrop is a
+         // separate shared-blur mask. Match both its rounded shape and its visible
+         // bounds, including a partially collapsed header.
+-        self.referenceNode.contextMenuSourcePath = UIBezierPath(roundedRect: backgroundFrame, cornerRadius: min(16.0, backgroundFrame.height * 0.5))
++        self.referenceNode.contextMenuSourcePath = UIBezierPath(roundedRect: backgroundFrame, cornerRadius: buttonRadius)
+         //self.backgroundNode.update(size: backgroundFrame.size, cornerRadius: min(11.0, backgroundFrame.height * 0.5), transition: transition)
+         //self.backgroundNode.updateColor(color: backgroundColor, transition: transition)
+         transition.updateFrame(node: self.iconNode, frame: CGRect(origin: CGPoint(x: floor((size.width - iconSize.width) / 2.0), y: 1.0), size: iconSize))
 diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
 index e0f1b153..4100e0e1 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
@@ -5825,6 +6762,19 @@ index 7a0012ae..0f16e61f 100644
          }
          let contextController = makeContextController(presentationData: self.environment.presentationData, source: source, items: items, gesture: gesture)
          if let passthroughTouchEvent {
+diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore+Layout.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore+Layout.swift
+index 7c29a498..bcf821a6 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore+Layout.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/PageCore/ProfilePageCore+Layout.swift
+@@ -191,7 +191,7 @@ extension ProfilePageCore {
+             bandWidth: bandWidth,
+             nameLineCount: nameLines.lines.count,
+             nameRestCenter: self.headerView.nameRestCenter,
+-            island: island,
++            island: UserDefaults.standard.object(forKey: "ChatMods.stickyAvatar") as? Bool == false ? nil : island,
+             nameWidth: ProfileHeaderView.titleWidth(snapshot, fontSize: ProfileCollapseMetrics.nameFontSize),
+             titleNameWidth: ProfileHeaderView.titleWidth(snapshot, fontSize: ProfileCollapseMetrics.titleNameFontSize),
+             statusWidth: ProfileHeaderView.statusWidth(snapshot),
 diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileInfoCardView.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileInfoCardView.swift
 index 16c0c136..507d8ab9 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileInfoCardView.swift
@@ -6053,7 +7003,7 @@ index 06ae9389..dd9e0e15 100644
          XCTAssertEqual(self.rows(f, in: .support), [.askQuestion, .faq, .features])
      }
 diff --git a/submodules/TelegramUI/Components/TabBarComponent/Sources/TabBarComponent.swift b/submodules/TelegramUI/Components/TabBarComponent/Sources/TabBarComponent.swift
-index 82ac96d6..4f86cef7 100644
+index 82ac96d6..d40494b4 100644
 --- a/submodules/TelegramUI/Components/TabBarComponent/Sources/TabBarComponent.swift
 +++ b/submodules/TelegramUI/Components/TabBarComponent/Sources/TabBarComponent.swift
 @@ -498,6 +498,7 @@ public final class TabBarComponent: Component {
@@ -6119,6 +7069,16 @@ index 82ac96d6..4f86cef7 100644
                          isSelected: true,
                          tintSelectedItem: component.tintSelectedItem,
                          isSystemLayout: isSystemLayout,
+@@ -1107,7 +1113,8 @@ public final class TabBarComponent: Component {
+                 lensSelectionFrame = CGRect(x: 0.0, y: 0.0, width: 48.0, height: 48.0)
+             }
+             
+-            self.liquidLensView.update(size: lensSize, cornerRadius: component.axis == .vertical ? lensSize.width * 0.5 : nil, selectionOrigin: lensSelectionFrame.origin, selectionSize: lensSelectionFrame.size, inset: 4.0, isDark: component.theme.overallDarkAppearance, isLifted: self.selectionGestureState != nil && component.isLiftedStateEnabled, isCollapsed: isLensCollapsed, transition: transition)
++            let materialTabs = UserDefaults.standard.bool(forKey: "ChatMods.md.tabs") && !isLensCollapsed && component.axis != .vertical
++            self.liquidLensView.update(size: lensSize, cornerRadius: component.axis == .vertical ? lensSize.width * 0.5 : (materialTabs ? 20.0 : nil), selectionOrigin: lensSelectionFrame.origin, selectionSize: lensSelectionFrame.size, inset: materialTabs ? 7.0 : 4.0, isDark: component.theme.overallDarkAppearance, isLifted: self.selectionGestureState != nil && component.isLiftedStateEnabled, isCollapsed: isLensCollapsed, transition: transition)
+ 
+             var size = tabsSize
+ 
 diff --git a/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift b/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift
 index e18edc04..51e0fc8c 100644
 --- a/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift
@@ -6312,7 +7272,7 @@ index 6444271d..743d593e 100644
              let presentationDataPromise = Promise<PresentationData>()
              let appLockContext = AppLockContextImpl(rootPath: rootPath, window: self.mainWindow!, rootController: self.window?.rootViewController, applicationBindings: applicationBindings, accountManager: accountManager, presentationDataSignal: presentationDataPromise.get(), lockIconInitialFrame: {
 diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift b/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
-index bacb57f8..3d7c14b1 100644
+index bacb57f8..2f929290 100644
 --- a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
 +++ b/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
 @@ -275,6 +275,8 @@ extension ChatControllerImpl {
@@ -6368,6 +7328,15 @@ index bacb57f8..3d7c14b1 100644
                      }
                  })
              }
+@@ -5541,7 +5569,7 @@ extension ChatControllerImpl {
+                         return EmptyDisposable
+                     }
+                     
+-                    subscriber.putNext(strongSelf.traceVisibility() && isTopmostChatController(strongSelf) && !strongSelf.context.sharedContext.mediaManager.audioSession.isOtherAudioPlaying())
++                    subscriber.putNext(UserDefaults.standard.object(forKey: "ChatMods.volumeUnmute") as? Bool != false && strongSelf.traceVisibility() && isTopmostChatController(strongSelf) && !strongSelf.context.sharedContext.mediaManager.audioSession.isOtherAudioPlaying())
+                     subscriber.putCompletion()
+                     return EmptyDisposable
+                 } |> then(.complete() |> delay(1.0, queue: Queue.mainQueue())) |> restart
 @@ -5688,6 +5716,12 @@ extension ChatControllerImpl {
                      
                      self.chatDisplayNode.dismissInput()
@@ -6568,7 +7537,7 @@ index 00000000..055290e4
 +    }
 +}
 diff --git a/submodules/TelegramUI/Sources/ChatController.swift b/submodules/TelegramUI/Sources/ChatController.swift
-index 51ea8df4..b340bf7c 100644
+index 51ea8df4..8142e0cd 100644
 --- a/submodules/TelegramUI/Sources/ChatController.swift
 +++ b/submodules/TelegramUI/Sources/ChatController.swift
 @@ -6049,6 +6049,56 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
@@ -6628,7 +7597,48 @@ index 51ea8df4..b340bf7c 100644
          controllerInteraction.feedMentionTapped = { [weak self] messageId in
              self?.chatDisplayNode.historyNode.beginFeedVisitAction(.openLink(.inApp), messageId: messageId)
          }
-@@ -6713,6 +6763,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -6103,6 +6153,40 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+                             self?.navigationButtonAction(.openChatInfo(expandAvatar: true, section: nil))
+                         })))
+                         
++                        if UserDefaults.standard.bool(forKey: "ChatMods.adminShortcuts"),
++                           let channel = peer as? TelegramChannel, !channel.isMonoForum,
++                           channel.flags.contains(.isCreator) || channel.adminRights != nil {
++                            let group: Bool
++                            if case .group = channel.info { group = !channel.flags.contains(.isGigagroup) } else { group = false }
++                            let shortcuts = [(group ? "Разрешения" : "Чёрный список", "person.crop.circle.badge.minus"),
++                                             ("Администраторы", "shield"), ("Участники", "person.2"), ("Недавние действия", "clock.arrow.circlepath")]
++                            for (index, shortcut) in shortcuts.enumerated() {
++                                items.append(.action(ContextMenuActionItem(text: shortcut.0, icon: { theme in
++                                    UIImage(systemName: shortcut.1)?.withTintColor(theme.actionSheet.primaryTextColor, renderingMode: .alwaysOriginal)
++                                }, action: { [weak self] _, finish in
++                                    finish(.dismissWithoutContent)
++                                    guard let self, let current = self.presentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramChannel,
++                                          current.id == channel.id, current.flags.contains(.isCreator) || current.adminRights != nil else { return }
++                                    let target: ViewController
++                                    switch index {
++                                    case 0:
++                                        if group {
++                                            target = channelPermissionsController(context: self.context, peerId: current.id)
++                                        } else {
++                                            target = channelBlacklistController(context: self.context, peerId: current.id)
++                                        }
++                                    case 1:
++                                        target = channelAdminsController(context: self.context, updatedPresentationData: self.updatedPresentationData, peerId: current.id)
++                                    case 2:
++                                        target = channelMembersController(context: self.context, peerId: current.id)
++                                    default:
++                                        target = self.context.sharedContext.makeChatRecentActionsController(context: self.context, peer: EnginePeer(current), adminPeerId: nil, starsState: nil)
++                                    }
++                                    self.push(target)
++                                })))
++                            }
++                        }
++
+                         if canViewStats {
+                             items.append(.action(ContextMenuActionItem(text: strongSelf.presentationData.strings.ChannelInfo_Stats, icon: { theme in
+                                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Statistics"), color: theme.actionSheet.primaryTextColor)
+@@ -6713,6 +6797,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
          }
          
          let chatTheme: Signal<ChatTheme?, NoError> = self.chatThemePromise.get()
@@ -6637,7 +7647,7 @@ index 51ea8df4..b340bf7c 100644
      
          let uploadingChatWallpaper: Signal<TelegramWallpaper?, NoError>
 diff --git a/submodules/TelegramUI/Sources/ChatControllerNode.swift b/submodules/TelegramUI/Sources/ChatControllerNode.swift
-index ea9b3ab6..fef753c8 100644
+index ea9b3ab6..18bd5806 100644
 --- a/submodules/TelegramUI/Sources/ChatControllerNode.swift
 +++ b/submodules/TelegramUI/Sources/ChatControllerNode.swift
 @@ -9,6 +9,7 @@ import SideColumnLayout
@@ -6870,8 +7880,42 @@ index ea9b3ab6..fef753c8 100644
                                      attributes.append(OutgoingContentInfoMessageAttribute(flags: [.disableLinkPreviews]))
                                  } else {
                                      attributes.append(WebpagePreviewMessageAttribute(leadingPreview: !urlPreview.positionBelowText, forceLargeMedia: urlPreview.largeMedia, isManuallyAdded: true, isSafe: false))
+@@ -6366,7 +6483,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+         self.displayVideoUnmuteTipDisposable?.dispose()
+         self.displayVideoUnmuteTipDisposable = (combineLatest(queue: Queue.mainQueue(), ApplicationSpecificNotice.getVolumeButtonToUnmute(accountManager: self.context.sharedContext.accountManager), self.historyNode.hasVisiblePlayableItemNodes, self.historyNode.isInteractivelyScrolling)
+         |> mapToSignal { notice, hasVisiblePlayableItemNodes, isInteractivelyScrolling -> Signal<Bool, NoError> in
+-            let display = !notice && hasVisiblePlayableItemNodes && !isInteractivelyScrolling
++            let display = !notice && hasVisiblePlayableItemNodes && !isInteractivelyScrolling && UserDefaults.standard.object(forKey: "ChatMods.volumeUnmute") as? Bool != false
+             if display {
+                 return .complete()
+                 |> delay(2.5, queue: Queue.mainQueue())
+diff --git a/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift b/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift
+index 59402084..92846c70 100644
+--- a/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift
++++ b/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift
+@@ -1606,7 +1606,19 @@ extension ChatControllerImpl {
+         }
+         let mediaPickerContext = controller.mediaPickerContext
+         controller.opensChatCameraWithHolder = true
+-        controller.openCamera = { [weak self] cameraView in
++        if bannedSendPhotos == nil && !isEditingMessage && !isScheduledMessages {
++            controller.modsPhotoResult = { [weak self] image in
++                guard let self, let attachment = self.attachmentController else { return }
++                attachment.dismiss(animated: true, completion: { [weak self] in
++                    self?.displayPasteMenu([.image(image)])
++                })
++            }
++        }
++        controller.openCamera = { [weak self, weak controller] cameraView in
++            if UserDefaults.standard.integer(forKey: "ChatMods.photoCamera") == 1, controller?.modsPresentCamera() == true {
++                (cameraView as? CameraHolder)?.restore()
++                return
++            }
+             guard let self else {
+                 (cameraView as? CameraHolder)?.restore()
+                 return
 diff --git a/submodules/TelegramUI/Sources/ChatHistoryEntriesForView.swift b/submodules/TelegramUI/Sources/ChatHistoryEntriesForView.swift
-index 0a9ca111..c0c91743 100644
+index 0a9ca111..effc12a0 100644
 --- a/submodules/TelegramUI/Sources/ChatHistoryEntriesForView.swift
 +++ b/submodules/TelegramUI/Sources/ChatHistoryEntriesForView.swift
 @@ -61,7 +61,20 @@ func isUndisplayedForumTopicRoot(_ message: Message, location: ChatLocation, add
@@ -6895,8 +7939,11 @@ index 0a9ca111..c0c91743 100644
      currentState: ChatHistoryEntriesForViewState,
      context: AccountContext,
      location: ChatLocation,
-@@ -171,6 +184,9 @@ func chatHistoryEntriesForView(
+@@ -169,8 +182,12 @@ func chatHistoryEntriesForView(
+     }
+     
      var count = 0
++    let useSystemEmoji = UserDefaults.standard.bool(forKey: "ChatMods.systemEmoji")
      loop: for entry in view.entries {
          var message = entry.message.withAppliedEphemeralReplacementMessage()
 +        if chatModsHidesReactions(message) {
@@ -6905,7 +7952,27 @@ index 0a9ca111..c0c91743 100644
          var isRead = entry.isRead
          
          var pinToTop = false
-@@ -925,6 +941,27 @@ func chatHistoryEntriesForView(
+@@ -253,6 +270,9 @@ func chatHistoryEntriesForView(
+         if presentationData.largeEmoji, message.media.isEmpty {
+             if messageIsEligibleForLargeCustomEmoji(EngineMessage(message)) {
+                 contentTypeHint = .animatedEmoji
++            } else if useSystemEmoji {
++                // Standard emoji stay in the text bubble. Keep custom emoji entities and dice intact.
++                contentTypeHint = .generic
+             } else if stickersEnabled && message.text.count == 1, let _ = associatedData.animatedEmojiStickers[message.text.basicEmoji.0], (message.textEntitiesAttribute?.entities.isEmpty ?? true) {
+                 contentTypeHint = .animatedEmoji
+             } else if messageIsEligibleForLargeEmoji(EngineMessage(message)) {
+@@ -509,6 +529,9 @@ func chatHistoryEntriesForView(
+                     if presentationData.largeEmoji, topMessage.media.isEmpty {
+                         if messageIsEligibleForLargeCustomEmoji(EngineMessage(topMessage)) {
+                             contentTypeHint = .animatedEmoji
++                        } else if useSystemEmoji {
++                            // Standard emoji stay in the text bubble. Keep custom emoji entities and dice intact.
++                            contentTypeHint = .generic
+                         } else if stickersEnabled && topMessage.text.count == 1, let _ = associatedData.animatedEmojiStickers[topMessage.text.basicEmoji.0] {
+                             contentTypeHint = .animatedEmoji
+                         } else if messageIsEligibleForLargeEmoji(EngineMessage(topMessage)) {
+@@ -925,6 +948,27 @@ func chatHistoryEntriesForView(
          return ([], currentState)
      }
      
@@ -7336,6 +8403,81 @@ index eb248ff0..1c9b07e9 100644
  
                                      // The widened range eats the leading "@" as well as the query.
                                      let updatedRange = NSRange(location: range.location - 1, length: range.length + 1)
+diff --git a/submodules/TelegramUI/Sources/SharedMediaPlayer.swift b/submodules/TelegramUI/Sources/SharedMediaPlayer.swift
+index fcfa7ce1..654021ae 100644
+--- a/submodules/TelegramUI/Sources/SharedMediaPlayer.swift
++++ b/submodules/TelegramUI/Sources/SharedMediaPlayer.swift
+@@ -412,6 +412,20 @@ final class SharedMediaPlayer {
+                 }
+             }
+         }
++
++        if case .voice = type {
++            self.inForegroundDisposable = (inForeground |> distinctUntilChanged |> deliverOnMainQueue).startStrict(next: { [weak self] foreground in
++                guard !foreground, let self, let item = self.playbackItem else { return }
++                let key: String
++                switch item {
++                case .audio: key = "ChatMods.pause.voice"
++                case .instantVideo: key = "ChatMods.pause.round"
++                }
++                if UserDefaults.standard.bool(forKey: key) {
++                    self.control(.playback(.pause))
++                }
++            })
++        }
+     }
+     
+     deinit {
+diff --git a/submodules/TelegramUI/Sources/StoreDownloadedMedia.swift b/submodules/TelegramUI/Sources/StoreDownloadedMedia.swift
+index 4c17d35e..ee8349c5 100644
+--- a/submodules/TelegramUI/Sources/StoreDownloadedMedia.swift
++++ b/submodules/TelegramUI/Sources/StoreDownloadedMedia.swift
+@@ -6,11 +6,10 @@ import Photos
+ import TelegramUIPreferences
+ import AccountContext
+ 
+-private func appSpecificAssetCollection() -> Signal<PHAssetCollection, NoError> {
++private func appSpecificAssetCollection(albumName: String) -> Signal<PHAssetCollection, NoError> {
+     return Signal { subscriber in
+         let fetchOption = PHFetchOptions()
+-        let albumName = "Telegram"
+-        fetchOption.predicate = NSPredicate(format: "title == '" + albumName + "'")
++        fetchOption.predicate = NSPredicate(format: "title == %@", albumName)
+         
+         let fetchResult = PHAssetCollection.fetchAssetCollections(
+             with: .album,
+@@ -225,14 +224,13 @@ private final class DownloadedMediaStoreManagerPrivateImpl {
+     private var nextId: Int32 = 1
+     private var storeContexts: [MediaId: DownloadedMediaStoreContext] = [:]
+     
+-    private let appSpecificAssetCollectionValue: Promise<PHAssetCollection>
++    private var albums: [String: Promise<PHAssetCollection>] = [:]
+     private let storeSettings = Promise<MediaAutoDownloadSettings>()
+     
+     init(queue: Queue, postbox: Postbox, accountManager: AccountManager<TelegramAccountManagerTypes>) {
+         self.queue = queue
+         self.postbox = postbox
+         
+-        self.appSpecificAssetCollectionValue = Promise(initializeOnFirstAccess: appSpecificAssetCollection())
+         self.storeSettings.set(accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.automaticMediaDownloadSettings])
+         |> map { sharedData -> MediaAutoDownloadSettings in
+             if let settings = sharedData.entries[ApplicationSpecificSharedDataKeys.automaticMediaDownloadSettings]?.get(MediaAutoDownloadSettings.self) {
+@@ -260,7 +258,14 @@ private final class DownloadedMediaStoreManagerPrivateImpl {
+         if self.storeContexts[id] == nil {
+             let context = DownloadedMediaStoreContext(queue: self.queue)
+             self.storeContexts[id] = context
+-            let appSpecificAssetCollectionValue = self.appSpecificAssetCollectionValue
++            let name = UserDefaults.standard.integer(forKey: "ChatMods.album") == 1 ? "Chat Mods" : "Telegram"
++            let appSpecificAssetCollectionValue: Promise<PHAssetCollection>
++            if let album = self.albums[name] {
++                appSpecificAssetCollectionValue = album
++            } else {
++                appSpecificAssetCollectionValue = Promise(initializeOnFirstAccess: appSpecificAssetCollection(albumName: name))
++                self.albums[name] = appSpecificAssetCollectionValue
++            }
+             context.start(postbox: self.postbox, collection: deferred { appSpecificAssetCollectionValue.get() }, peerId: peerId, timestamp: timestamp, media: media, completed: { [weak self, weak context] in
+                 guard let strongSelf = self, let context = context else {
+                     return
 diff --git a/submodules/TelegramUI/Sources/TelegramRootController.swift b/submodules/TelegramUI/Sources/TelegramRootController.swift
 index 66e74ffe..e1c842fc 100644
 --- a/submodules/TelegramUI/Sources/TelegramRootController.swift
@@ -7716,10 +8858,10 @@ index 00000000..945701e3
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsCalculation.swift b/submodules/TelegramUIPreferences/Sources/ChatModsCalculation.swift
 new file mode 100644
-index 00000000..ed7612f1
+index 00000000..79e52f2c
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsCalculation.swift
-@@ -0,0 +1,244 @@
+@@ -0,0 +1,265 @@
 +import Foundation
 +
 +// Parse only a bounded arithmetic grammar. Draft text is never evaluated as code.
@@ -7843,14 +8985,14 @@ index 00000000..ed7612f1
 +        return v
 +    }
 +
-+    public static func result(_ input: String) -> String? {
++    public static func result(_ input: String, starsSellRate: Double? = nil) -> String? {
 +        guard on(""), input.utf8.count <= 512 else { return nil }
 +        let text = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 +        if on(".time", false), let value = time(text) { return value }
 +        if on(".units"), let value = duration(text) { return value }
 +        if let m = match(#"^([+-]?[0-9]+(?:[.,][0-9]+)?[кk]{0,2})\s*([^\s\d]+)(?:\s+(?:в|to|in)\s+([^\s\d]+))?$"#, text), let amount = math(m[0]) {
 +            if on(".units"), let v = unit(amount, m[1], m[2]) { return v }
-+            if on(".money"), let v = money(amount, m[1], m[2]) { return v }
++            if on(".money"), let v = money(amount, m[1], m[2], starsSellRate) { return v }
 +        }
 +        guard on(".math") else { return nil }
 +        if let m = match(#"^dec\(([a-z0-9]+)[;,]\s*(\d+)\)$"#, text), let base = Int(m[1]), (2...36).contains(base), let value = Int64(m[0], radix: base) {
@@ -7867,12 +9009,12 @@ index 00000000..ed7612f1
 +    private static func duration(_ text: String) -> String? {
 +        var total = 0.0
 +        for term in text.components(separatedBy: "+") {
-+            guard let m = match(#"^\s*(\d+(?:[.,]\d+)?)\s*(д|дн|ч|час|часа|мин|минут|сек|h|min|s)\s*$"#, term), let n = math(m[0]) else { return nil }
++            guard let m = match(#"^\s*(\d+(?:[.,]\d+)?)\s*(д|дн|дня|дней|день|ч|час|часа|часов|мин|минут|минута|минуты|сек|секунд|секунда|секунды|ч\.|h|min|s)\s*$"#, term), let n = math(m[0]) else { return nil }
 +            let scale: Double
 +            switch m[1] {
-+            case "д", "дн": scale = 86400
-+            case "ч", "час", "часа", "h": scale = 3600
-+            case "мин", "минут", "min": scale = 60
++            case "д", "дн", "дня", "дней", "день": scale = 86400
++            case "ч", "ч.", "час", "часа", "часов", "h": scale = 3600
++            case "мин", "минут", "минута", "минуты", "min": scale = 60
 +            default: scale = 1
 +            }
 +            total += scale * n
@@ -7914,9 +9056,18 @@ index 00000000..ed7612f1
 +
 +    private static func time(_ text: String) -> String? {
 +        guard let m = match(#"^(сейчас|now|\d{1,2}:\d\d)\s+(?:(в|in|to)\s+)?(.+)$"#, text) else { return nil }
-+        let zones = ["мск": "Europe/Moscow", "москве": "Europe/Moscow", "москва": "Europe/Moscow", "токио": "Asia/Tokyo", "лондоне": "Europe/London", "нью-йорке": "America/New_York", "нью-йорк": "America/New_York", "берлине": "Europe/Berlin", "париже": "Europe/Paris", "дубае": "Asia/Dubai", "киеве": "Europe/Kyiv"]
++        let zones = ["мск": "Europe/Moscow", "москве": "Europe/Moscow", "москва": "Europe/Moscow", "токио": "Asia/Tokyo", "лондоне": "Europe/London", "нью-йорке": "America/New_York", "нью-йорк": "America/New_York", "берлине": "Europe/Berlin", "париже": "Europe/Paris", "дубае": "Asia/Dubai", "киеве": "Europe/Kyiv", "лондон": "Europe/London", "париж": "Europe/Paris", "берлин": "Europe/Berlin", "астане": "Asia/Almaty", "алматы": "Asia/Almaty", "минске": "Europe/Minsk", "дубай": "Asia/Dubai", "стамбуле": "Europe/Istanbul", "ташкенте": "Asia/Tashkent", "бангкоке": "Asia/Bangkok", "лос-анджелесе": "America/Los_Angeles"]
 +        var zone = zones[m[2]].flatMap { TimeZone(identifier: $0) } ?? TimeZone(abbreviation: m[2].uppercased())
-+        if let fields = match(#"^utc([+-]\d{1,2})$"#, m[2]), let offset = Int(fields[0]), abs(offset) <= 14 { zone = TimeZone(secondsFromGMT: offset * 3600) }
++        if let fields = match(#"^(?:utc|gmt)\s*([+-])(\d{1,2})(?::?(\d\d))?$"#, m[2]), let hours = Int(fields[1]) {
++            let minutes = Int(fields[2]) ?? 0
++            guard minutes < 60, hours * 60 + minutes <= 840 else { return nil }
++            zone = TimeZone(secondsFromGMT: (fields[0] == "-" ? -60 : 60) * (hours * 60 + minutes))
++        }
++        if zone == nil {
++            let city = m[2].replacingOccurrences(of: " ", with: "_")
++            let matches = TimeZone.knownTimeZoneIdentifiers.filter { $0.lowercased().hasSuffix("/" + city) || $0.lowercased() == city }
++            if matches.count == 1 { zone = TimeZone(identifier: matches[0]) }
++        }
 +        guard let zone else { return nil }
 +        let now = Date()
 +        let target = !m[1].isEmpty || !m[0].contains(":")
@@ -7933,17 +9084,28 @@ index 00000000..ed7612f1
 +        return String(format: "%02d:%02d", calendar.component(.hour, from: date), calendar.component(.minute, from: date))
 +    }
 +
-+    private static func money(_ amount: Double, _ from: String, _ to: String) -> String? {
-+        let aliases = ["₽":"RUB", "руб":"RUB", "рублей":"RUB", "$":"USD", "долларов":"USD", "€":"EUR", "евро":"EUR", "gram":"TON", "биткоин":"BTC"]
++    private static func money(_ amount: Double, _ from: String, _ to: String, _ starsSellRate: Double?) -> String? {
++        let aliases = ["₽":"RUB", "руб":"RUB", "рублей":"RUB", "$":"USD", "долларов":"USD", "€":"EUR", "евро":"EUR", "gram":"TON", "биткоин":"BTC", "₿":"BTC", "рубля":"RUB", "рубль":"RUB", "доллара":"USD", "доллар":"USD", "звёзд":"XTR", "звезд":"XTR", "звезда":"XTR", "звёзды":"XTR", "звезды":"XTR", "stars":"XTR", "⭐":"XTR", "⭐️":"XTR"]
 +        let options = [(Locale.current as NSLocale).object(forKey: .currencyCode) as? String ?? "USD", "RUB", "USD", "EUR", "GBP", "CNY", "KZT", "UAH"]
 +        let input = aliases[from] ?? from.uppercased()
 +        let target = to.isEmpty ? options[min(7, max(0, prefs.integer(forKey: "ChatMods.calc.currency")))] : (aliases[to] ?? to.uppercased())
 +        guard input.count == 3 && target.count == 3 && input != target else { return nil }
-+        guard let value = convert(amount, input, target) else { return nil }
-+        return format(value, digits: ["BTC","TON"].contains(target) ? 6 : 2) + " " + target
++        // Telegram reports cents per thousand Stars in this account's app config.
++        var amountUSD = amount
++        if input == "XTR" || target == "XTR" {
++            guard let rate = starsSellRate, rate.isFinite, rate > 0 else { return nil }
++            amountUSD *= input == "XTR" ? rate / 100_000 : 100_000 / rate
++        }
++        let source = input == "XTR" ? "USD" : input
++        let destination = target == "XTR" ? "USD" : target
++        guard let value = convert(amountUSD, source, destination) else { return nil }
++        let symbols = ["RUB":"₽", "USD":"$", "EUR":"€", "GBP":"£", "XTR":"⭐", "TON":"GRAM"]
++        return format(value, digits: ["BTC","TON","ETH"].contains(target) ? 8 : 2) + " " + (symbols[target] ?? target)
 +    }
 +
 +    public static func convert(_ amount: Double, _ from: String, _ to: String) -> Double? {
++        guard amount.isFinite else { return nil }
++        if from == to { return amount }
 +        let age = Date().timeIntervalSince1970 - prefs.double(forKey: "ChatMods.rates.at")
 +        #if os(iOS)
 +        if age > 3600 && Date().timeIntervalSince1970 - prefs.double(forKey: "ChatMods.rates.attempt") > 60,
@@ -7959,7 +9121,8 @@ index 00000000..ed7612f1
 +        }
 +        #endif
 +        guard age >= 0 && age < 86400, let rates = prefs.dictionary(forKey: "ChatMods.rates") as? [String: String],
-+              let a = Double(rates[from] ?? ""), let b = Double(rates[to] ?? ""), a > 0 && b > 0 else { return nil }
++              let a = Double(from == "USD" ? "1" : (rates[from] ?? "")),
++              let b = Double(to == "USD" ? "1" : (rates[to] ?? "")), a.isFinite, b.isFinite, a > 0 && b > 0 else { return nil }
 +        let result = amount * b / a
 +        return result.isFinite ? result : nil
 +    }
@@ -8203,6 +9366,159 @@ index 00000000..560d1f71
 +        }
 +    }
 +}
+diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsPills.swift b/submodules/TelegramUIPreferences/Sources/ChatModsPills.swift
+new file mode 100644
+index 00000000..afdb20e0
+--- /dev/null
++++ b/submodules/TelegramUIPreferences/Sources/ChatModsPills.swift
+@@ -0,0 +1,147 @@
++import Foundation
++
++// Stable keys keep the previous active list intact across upgrades.
++public enum ChatModsPills {
++    private static let prefs = UserDefaults.standard
++    public static let builtins = ["Погода", "GRAM", "BTC", "USD", "Использование памяти", "Время", "Дата", "EUR"]
++    public static let updated = Notification.Name("ChatMods.pills.updated")
++    public static var custom: [String: String] {
++        prefs.dictionary(forKey: "ChatMods.pills.custom") as? [String: String] ?? [:]
++    }
++    public static var all: [String] {
++        builtins + custom.keys.sorted().filter { !builtins.contains($0) }
++    }
++    public static var active: [String] {
++        var seen = Set<String>()
++        let known = Set(all)
++        return (prefs.stringArray(forKey: "ChatMods.pills") ?? []).filter { known.contains($0) && seen.insert($0).inserted }
++    }
++    public static func update(_ list: [String]) {
++        prefs.set(list, forKey: "ChatMods.pills")
++        NotificationCenter.default.post(name: updated, object: nil)
++    }
++    public static func edit(_ key: String, template: String?) {
++        guard !key.isEmpty, !builtins.contains(key) else { return }
++        var entries = custom
++        var list = active
++        entries[key] = template
++        if template == nil { list.removeAll(where: { $0 == key }) }
++        else if !list.contains(key) { list.append(key) }
++        prefs.set(entries, forKey: "ChatMods.pills.custom")
++        update(list)
++    }
++
++    private static func quote(_ name: String) -> String {
++        let asset = name == "GRAM" ? "TON" : name
++        let fiat = name == "USD" || name == "EUR"
++        guard let value = ChatModsCalculation.convert(1, asset, fiat ? "RUB" : "USD") else { return "—" }
++        return String(format: fiat ? "%.2f ₽" : (name == "BTC" ? "%.0f $" : "%.3f $"), value)
++    }
++
++    private static func disk() -> String {
++        guard let info = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory()),
++              let free = info[.systemFreeSize] as? NSNumber, let total = info[.systemSize] as? NSNumber,
++              total.doubleValue > 0 else { return "—" }
++        return String(format: "%.0f%%", 100 * (1 - free.doubleValue / total.doubleValue))
++    }
++
++    public static func render(_ key: String) -> String {
++        let now = Date()
++        func date(_ time: Bool) -> String {
++            DateFormatter.localizedString(from: now, dateStyle: time ? .none : .short, timeStyle: time ? .short : .none)
++        }
++        switch key {
++        case "Дата": return date(false)
++        case "Время": return date(true)
++        case "Использование памяти": return "Диск " + disk()
++        case "USD", "EUR", "BTC", "GRAM": return key + " " + quote(key)
++        case "Погода": return weather()
++        default:
++            guard var text = custom[key] else { return key }
++            for token in ["time", "date", "disk", "weather", "USD", "EUR", "BTC", "GRAM"] {
++                let pattern = "{" + token + "}"
++                guard text.contains(pattern) else { continue }
++                let replacement: String
++                switch token {
++                case "time": replacement = date(true)
++                case "date": replacement = date(false)
++                case "disk": replacement = disk()
++                case "weather": replacement = weather()
++                default: replacement = quote(token)
++                }
++                text = text.replacingOccurrences(of: pattern, with: replacement)
++            }
++            return text
++        }
++    }
++
++    public static var city: String {
++        prefs.string(forKey: "ChatMods.pills.city") ?? ""
++    }
++
++    public static func setCity(_ value: String) {
++        prefs.set(value, forKey: "ChatMods.pills.city")
++        prefs.removeObject(forKey: "ChatMods.weather")
++        prefs.removeObject(forKey: "ChatMods.weatherRetry")
++        update(value.isEmpty || active.contains("Погода") ? active : active + ["Погода"])
++    }
++
++    private static func weather() -> String {
++        let query = city
++        guard !query.isEmpty else { return "Нет города" }
++        let cached = prefs.dictionary(forKey: "ChatMods.weather")
++        let age = Date().timeIntervalSince1970 - (cached?["at"] as? Double ?? 0)
++        #if os(iOS)
++        if (age < 0 || age > 1800) && Date().timeIntervalSince1970 > prefs.double(forKey: "ChatMods.weatherRetry") {
++            prefs.set(Date().timeIntervalSince1970 + 120, forKey: "ChatMods.weatherRetry")
++            fetchWeather(query)
++        }
++        #endif
++        guard (0...7200).contains(age), let temperature = cached?["temp"] as? Double else { return "Погода —" }
++        let symbol = cached?["icon"] as? String ?? ""
++        return symbol + String(format: " %.0f°C", temperature)
++    }
++
++}
++
++#if os(iOS)
++extension ChatModsPills {
++    private struct Places: Decodable {
++        struct City: Decodable { let latitude: Double; let longitude: Double }
++        let results: [City]
++    }
++    private struct Forecast: Decodable {
++        struct Current: Decodable { let temperature_2m: Double; let weather_code: Int }
++        let current: Current
++    }
++    private static let session = URLSession(configuration: .ephemeral)
++    private static func fetchWeather(_ query: String) {
++        var address = URLComponents(string: "https://geocoding-api.open-meteo.com/v1/search")
++        address?.queryItems = [URLQueryItem(name: "name", value: query), URLQueryItem(name: "count", value: "1")]
++        guard let url = address?.url else { return }
++        session.dataTask(with: url) { data, _, _ in
++            guard let data, let places = try? JSONDecoder().decode(Places.self, from: data),
++                  let place = places.results.first, city == query,
++                  let forecast = URL(string: "https://api.open-meteo.com/v1/forecast?latitude=\(place.latitude)&longitude=\(place.longitude)&current=temperature_2m,weather_code") else { return }
++            session.dataTask(with: forecast) { data, _, _ in
++                guard let data, let result = try? JSONDecoder().decode(Forecast.self, from: data) else { return }
++                let icon: String
++                switch result.current.weather_code {
++                case 0: icon = "☀️"
++                case 1...3: icon = "⛅"
++                case 45, 48: icon = "🌫"
++                case 71...77, 85, 86: icon = "❄️"
++                case 95...99: icon = "⛈"
++                default: icon = "🌧"
++                }
++                DispatchQueue.main.async {
++                    guard city == query else { return }
++                    let payload: [String: Any] = ["at": Date().timeIntervalSince1970, "temp": result.current.temperature_2m, "icon": icon]
++                    prefs.set(payload, forKey: "ChatMods.weather")
++                    NotificationCenter.default.post(name: updated, object: nil)
++                }
++            }.resume()
++        }.resume()
++    }
++}
++#endif
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsPortedPlugin.swift b/submodules/TelegramUIPreferences/Sources/ChatModsPortedPlugin.swift
 new file mode 100644
 index 00000000..b2db05e1

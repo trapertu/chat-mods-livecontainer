@@ -51,6 +51,9 @@ jobs:
             "$preferences/ChatModsClearURLs.swift" "$preferences/ChatModsHTMLArchive.swift" "$preferences/ChatModsPortedPlugin.swift" \
             checks/main.swift -o "${RUNNER_TEMP}/chat-mods-check"
           "${RUNNER_TEMP}/chat-mods-check"
+          swiftc "$preferences/ChatModsCalculation.swift" "$preferences/ChatModsPills.swift" \
+            checks/calculation/main.swift -o "${RUNNER_TEMP}/chat-mods-calculation-check"
+          "${RUNNER_TEMP}/chat-mods-calculation-check"
 
       - name: Restore Bazel build cache
         id: bazel_cache
