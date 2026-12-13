@@ -140,6 +140,25 @@ index 2c266a1a..aa04b6b7 100644
      buildParser.add_argument(
          '--configuration',
          choices=[
+diff --git a/submodules/ActivityIndicator/Sources/ActivityIndicator.swift b/submodules/ActivityIndicator/Sources/ActivityIndicator.swift
+index b740ff67..59d1c993 100644
+--- a/submodules/ActivityIndicator/Sources/ActivityIndicator.swift
++++ b/submodules/ActivityIndicator/Sources/ActivityIndicator.swift
+@@ -9,7 +9,13 @@ private func generateIndefiniteActivityIndicatorImage(color: UIColor, diameter:
+         context.setStrokeColor(color.cgColor)
+         context.setLineWidth(lineWidth)
+         context.setLineCap(.round)
+-        let cutoutAngle: CGFloat = CGFloat.pi * 30.0 / 180.0
++        let material = UserDefaults.standard.bool(forKey: "ChatMods.md.progress")
++        let cutoutAngle: CGFloat = CGFloat.pi * (material ? 95.0 : 30.0) / 180.0
++        if material {
++            context.setStrokeColor(color.withAlphaComponent(0.18).cgColor)
++            context.strokeEllipse(in: CGRect(origin: .zero, size: size).insetBy(dx: lineWidth * 0.5, dy: lineWidth * 0.5))
++            context.setStrokeColor(color.cgColor)
++        }
+         context.addArc(center: CGPoint(x: size.width / 2.0, y: size.height / 2.0), radius: size.width / 2.0 - lineWidth / 2.0, startAngle: 0.0, endAngle: CGFloat.pi * 2.0 - cutoutAngle, clockwise: false)
+         context.strokePath()
+     })
 diff --git a/submodules/AvatarNode/Sources/AvatarNode.swift b/submodules/AvatarNode/Sources/AvatarNode.swift
 index b3f8fcf6..abbb47c3 100644
 --- a/submodules/AvatarNode/Sources/AvatarNode.swift
@@ -986,10 +1005,26 @@ index 9b585969..82bf706d 100644
              self.impl = HapticFeedbackImpl()
          }
 diff --git a/submodules/GalleryUI/Sources/Items/UniversalVideoGalleryItem.swift b/submodules/GalleryUI/Sources/Items/UniversalVideoGalleryItem.swift
-index 57ba58cb..e116071e 100644
+index 57ba58cb..6a0cc106 100644
 --- a/submodules/GalleryUI/Sources/Items/UniversalVideoGalleryItem.swift
 +++ b/submodules/GalleryUI/Sources/Items/UniversalVideoGalleryItem.swift
-@@ -1229,9 +1229,9 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -962,6 +962,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+     
+     private(set) var item: UniversalVideoGalleryItem?
+     private var playbackRate: Double?
++    private let modsQuality = MetaDisposable()
+     private var videoQuality: UniversalVideoContentVideoQuality = .auto
+     private let playbackRatePromise = ValuePromise<Double>()
+     private let videoQualityPromise = ValuePromise<UniversalVideoContentVideoQuality>()
+@@ -1200,6 +1201,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+     }
+     
+     deinit {
++        self.modsQuality.dispose()
+         self.statusDisposable.dispose()
+         self.moreButtonStateDisposable.dispose()
+         self.mediaPlaybackStateDisposable.dispose()
+@@ -1229,9 +1231,9 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
          
          if case let .playback(_, seekable) = self.footerContentNode.content, seekable {
              if location.x >= self.bounds.width * 0.3 {
@@ -1001,7 +1036,7 @@ index 57ba58cb..e116071e 100644
              }
              return true
          }
-@@ -1303,9 +1303,9 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -1303,9 +1305,9 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                          return
                      }
                      if isForward {
@@ -1013,6 +1048,22 @@ index 57ba58cb..e116071e 100644
                      }
                  },
                  accessibilityStrings: self.presentationData.strings
+@@ -1595,6 +1597,15 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+                 }
+             }
+             self.videoNode = videoNode
++            if UserDefaults.standard.bool(forKey: "ChatMods.videoQuality") {
++                self.modsQuality.set((videoNode.videoQualityStateSignal()
++                |> filter { $0?.available.isEmpty == false }
++                |> take(1)
++                |> deliverOnMainQueue).start(next: { [weak self, weak videoNode] state in
++                    guard let self, self.videoNode === videoNode, let best = state?.available.max() else { return }
++                    self.updateVideoQuality(.quality(best))
++                }))
++            }
+             self.videoNodeUserInteractionEnabled = disablePlayerControls || forceEnableUserInteraction
+             videoNode.isUserInteractionEnabled = disablePlayerControls || forceEnableUserInteraction
+             videoNode.backgroundColor = UIColor.black
 diff --git a/submodules/ItemListUI/BUILD b/submodules/ItemListUI/BUILD
 index 16eff3d6..62b95f87 100644
 --- a/submodules/ItemListUI/BUILD
@@ -1091,6 +1142,58 @@ index c1af77cf..60bedfa4 100644
 +            bottomNeighbor = .otherSection(.segmented)
          } else {
              bottomNeighbor = .sameSection(alwaysPlain: bottomFacet.isAlwaysPlain)
+         }
+diff --git a/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift b/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
+index 9b8d11dc..e5807b58 100644
+--- a/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
++++ b/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
+@@ -525,6 +525,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+         
+         fileprivate var isSuspended = false
+         fileprivate var hasGallery = false
++        private var modsCameraButton: UIButton?
+         private var isCameraPreviewVisible = true
+         
+         private var validLayout: (ContainerViewLayout, CGFloat)?
+@@ -2453,6 +2454,30 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+                 cameraRect = nil
+             }
+                         
++            if cameraRect != nil && UserDefaults.standard.bool(forKey: "ChatMods.hideCameraTile") {
++                cameraRect = nil
++                let button: UIButton
++                if let current = self.modsCameraButton {
++                    button = current
++                } else {
++                    button = UIButton(type: .system)
++                    button.accessibilityLabel = "Камера"
++                    button.backgroundColor = .systemBlue
++                    button.tintColor = .white
++                    button.setImage(UIImage(systemName: "camera.fill"), for: .normal)
++                    button.layer.cornerRadius = 24
++                    button.addAction(UIAction { [weak self] _ in
++                        self?.dismissInput()
++                        self?.controller?.openCamera?(nil)
++                    }, for: .touchUpInside)
++                    self.containerNode.view.addSubview(button)
++                    self.modsCameraButton = button
++                }
++                button.isHidden = false
++                button.frame = CGRect(x: layout.size.width - layout.safeInsets.right - 64, y: max(insets.top + 10, layout.size.height - layout.intrinsicInsets.bottom - 80), width: 48, height: 48)
++            } else {
++                self.modsCameraButton?.isHidden = true
++            }
+             let cleanGridInsets = UIEdgeInsets(top: insets.top, left: layout.safeInsets.left, bottom: layout.intrinsicInsets.bottom, right: layout.safeInsets.right)
+             let gridInsets = UIEdgeInsets(top: insets.top + manageHeight, left: layout.safeInsets.left, bottom: layout.intrinsicInsets.bottom, right: layout.safeInsets.right)
+             transition.updateFrame(node: self.gridContainerNode, frame: innerBounds)
+@@ -3029,7 +3054,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+         }
+         self.interaction?.displayLivePhotoIcon = displayLivePhotoIcon
+         
+-        let highQualityPhoto = UserDefaults.standard.bool(forKey: "TG_photoHighQuality_v0")
++        let highQualityPhoto = UserDefaults.standard.bool(forKey: "ChatMods.alwaysHD") || UserDefaults.standard.bool(forKey: "TG_photoHighQuality_v0")
+         if highQualityPhoto {
+             self.interaction?.editingState.setHighQualityPhoto(highQualityPhoto)
          }
 diff --git a/submodules/PeerInfoUI/Sources/ChatModsLinkKit.swift b/submodules/PeerInfoUI/Sources/ChatModsLinkKit.swift
 new file mode 100644
@@ -1541,11 +1644,12 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..b7fd62e3
+index 00000000..c968d900
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,798 @@
+@@ -0,0 +1,853 @@
 +import UIKit
++import SpeechToTextSettingsScreen
 +import AsyncDisplayKit
 +import TelegramCore
 +import AccountContext
@@ -1912,6 +2016,27 @@ index 00000000..b7fd62e3
 +    }
 +
 +    private func control(_ title: String, _ on: Bool, _ change: @escaping (ModsScreen, Bool) -> Void) -> UIView {
++        if flag("md.switches", true) {
++            let button = UIButton(type: .custom)
++            button.widthAnchor.constraint(equalToConstant: 46).isActive = true
++            button.heightAnchor.constraint(equalToConstant: 44).isActive = true
++            button.accessibilityLabel = title
++            button.accessibilityValue = on ? "Включено" : "Выключено"
++            button.accessibilityTraits = on ? [.button, .selected] : .button
++            let track = UIView(frame: CGRect(x: 1, y: 9, width: 44, height: 26))
++            track.layer.cornerRadius = 13
++            track.layer.borderWidth = on ? 0 : 1.6
++            track.layer.borderColor = UIColor.systemGray2.cgColor
++            track.backgroundColor = on ? modsBlue : .systemGray5
++            track.isUserInteractionEnabled = false
++            let thumb = UIView(frame: on ? CGRect(x: 21, y: 3, width: 20, height: 20) : CGRect(x: 5, y: 6, width: 14, height: 14))
++            thumb.backgroundColor = on ? .white : .systemGray2
++            thumb.layer.cornerRadius = thumb.bounds.height / 2
++            track.addSubview(thumb)
++            button.addSubview(track)
++            button.addAction(UIAction { [weak self] _ in if let self { change(self, !on) } }, for: .touchUpInside)
++            return button
++        }
 +        let toggle = UISwitch()
 +        toggle.onTintColor = modsBlue
 +        toggle.isOn = on
@@ -2057,7 +2182,15 @@ index 00000000..b7fd62e3
 +            pref("Вибрация в приложении", "haptics", true),
 +            pref("Фильтр «Zalgo»", "zalgo")
 +        ], "Убирает длинные цепочки искажающих символов в сообщениях.")
-+        section("Профиль", [pref("Скрыть номер телефона", "hidePhone", note: "В шапке настроек на этом устройстве")])
++        section("Ускорение загрузки", [
++            shapes(["Откл.", "Быстро", "Ультра"], number("download", 0)) { save("download", $0) },
++            pref("Ускорение отправки", "upload")
++        ], "Повышает число одновременных запросов для новых передач. На медленном соединении видео может загружаться хуже.")
++        section("Профиль", [
++            pref("Относительное время онлайна", "relativePresence"),
++            pref("Скрыть номер телефона", "hidePhone", note: "В шапке настроек на этом устройстве"),
++            picker("Показывать ID и DC", "peerId", ["Нет", "Telegram API", "Bot API"])
++        ], "Для групп Bot API добавляет минус, для каналов и супергрупп — префикс −100. DC берётся из данных фотографии, если они доступны.")
 +        section("Архив чатов", [
 +            toggle("Скрыть архив из списка чатов", archiveHidden) { screen, on in
 +                let _ = updateChatArchiveSettings(engine: screen.context.engine) { settings in
@@ -2088,6 +2221,14 @@ index 00000000..b7fd62e3
 +        legend.addArrangedSubview(label(right, 13, modsBlue))
 +        box.addArrangedSubview(legend)
 +        let bar = UISlider()
++        if flag("md.sliders", true) {
++            let thumb = UIGraphicsImageRenderer(size: CGSize(width: 14, height: 30)).image { _ in
++                modsBlue.setFill()
++                UIBezierPath(roundedRect: CGRect(x: 5, y: 2, width: 4, height: 26), cornerRadius: 2).fill()
++            }
++            bar.setThumbImage(thumb, for: .normal)
++            bar.minimumTrackTintColor = modsBlue
++        }
 +        bar.accessibilityLabel = title
 +        bar.minimumValue = Float(range.lowerBound)
 +        bar.maximumValue = Float(range.upperBound)
@@ -2174,6 +2315,7 @@ index 00000000..b7fd62e3
 +            row(title, "•••") { screen in screen.choose("Текст в заголовке", ChatModsSettingsMenu.chatListTitle.actions(languageCode: screen.language, onChange: { [weak screen] in screen?.rebuild() })) },
 +            option("Принудительный снег", .forceSnow),
 +            option("Скрыть статус", .hideChatListEmojiStatus),
++            pref("Заголовок по центру", "centerTitle"),
 +            option("Скрыть истории", .hideChatListStories),
 +            option("Скрыть плавающую кнопку", .hideChatListCompose),
 +            option("Скрыть строку поиска", .compactChatListSearch),
@@ -2202,7 +2344,10 @@ index 00000000..b7fd62e3
 +        }
 +        section("Папки с чатами", [tabs, menu("Заголовки папок", .folderTabs), menu("Счётчик уведомлений", .folderCounters), option("Скрыть вкладку «Все чаты»", .hideAllChatsFolderTab)])
 +        section("", [link(.navigation, "rectangle.portrait.and.arrow.right", "Настройки нижней панели"), row("Иконка приложения", icon: "paintpalette", note: "Оформление Telegram") { $0.show(themeSettingsController(context: $0.context)) }, link(.pills, "magnifyingglass", "Интерактивные виджеты в поле поиска")])
-+        section("Внешний вид", [shapes(["◉  Круглая", "▣  Квадратная"], snapshot.enabled.contains(.squareChatListCompose) ? 1 : 0) { ChatModsAppearanceOption.squareChatListCompose.setEnabled($0 == 1) }, pref("Различные темы в чатах", "chatThemes", true)], "Каждый чат будет отображаться с темой, выбранной специально для него.")
++        var styles = [shapes(["◉  Круглая", "▣  Квадратная"], snapshot.enabled.contains(.squareChatListCompose) ? 1 : 0) { ChatModsAppearanceOption.squareChatListCompose.setEnabled($0 == 1) }]
++        styles += group("Material Design 3", [("Индикаторы загрузки", "md.progress", false), ("Стиль слайдера", "md.sliders", true), ("Стиль переключателей", "md.switches", true)])
++        styles.append(pref("Различные темы в чатах", "chatThemes", true))
++        section("Внешний вид", styles, "Стили слайдеров и переключателей применяются в настройках Chat Mods.")
 +        section("Секции", [slider("Закругление секций", "sections", 0...ChatModsAppearanceOption.maxSectionRadius, Int(radius), "Откл.", "Макс."), pref("Отделить заголовки", "separateTitles", true), menu("Тип разделителей", .sectionDividers)])
 +        section("Настройки размытия", [menu("Размытие заголовка", .headerBlur), option("Стеклянное меню сообщения", .clearGlassMessageMenu)])
 +    }
@@ -2221,7 +2366,7 @@ index 00000000..b7fd62e3
 +        section("Форма стикеров", [shapes(["Обычная", "Закруглённая", "Сообщение"], number("stickerShape", 0)) { save("stickerShape", $0) }])
 +        section("", [link(.calculator, "plus.forwardslash.minus", "Калькулятор, валюты, единицы и часовые пояса"),
 +                     row("Настройки чатов", icon: "bubble.left", note: "Оформление, обои и другие настройки Telegram") { $0.show(themeSettingsController(context: $0.context)) }])
-+        section("Стикеры и эмодзи", group("Скрыть реакции", [("Каналы", "hideReactions.channels", false), ("Группы", "hideReactions.groups", false), ("Личные чаты", "hideReactions.private", false)]), "Настройка применяется при открытии чата.")
++        section("Стикеры и эмодзи", [pref("Расширенные недавние стикеры", "recentStickers", note: "Хранить до 1 000 записей локально")] + group("Скрыть реакции", [("Каналы", "hideReactions.channels", false), ("Группы", "hideReactions.groups", false), ("Личные чаты", "hideReactions.private", false)]), "Настройка применяется при открытии чата.")
 +        let incoming = ChatModsMessageGestureAction.current(incoming: true)
 +        let outgoing = ChatModsMessageGestureAction.current(incoming: false)
 +        let demo = stack(.vertical, 8)
@@ -2241,12 +2386,16 @@ index 00000000..b7fd62e3
 +            demo.addArrangedSubview(line)
 +        }
 +        section("Жесты", [demo, menu("Входящие сообщения", .incomingDoubleTap), menu("Исходящие сообщения", .outgoingDoubleTap), menu("Действия свайпом", .messageSwipe)], "Некоторые действия требуют прав администратора в чате или канале.")
-+        section("Чаты", [
++        var chatRows = [pref("Широкие посты", "wideChannels", note: "В каналах")]
++        chatRows += group("ИИ-функции", [("Редактор", "ai.editor", true), ("Краткие сводки", "ai.summaries", true)])
++        chatRows += group("Быстрый переход свайпом", [("Каналы", "nextChannel", true), ("Темы", "nextTopic", true)])
++        chatRows += [
 +            option("Скрыть приветственный стикер", .hideGreetingSticker),
 +            option("Скрывать клавиатуру при прокрутке", .dismissKeyboardOnScroll),
 +            option("Запятая после упоминания", .addCommaAfterMention),
 +            option("Скрыть кнопку «Отправить как…»", .hideSendAsButton)
-+        ])
++        ]
++        section("Чаты", chatRows)
 +        let preview = stack(.horizontal, 8)
 +        preview.backgroundColor = .systemGreen.withAlphaComponent(0.26)
 +        inset(preview, 14)
@@ -2269,11 +2418,20 @@ index 00000000..b7fd62e3
 +           option("Показывать индикатор онлайна", .showSenderOnlineStatus),
 +           option("Показывать число пересылок", .showMessageForwardCount),
 +           option("Скрыть боковую кнопку «Поделиться»", .hideMessageShareButton)]
-+        messages += group("Меню сообщения", [("Копировать фото", "menu.copy", true), ("Сохранить", "menu.save", true), ("История правок", "menu.history", true), ("Пожаловаться", "menu.report", true), ("Детали", "appearance.1", false)])
++        messages.append(pref("Итоги до голосования", "pollCounts", note: "Показывать доступное число голосов рядом с вариантами ответа."))
++        messages += group("Меню сообщения", [("Копировать фото", "menu.copy", true), ("Сохранить", "menu.save", true), ("Повторить", "menu.repeat", false), ("Очистить", "menu.clear", false), ("История правок", "menu.history", true), ("Пожаловаться", "menu.report", true), ("Детали", "appearance.1", false)])
 +        messages.append(pref("Группировать меню сообщения", "groupMenu"))
 +        section("Сообщения", messages, "Группировка перемещает основные действия в нижнюю часть меню сообщения.")
++        section("Распознавание голоса", [row("Язык распознавания", "Telegram") { $0.show(SpeechToTextSettingsScreen(context: $0.context)) }], "Выберите языки и загрузите модели для распознавания на устройстве.")
++        section("Камера", [
++            picker("Камера в видеосообщениях", "camera", ["Фронтальная", "Основная"]),
++            pref("Запоминать последнюю камеру", "rememberCamera", note: "При записи видеосообщений будет выбрана последняя использованная камера."),
++            pref("Слайдер зума", "zoomSlider"),
++            pref("Статичный зум", "staticZoom")
++        ], "Статичный зум сохраняет приближение после того, как вы отпустили пальцы.")
++        section("Фото", [pref("Всегда отправлять в HD", "alwaysHD"), pref("Скрыть плитку камеры", "hideCameraTile")], "Вместо плитки появится плавающая кнопка камеры Telegram.")
 +        let seconds = [5, 10, 15, 20, 30, 60]
-+        section("Видео", [select("Перемотка двойным нажатием", "\(number("seek", 15)) сек.", seconds.map { "\($0) сек." }) { _, index in save("seek", seconds[index]) }])
++        section("Видео", [select("Перемотка двойным нажатием", "\(number("seek", 15)) сек.", seconds.map { "\($0) сек." }) { _, index in save("seek", seconds[index]) }, pref("Предпочитать исходное качество", "videoQuality", note: "Выбирать максимальное доступное разрешение в галерее")])
 +    }
 +
 +    private func calculator() {
@@ -2752,6 +2910,37 @@ index 128c538e..62e4cdaa 100644
              )),
              environment: {},
              containerSize: sidePlacement?.frame.size ?? CGSize(width: params.layout.size.width - tabBarSideInset * 2.0, height: 100.0)
+diff --git a/submodules/TelegramCore/Sources/Network/MultipartFetch.swift b/submodules/TelegramCore/Sources/Network/MultipartFetch.swift
+index 75d6f4f3..c0428635 100644
+--- a/submodules/TelegramCore/Sources/Network/MultipartFetch.swift
++++ b/submodules/TelegramCore/Sources/Network/MultipartFetch.swift
+@@ -585,7 +585,12 @@ private final class MultipartFetchManager {
+                 self.parallelParts = 4 * 4
+             } else {
+                 self.defaultPartSize = 512 * 1024
+-                self.parallelParts = 8
++                // Keep story, unknown-length and small-file handling unchanged.
++                switch UserDefaults.standard.integer(forKey: "ChatMods.download") {
++                case 1: self.parallelParts = 12
++                case 2: self.parallelParts = 16
++                default: self.parallelParts = 8
++                }
+             }
+         } else {
+             self.parallelParts = 1
+diff --git a/submodules/TelegramCore/Sources/Network/MultipartUpload.swift b/submodules/TelegramCore/Sources/Network/MultipartUpload.swift
+index 1dba02a7..387ada9b 100644
+--- a/submodules/TelegramCore/Sources/Network/MultipartUpload.swift
++++ b/submodules/TelegramCore/Sources/Network/MultipartUpload.swift
+@@ -156,7 +156,7 @@ final class MultipartUploadManager {
+         if increaseParallelParts {
+             self.parallelParts = 30
+         } else {
+-            self.parallelParts = 3
++            self.parallelParts = UserDefaults.standard.bool(forKey: "ChatMods.upload") && encryptionKey == nil ? 6 : 3
+         }
+         
+         self.forceNoBigParts = forceNoBigParts
 diff --git a/submodules/TelegramCore/Sources/PendingMessages/RequestEditMessage.swift b/submodules/TelegramCore/Sources/PendingMessages/RequestEditMessage.swift
 index 5d933383..b468b4ca 100644
 --- a/submodules/TelegramCore/Sources/PendingMessages/RequestEditMessage.swift
@@ -2788,6 +2977,41 @@ index 5d933383..b468b4ca 100644
                                                  var updatedFlags = message.flags
                                                  var updatedLocalTags = message.localTags
                                                  if previousMessage.localTags.contains(.OutgoingLiveLocation) {
+diff --git a/submodules/TelegramCore/Sources/State/ApplyUpdateMessage.swift b/submodules/TelegramCore/Sources/State/ApplyUpdateMessage.swift
+index f99d09bd..e752f40a 100644
+--- a/submodules/TelegramCore/Sources/State/ApplyUpdateMessage.swift
++++ b/submodules/TelegramCore/Sources/State/ApplyUpdateMessage.swift
+@@ -480,7 +480,7 @@ func applyUpdateMessage(postbox: Postbox, stateManager: AccountStateManager, mes
+         }
+         for file in sentStickers {
+             if let entry = CodableEntry(RecentMediaItem(file)) {
+-                transaction.addOrMoveToFirstPositionOrderedItemListItem(collectionId: Namespaces.OrderedItemList.CloudRecentStickers, item: OrderedItemListEntry(id: RecentMediaItemId(file.fileId).rawValue, contents: entry), removeTailIfCountExceeds: 20)
++                transaction.addOrMoveToFirstPositionOrderedItemListItem(collectionId: Namespaces.OrderedItemList.CloudRecentStickers, item: OrderedItemListEntry(id: RecentMediaItemId(file.fileId).rawValue, contents: entry), removeTailIfCountExceeds: UserDefaults.standard.bool(forKey: "ChatMods.recentStickers") ? 1000 : 20)
+             }
+         }
+         for file in sentGifs {
+@@ -698,7 +698,7 @@ func applyUpdateGroupMessages(postbox: Postbox, stateManager: AccountStateManage
+         
+         for file in sentStickers {
+             if let entry = CodableEntry(RecentMediaItem(file)) {
+-                transaction.addOrMoveToFirstPositionOrderedItemListItem(collectionId: Namespaces.OrderedItemList.CloudRecentStickers, item: OrderedItemListEntry(id: RecentMediaItemId(file.fileId).rawValue, contents: entry), removeTailIfCountExceeds: 20)
++                transaction.addOrMoveToFirstPositionOrderedItemListItem(collectionId: Namespaces.OrderedItemList.CloudRecentStickers, item: OrderedItemListEntry(id: RecentMediaItemId(file.fileId).rawValue, contents: entry), removeTailIfCountExceeds: UserDefaults.standard.bool(forKey: "ChatMods.recentStickers") ? 1000 : 20)
+             }
+         }
+         for file in sentGifs {
+diff --git a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Finalize.swift b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Finalize.swift
+index e5be697c..7512859d 100644
+--- a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Finalize.swift
++++ b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Finalize.swift
+@@ -263,7 +263,7 @@ extension ReplayContext {
+             }).map({ $0.1 })
+             for file in stickerFiles {
+                 if let entry = CodableEntry(RecentMediaItem(file)) {
+-                    transaction.addOrMoveToFirstPositionOrderedItemListItem(collectionId: Namespaces.OrderedItemList.CloudRecentStickers, item: OrderedItemListEntry(id: RecentMediaItemId(file.fileId).rawValue, contents: entry), removeTailIfCountExceeds: 20)
++                    transaction.addOrMoveToFirstPositionOrderedItemListItem(collectionId: Namespaces.OrderedItemList.CloudRecentStickers, item: OrderedItemListEntry(id: RecentMediaItemId(file.fileId).rawValue, contents: entry), removeTailIfCountExceeds: UserDefaults.standard.bool(forKey: "ChatMods.recentStickers") ? 1000 : 20)
+                 }
+             }
+         }
 diff --git a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
 index 5244f7b5..12439759 100644
 --- a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
@@ -2872,6 +3096,19 @@ index dba5b155..616c67f8 100644
          // A counter key cleared moments ago that this batch moved is forgotten (an update made before the clear cannot be
          // told from a newer one; confirmed means exact).
          forgetMessageCountersMovedAfterClears(transaction: transaction)
+diff --git a/submodules/TelegramCore/Sources/State/SynchronizeRecentlyUsedMediaOperations.swift b/submodules/TelegramCore/Sources/State/SynchronizeRecentlyUsedMediaOperations.swift
+index fe1b5734..9b71ce77 100644
+--- a/submodules/TelegramCore/Sources/State/SynchronizeRecentlyUsedMediaOperations.swift
++++ b/submodules/TelegramCore/Sources/State/SynchronizeRecentlyUsedMediaOperations.swift
+@@ -40,7 +40,7 @@ func addSynchronizeRecentlyUsedMediaOperation(transaction: Transaction, category
+ func addRecentlyUsedSticker(transaction: Transaction, fileReference: FileMediaReference) {
+     if let resource = fileReference.media.resource as? CloudDocumentMediaResource {
+         if let entry = CodableEntry(RecentMediaItem(fileReference.media)) {
+-            transaction.addOrMoveToFirstPositionOrderedItemListItem(collectionId: Namespaces.OrderedItemList.CloudRecentStickers, item: OrderedItemListEntry(id: RecentMediaItemId(fileReference.media.fileId).rawValue, contents: entry), removeTailIfCountExceeds: 20)
++            transaction.addOrMoveToFirstPositionOrderedItemListItem(collectionId: Namespaces.OrderedItemList.CloudRecentStickers, item: OrderedItemListEntry(id: RecentMediaItemId(fileReference.media.fileId).rawValue, contents: entry), removeTailIfCountExceeds: UserDefaults.standard.bool(forKey: "ChatMods.recentStickers") ? 1000 : 20)
+         }
+         addSynchronizeRecentlyUsedMediaOperation(transaction: transaction, category: .stickers, operation: .add(id: resource.fileId, accessHash: resource.accessHash, fileReference: fileReference))
+     }
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsHistory.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsHistory.swift
 new file mode 100644
 index 00000000..99bceaea
@@ -3594,7 +3831,7 @@ index 6b2da6e4..4aff143e 100644
                          }
                      }
 diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift b/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift
-index 6013f525..6dc8f18c 100644
+index 6013f525..0d0c798c 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift
 +++ b/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift
 @@ -1654,7 +1654,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
@@ -3606,6 +3843,15 @@ index 6013f525..6dc8f18c 100644
                  strongSelf.currentSwipeAction = action
                  if case .none = action {
                      return false
+@@ -2113,7 +2113,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+             }
+             
+             if let _ = item.message.attributes.first(where: { $0 is SummarizationMessageAttribute }) {
+-                needsSummarizeButton = true
++                needsSummarizeButton = UserDefaults.standard.object(forKey: "ChatMods.ai.summaries") as? Bool != false
+             }
+             
+             if let peer = item.message.peers[item.message.id.peerId] {
 @@ -2223,7 +2223,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
          
          // Without bubbles there is no share button beside incoming messages: sharing stays in the context menu. An ad
@@ -3615,7 +3861,18 @@ index 6013f525..6dc8f18c 100644
              needsShareButton = false
          }
  
-@@ -6693,6 +6693,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+@@ -2237,6 +2237,10 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+             }
+         } else {
+             tmpWidth = layoutConstants.bubble.maximumWidthFill.widthFor(baseWidth)
++            if UserDefaults.standard.bool(forKey: "ChatMods.wideChannels"), !isAd,
++               let channel = firstMessage.peers[firstMessage.id.peerId] as? TelegramChannel, case .broadcast = channel.info {
++                tmpWidth = baseWidth
++            }
+             if ((needsShareButton && !isSidePanelOpen) || isAd) && tmpWidth + 32.0 > baseWidth {
+                 tmpWidth = baseWidth - 32.0
+             }
+@@ -6693,6 +6697,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                      case let .optionalAction(f):
                          f()
                      case let .openContextMenu(openContextMenu):
@@ -3625,7 +3882,7 @@ index 6013f525..6dc8f18c 100644
                          if canAddMessageReactions(message: EngineMessage(openContextMenu.tapMessage)) {
                              item.controllerInteraction.updateMessageReaction(openContextMenu.tapMessage, .default, false, nil)
                          } else {
-@@ -6702,6 +6705,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+@@ -6702,6 +6709,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                  } else if case .tap = gesture {
                      item.controllerInteraction.clickThroughMessage(self.view, location)
                  } else if case .doubleTap = gesture {
@@ -3635,7 +3892,7 @@ index 6013f525..6dc8f18c 100644
                      if canAddMessageReactions(message: EngineMessage(item.message)) {
                          item.controllerInteraction.updateMessageReaction(item.message, .default, false, nil)
                      }
-@@ -8293,6 +8299,8 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+@@ -8293,6 +8303,8 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                                  break
                              case .reply:
                                  item.controllerInteraction.setupReply(item.message.id)
@@ -4017,6 +4274,23 @@ index 00000000..8809b252
 +        }
 +    }
 +}
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessagePollBubbleContentNode/Sources/ChatMessagePollBubbleContentNode.swift b/submodules/TelegramUI/Components/Chat/ChatMessagePollBubbleContentNode/Sources/ChatMessagePollBubbleContentNode.swift
+index c12a0e7c..12df7f4a 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessagePollBubbleContentNode/Sources/ChatMessagePollBubbleContentNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessagePollBubbleContentNode/Sources/ChatMessagePollBubbleContentNode.swift
+@@ -872,6 +872,12 @@ private final class ChatMessagePollOptionNode: ASDisplayNode {
+                 optionEntities = translation.entities
+             }
+ 
++            // Keep the option selectable. Never synthesize hidden or missing vote totals.
++            if UserDefaults.standard.bool(forKey: "ChatMods.pollCounts"), optionResult == nil,
++               !poll.hideResultsUntilClose, let voters = poll.results.voters,
++               let count = voters.first(where: { $0.opaqueIdentifier == option.opaqueIdentifier })?.count {
++                optionText += "   ·   \(count)"
++            }
+             let optionTextColor: UIColor = incoming ? presentationData.theme.theme.chat.message.incoming.primaryTextColor : presentationData.theme.theme.chat.message.outgoing.primaryTextColor
+             let optionAttributedText = stringWithAppliedEntities(
+                 optionText,
 diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageReplyInfoNode/Sources/ChatMessageReplyInfoNode.swift b/submodules/TelegramUI/Components/Chat/ChatMessageReplyInfoNode/Sources/ChatMessageReplyInfoNode.swift
 index 490443fc..5779a751 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatMessageReplyInfoNode/Sources/ChatMessageReplyInfoNode.swift
@@ -4248,7 +4522,7 @@ index 846c1f22..6b312d67 100644
                      if drawsTail && !showsPill {
                          if case .Tail = corners.bottomLeft {
 diff --git a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
-index 22e73b77..c6cade0a 100644
+index 22e73b77..f2d8ac45 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
 +++ b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
 @@ -586,6 +586,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
@@ -4298,6 +4572,15 @@ index 22e73b77..c6cade0a 100644
              hasSendAsButton = true
          }
          
+@@ -4250,7 +4256,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+         var isAIButtonVisible = false
+         var attachmentPillHeight: CGFloat = 40.0
+         let inputHasNonWhitespaceText = !(self.richTextInputNode?.inputContentIsEmptyWhitespaceTrimmed ?? true)
+-        if self.isAIEnabled, inputHasNonWhitespaceText, !isDictating, !(self.dictationStorage?.hidesAttachmentAIButton ?? false), let node = self.richTextInputNode {
++        if self.isAIEnabled, UserDefaults.standard.object(forKey: "ChatMods.ai.editor") as? Bool != false, inputHasNonWhitespaceText, !isDictating, !(self.dictationStorage?.hidesAttachmentAIButton ?? false), let node = self.richTextInputNode {
+             let threeLineHeight = self.threeLineFieldHeight(forWidth: baseWidth, node: node, metrics: metrics, bottomInset: bottomInset, textFieldInsets: textFieldInsets)
+             if textInputHeight >= threeLineHeight - 0.5 {
+                 isAIButtonVisible = true
 @@ -4807,6 +4813,70 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
          parentController.present(tooltipController, in: .current)
      }
@@ -5061,6 +5344,25 @@ index e8c7db4f..1212264b 100644
                      hasOwnGlassContainer: component.hasOwnGlassContainer,
                      activateSearch: component.activateSearch,
                      openStatusSetup: component.openStatusSetup,
+diff --git a/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListTitleComponent.swift b/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListTitleComponent.swift
+index e1e684e3..422c1e5f 100644
+--- a/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListTitleComponent.swift
++++ b/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListTitleComponent.swift
+@@ -104,7 +104,13 @@ final class ChatListTitleComponent: Component {
+                 self.component?.toggleIsLocked()
+             }
+ 
+-            let titleOffset = floorToScreenPixels(centerContentOffsetX * component.sideContentFraction)
++            let titleOffset: CGFloat
++            if UserDefaults.standard.bool(forKey: "ChatMods.centerTitle") {
++                let target = floorToScreenPixels((availableSize.width - titleContentRect.width) * 0.5)
++                titleOffset = max(minTitleX, min(target, maxTitleX - titleContentRect.width)) - titleContentRect.minX
++            } else {
++                titleOffset = floorToScreenPixels(centerContentOffsetX * component.sideContentFraction)
++            }
+             titleTransition.setFrame(view: titleView, frame: CGRect(origin: CGPoint(x: titleOffset, y: 0.0), size: availableSize))
+ 
+             return availableSize
 diff --git a/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatModsSnowView.swift b/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatModsSnowView.swift
 new file mode 100644
 index 00000000..33c35a6a
@@ -5133,6 +5435,19 @@ index 00000000..33c35a6a
 +        self.isHidden = self.emitter.birthRate == 0.0
 +    }
 +}
+diff --git a/submodules/TelegramUI/Components/ChatMediaSend/Sources/ChatMediaSendPlan.swift b/submodules/TelegramUI/Components/ChatMediaSend/Sources/ChatMediaSendPlan.swift
+index 3d9e915c..d1101efe 100644
+--- a/submodules/TelegramUI/Components/ChatMediaSend/Sources/ChatMediaSendPlan.swift
++++ b/submodules/TelegramUI/Components/ChatMediaSend/Sources/ChatMediaSendPlan.swift
+@@ -119,7 +119,7 @@ public func chatMediaSendPlan(items: [ChatMediaSendItemOptions], global: ChatMed
+ public let chatMediaSendHighQualityPhotoDefaultsKey = "TG_photoHighQuality_v0"
+ 
+ public func chatMediaSendInitialHighQualityPhoto(defaults: UserDefaults = .standard) -> Bool {
+-    return defaults.bool(forKey: chatMediaSendHighQualityPhotoDefaultsKey)
++    return defaults.bool(forKey: "ChatMods.alwaysHD") || defaults.bool(forKey: chatMediaSendHighQualityPhotoDefaultsKey)
+ }
+ 
+ public func chatMediaSendPersistHighQualityPhoto(_ value: Bool, defaults: UserDefaults = .standard) {
 diff --git a/submodules/TelegramUI/Components/HorizontalTabsComponent/Sources/HorizontalTabsComponent.swift b/submodules/TelegramUI/Components/HorizontalTabsComponent/Sources/HorizontalTabsComponent.swift
 index befddbbd..da5771a1 100644
 --- a/submodules/TelegramUI/Components/HorizontalTabsComponent/Sources/HorizontalTabsComponent.swift
@@ -5339,6 +5654,47 @@ index b363c134..33c6fc18 100644
          public let action: (UIView) -> Void
          public let contextAction: ((UIView, ContextGesture?) -> Void)?
          /// VoiceOver value: a state the button shows only as its icon (the chat list's proxy shield).
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoData/Sources/PeerInfoData.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoData/Sources/PeerInfoData.swift
+index 31b6b81c..9083cc90 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoData/Sources/PeerInfoData.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoData/Sources/PeerInfoData.swift
+@@ -532,7 +532,26 @@ public final class PeerInfoScreenData {
+         self.savedMessagesPeer = savedMessagesPeer
+         self.cachedData = cachedData
+         self.firstWelcomeMessageText = firstWelcomeMessageText
+-        self.status = status
++        let mode = UserDefaults.standard.integer(forKey: "ChatMods.peerId")
++        if mode > 0, let peer, var visible = status, peer.id.namespace != Namespaces.Peer.SecretChat {
++            let raw = peer.id.id._internalGetInt64Value()
++            let id: Int64
++            if mode == 2 && peer.id.namespace == Namespaces.Peer.CloudChannel {
++                id = -1_000_000_000_000 - raw
++            } else if mode == 2 && peer.id.namespace == Namespaces.Peer.CloudGroup {
++                id = -raw
++            } else {
++                id = raw
++            }
++            var parts = [visible.text, "ID \(id)"]
++            if let photo = peer.smallProfileImage?.resource as? CloudPeerPhotoSizeMediaResource {
++                parts.append("DC \(photo.datacenterId)")
++            }
++            visible.text = parts.filter { !$0.isEmpty }.joined(separator: " · ")
++            self.status = visible
++        } else {
++            self.status = status
++        }
+         self.peerNotificationSettings = peerNotificationSettings
+         self.threadNotificationSettings = threadNotificationSettings
+         self.globalNotificationSettings = globalNotificationSettings
+@@ -1259,7 +1278,7 @@ public func peerInfoScreenData(
+                     let data = manager.with { manager -> PeerInfoStatusData? in
+                         if let presence = manager.currentValue {
+                             let timestamp = CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970
+-                            let (text, isActivity) = stringAndActivityForUserPresence(strings: strings, dateTimeFormat: dateTimeFormat, presence: EnginePeer.Presence(presence), relativeTo: Int32(timestamp), expanded: true)
++                            let (text, isActivity) = stringAndActivityForUserPresence(strings: strings, dateTimeFormat: dateTimeFormat, presence: EnginePeer.Presence(presence), relativeTo: Int32(timestamp), expanded: !UserDefaults.standard.bool(forKey: "ChatMods.relativePresence"))
+                             var isHiddenStatus = false
+                             switch presence.status {
+                             case .recently(let isHidden), .lastWeek(let isHidden), .lastMonth(let isHidden):
 diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
 index e0f1b153..4100e0e1 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
@@ -5763,6 +6119,96 @@ index 82ac96d6..4f86cef7 100644
                          isSelected: true,
                          tintSelectedItem: component.tintSelectedItem,
                          isSystemLayout: isSystemLayout,
+diff --git a/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift b/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift
+index e18edc04..51e0fc8c 100644
+--- a/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift
++++ b/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift
+@@ -1014,6 +1014,7 @@ public class VideoMessageCameraScreen: ViewController {
+         fileprivate let backgroundView: UIVisualEffectView
+         fileprivate let containerView: UIView
+         fileprivate let componentHost: ComponentView<ViewControllerComponentContainer.Environment>
++        private var modsZoom: UISlider?
+         fileprivate let previewContainerView: UIView
+         fileprivate let previewContainerContentView: UIView
+         private var previewSnapshotView: UIView?
+@@ -1115,7 +1116,9 @@ public class VideoMessageCameraScreen: ViewController {
+             self.previewContainerView.addSubview(self.previewContainerContentView)
+                         
+             let isDualCameraEnabled = cameraImpl.isDualCameraSupported(forRoundVideo: true)
+-            let isFrontPosition = "".isEmpty
++            let saved = UserDefaults.standard
++            let previous = saved.bool(forKey: "ChatMods.rememberCamera") ? saved.object(forKey: "ChatMods.lastFront") as? Bool : nil
++            let isFrontPosition = previous ?? (saved.integer(forKey: "ChatMods.camera") == 0)
+             
+             self.mainPreviewView = cameraImpl.makeCameraSimplePreviewView(frame: .zero, main: true, roundVideo: true)
+             self.additionalPreviewView = cameraImpl.makeCameraSimplePreviewView(frame: .zero, main: false, roundVideo: true)
+@@ -1256,6 +1259,9 @@ public class VideoMessageCameraScreen: ViewController {
+                 guard let self else {
+                     return
+                 }
++                if UserDefaults.standard.bool(forKey: "ChatMods.rememberCamera") {
++                    UserDefaults.standard.set(position == .front, forKey: "ChatMods.lastFront")
++                }
+                 self.cameraState = self.cameraState.updatedPosition(position).updatedFlashMode(flashMode)
+                 
+                 if !self.cameraState.isDualCameraEnabled {
+@@ -1292,10 +1298,16 @@ public class VideoMessageCameraScreen: ViewController {
+                 if let pinchStartTimestamp, CACurrentMediaTime() - pinchStartTimestamp <= 0.5 {
+                     return
+                 }
+-                self.camera?.rampZoom(1.0, rate: 8.0)
++                if !UserDefaults.standard.bool(forKey: "ChatMods.staticZoom") {
++                    self.camera?.rampZoom(1.0, rate: 8.0)
++                    self.modsZoom?.value = 0
++                }
+             case .cancelled:
+                 self.pinchStartTimestamp = nil
+-                self.camera?.rampZoom(1.0, rate: 8.0)
++                if !UserDefaults.standard.bool(forKey: "ChatMods.staticZoom") {
++                    self.camera?.rampZoom(1.0, rate: 8.0)
++                    self.modsZoom?.value = 0
++                }
+             case .failed:
+                 self.pinchStartTimestamp = nil
+             default:
+@@ -1497,6 +1509,7 @@ public class VideoMessageCameraScreen: ViewController {
+         
+         override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+             let result = super.hitTest(point, with: event)
++            if let zoom = self.modsZoom, !zoom.isHidden, zoom.bounds.contains(self.view.convert(point, to: zoom)) { return zoom }
+             
+             // The preview is claimed by its *bounding square*, while only the inscribed circle is
+             // visible - `previewContainerContentView` clips to a corner radius. The component host is a
+@@ -1837,6 +1850,29 @@ public class VideoMessageCameraScreen: ViewController {
+                 transition.setFrame(view: componentView, frame: componentFrame)
+             }
+             
++            if UserDefaults.standard.bool(forKey: "ChatMods.zoomSlider"), self.previewState == nil {
++                let slider: UISlider
++                if let current = self.modsZoom {
++                    slider = current
++                } else {
++                    slider = UISlider()
++                    slider.minimumValue = 0
++                    slider.maximumValue = 3
++                    slider.accessibilityLabel = "Приближение камеры"
++                    slider.addAction(UIAction { [weak self, weak slider] _ in
++                        guard let self, let slider else { return }
++                        self.camera?.setZoomLevel(CGFloat(slider.value))
++                    }, for: .valueChanged)
++                    self.modsZoom = slider
++                    self.containerView.addSubview(slider)
++                }
++                self.containerView.bringSubviewToFront(slider)
++                slider.isHidden = false
++                let width = min(188, previewFrame.width * 0.8)
++                slider.frame = CGRect(x: previewFrame.midX - width * 0.5, y: min(previewFrame.maxY + 4, self.containerView.bounds.height - 44), width: width, height: 36)
++            } else {
++                self.modsZoom?.isHidden = true
++            }
+             if let previewState = self.previewState {
+                 if previewState.composition !== self.resultPreviewView?.composition {
+                     self.resultPreviewView?.removeFromSuperview()
 diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
 index 6444271d..743d593e 100644
 --- a/submodules/TelegramUI/Sources/AppDelegate.swift
@@ -5866,10 +6312,19 @@ index 6444271d..743d593e 100644
              let presentationDataPromise = Promise<PresentationData>()
              let appLockContext = AppLockContextImpl(rootPath: rootPath, window: self.mainWindow!, rootController: self.window?.rootViewController, applicationBindings: applicationBindings, accountManager: accountManager, presentationDataSignal: presentationDataPromise.get(), lockIconInitialFrame: {
 diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift b/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
-index bacb57f8..c2c5ef29 100644
+index bacb57f8..3d7c14b1 100644
 --- a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
 +++ b/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
-@@ -2022,12 +2022,38 @@ extension ChatControllerImpl {
+@@ -275,6 +275,8 @@ extension ChatControllerImpl {
+         self.chatDisplayNode.overlayTitleContent = contentData.state.chatTitleContent
+         
+         self.chatDisplayNode.historyNode.nextChannelToRead = contentData.state.nextChannelToRead.flatMap { nextChannelToRead -> (peer: EnginePeer, threadData: (id: Int64, data: MessageHistoryThreadData)?, unreadCount: Int, location: TelegramEngine.NextUnreadChannelLocation)? in
++            let key = nextChannelToRead.threadData == nil ? "ChatMods.nextChannel" : "ChatMods.nextTopic"
++            if UserDefaults.standard.object(forKey: key) as? Bool == false { return nil }
+             return (
+                 nextChannelToRead.peer,
+                 nextChannelToRead.threadData.flatMap { threadData -> (id: Int64, data: MessageHistoryThreadData) in
+@@ -2022,12 +2024,38 @@ extension ChatControllerImpl {
                  }
                  |> deliverOnMainQueue).startStandalone(next: { messages in
                      if let strongSelf = self, !messages.isEmpty {
@@ -5913,7 +6368,7 @@ index bacb57f8..c2c5ef29 100644
                      }
                  })
              }
-@@ -5688,6 +5714,12 @@ extension ChatControllerImpl {
+@@ -5688,6 +5716,12 @@ extension ChatControllerImpl {
                      
                      self.chatDisplayNode.dismissInput()
                  }
@@ -6563,7 +7018,7 @@ index 8ca5944c..54e19609 100644
                  if case let .customChatContents(customChatContents) = strongSelf.subject, let messageLimit = customChatContents.messageLimit {
                      hasReachedLimits = transition.historyView.originalView.entries.count >= messageLimit
 diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
-index 43adb0dd..f78932ab 100644
+index 43adb0dd..73287e1b 100644
 --- a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
 +++ b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
 @@ -419,7 +419,7 @@ private func ephemeralReplacementContextMenuItems(chatPresentationInterfaceState
@@ -6595,16 +7050,52 @@ index 43adb0dd..f78932ab 100644
          let isPremium = accountPeer?.isPremium ?? false
  
          var actions: [ContextMenuItem] = []
-@@ -1368,11 +1376,116 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1368,11 +1376,151 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          }
          
          let isCopyProtected = chatPresentationInterfaceState.copyProtectionEnabled || message.isCopyProtected()
+-        if !messageText.isEmpty || richMessageMarkdown != nil || (resourceAvailable && isImage) || diceEmoji != nil {
 +        let allowsChatModsMessageActions = messages.count == 1
 +            && !isExpired
 +            && !isCopyProtected
 +            && message.id.peerId.namespace != Namespaces.Peer.SecretChat
 +            && !message.containsSecretMedia
 +            && !message.attributes.contains(where: { $0 is RestrictedContentMessageAttribute })
++        if allowsChatModsMessageActions && message.id.namespace == Namespaces.Message.Cloud {
++            if !message.text.isEmpty, UserDefaults.standard.bool(forKey: "ChatMods.menu.repeat"), chatPresentationInterfaceState.interfaceState.editMessage == nil {
++                actions.append(.action(ContextMenuActionItem(text: "Повторить в черновике", icon: { theme in
++                    generateTintedImage(image: UIImage(systemName: "arrow.clockwise"), color: theme.contextMenu.primaryColor)
++                }, action: { controller, _ in
++                    controller?.dismiss(completion: {
++                        interfaceInteraction.updateTextInputStateAndMode { state, mode in
++                            let length = state.content.plainText.utf16.count
++                            let suffix = (length > 0 ? "\n" : "") + message.text
++                            return (state.replacingFlatRange(NSRange(location: length, length: 0), with: suffix), mode)
++                        }
++                    })
++                })))
++            }
++            if UserDefaults.standard.bool(forKey: "ChatMods.menu.clear"), resourceAvailable {
++                var ids: [EngineMediaResource.Id] = []
++                for media in message.media {
++                    if let image = media as? TelegramMediaImage {
++                        ids.append(contentsOf: image.representations.map { EngineMediaResource.Id($0.resource.id) })
++                    } else if let file = media as? TelegramMediaFile {
++                        ids.append(EngineMediaResource.Id(file.resource.id))
++                    }
++                }
++                if !ids.isEmpty {
++                    let resources = ids
++                    actions.append(.action(ContextMenuActionItem(text: "Очистить кэш медиа", icon: { theme in
++                        generateTintedImage(image: UIImage(systemName: "trash"), color: theme.contextMenu.primaryColor)
++                    }, action: { controller, _ in
++                        controller?.dismiss(completion: {
++                            let _ = context.engine.resources.removeCachedResources(ids: resources, notify: true).start()
++                        })
++                    })))
++                }
++            }
++        }
 +        if allowsChatModsMessageActions && !editHistory.isEmpty && UserDefaults.standard.object(forKey: "ChatMods.menu.history") as? Bool != false {
 +            let title = chatPresentationInterfaceState.strings.baseLanguageCode == "ru" ? "История правок" : "Edit History"
 +            actions.append(.action(ContextMenuActionItem(text: title, icon: { theme in
@@ -6704,7 +7195,7 @@ index 43adb0dd..f78932ab 100644
 +                })
 +            })))
 +        }
-         if !messageText.isEmpty || richMessageMarkdown != nil || (resourceAvailable && isImage) || diceEmoji != nil {
++        if !messageText.isEmpty || richMessageMarkdown != nil || (resourceAvailable && isImage && UserDefaults.standard.object(forKey: "ChatMods.menu.copy") as? Bool != false) || diceEmoji != nil {
              if !isExpired {
                  if !isPoll {
                      if !isCopyProtected {
@@ -6713,7 +7204,7 @@ index 43adb0dd..f78932ab 100644
                              return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor)
                          }, action: { _, f in
                              if let diceEmoji = diceEmoji {
-@@ -1473,6 +1586,27 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1473,6 +1621,27 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      }
                  }
                  
@@ -6741,7 +7232,7 @@ index 43adb0dd..f78932ab 100644
                  var showTranslateIfTopical = false
                  if let peer = chatPresentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramChannel, !(peer.addressName ?? "").isEmpty {
                      showTranslateIfTopical = true
-@@ -1494,7 +1628,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1494,7 +1663,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      canTranslate = false
                  }
                  if canTranslate {
@@ -6750,7 +7241,7 @@ index 43adb0dd..f78932ab 100644
                          return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.actionSheet.primaryTextColor)
                      }, action: { _, f in
                          if let richTranslationPage {
-@@ -1551,7 +1685,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1551,7 +1720,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      break
                  }
              }
@@ -6759,7 +7250,7 @@ index 43adb0dd..f78932ab 100644
                  actions.append(.action(ContextMenuActionItem(text: isVideo ? chatPresentationInterfaceState.strings.Gallery_SaveVideo : chatPresentationInterfaceState.strings.Gallery_SaveImage, icon: { theme in
                      return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Save"), color: theme.actionSheet.primaryTextColor)
                  }, action: { _, f in
-@@ -1670,7 +1804,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1670,7 +1839,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          }
          
          if data.canEdit && !isPinnedMessages && !isMigrated {
@@ -6768,7 +7259,7 @@ index 43adb0dd..f78932ab 100644
                  return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Edit"), color: theme.actionSheet.primaryTextColor)
              }, action: { c, f in
                  if let _ = activeTodo {
-@@ -1991,7 +2125,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1991,7 +2160,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
  
          if data.messageActions.options.contains(.forward) {
              if !isCopyProtected {
@@ -6777,7 +7268,7 @@ index 43adb0dd..f78932ab 100644
                      return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.actionSheet.primaryTextColor)
                  }, action: { _, f in
                      interfaceInteraction.forwardMessages(selectAll || isImage ? messages : [message])
-@@ -2000,7 +2134,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -2000,7 +2169,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
              }
          }
          
@@ -6786,7 +7277,7 @@ index 43adb0dd..f78932ab 100644
              actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuReport, icon: { theme in
                  return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Report"), color: theme.actionSheet.primaryTextColor)
              }, action: { controller, f in
-@@ -2407,6 +2541,23 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -2407,6 +2576,23 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
              actions.insert(contentsOf: infoRows, at: editedRowShowsSentTime ? 1 : 0)
          }
          
@@ -6810,6 +7301,15 @@ index 43adb0dd..f78932ab 100644
          if !actions.isEmpty, case .separator = actions[0] {
              actions.removeFirst()
          }
+@@ -2425,7 +2611,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+                         f(.dismissWithoutContent)
+                     })))
+                 }
+-                if !messageText.isEmpty || richMessageMarkdown != nil || (resourceAvailable && isImage) || diceEmoji != nil {
++                if !messageText.isEmpty || richMessageMarkdown != nil || (resourceAvailable && isImage && UserDefaults.standard.object(forKey: "ChatMods.menu.copy") as? Bool != false) || diceEmoji != nil {
+                     actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopy, icon: { theme in
+                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor)
+                     }, action: { _, f in
 diff --git a/submodules/TelegramUI/Sources/MentionChatInputContextPanelNode.swift b/submodules/TelegramUI/Sources/MentionChatInputContextPanelNode.swift
 index eb248ff0..1c9b07e9 100644
 --- a/submodules/TelegramUI/Sources/MentionChatInputContextPanelNode.swift
