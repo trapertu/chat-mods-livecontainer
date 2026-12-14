@@ -2,7 +2,7 @@ import Foundation
 
 // Compile with ChatModsCalculation.swift and ChatModsPills.swift, in a standalone test process.
 let store = UserDefaults.standard
-let keys = ["calc", "calc.math", "calc.time", "calc.units", "calc.money", "calc.system", "calc.groups", "calc.angle", "calc.currency", "pills", "pills.city", "pills.custom", "pills.taps", "pills.styles", "rates.at", "rates", "weather", "weatherRetry"].map { "ChatMods." + $0 }
+let keys = ["calc", "calc.math", "calc.time", "calc.units", "calc.money", "calc.system", "calc.groups", "calc.angle", "calc.currency", "pills", "pills.city", "pills.custom", "pills.taps", "pills.styles", "rates.at", "rates", "weather", "weatherRetry", "weather.error", "pills.btc", "pills.btc.error"].map { "ChatMods." + $0 }
 let snapshot = store.dictionaryRepresentation()
 defer { for key in keys { store.set(snapshot[key], forKey: key) } }
 for key in keys { store.removeObject(forKey: key) }
@@ -124,3 +124,51 @@ for invalid in ["{}", "[]", "false", String(repeating: " ", count: 65536) + fixt
 ChatModsPills.edit("Days", template: nil)
 precondition(ChatModsPills.style("Days") == .init() && ChatModsPills.exportWidget("Days") == nil)
 print("Calculation and Pill Stack tests passed")
+
+typealias Source = ChatModsPills.Feed
+let btcData = Data(#"{"bitcoin":{"usd":78400,"usd_24h_change":-1.72}}"#.utf8)
+let market = Source.bitcoin.values(btcData)!
+precondition(Source.bitcoin.values(Data(#"{"bitcoin":{"usd":true}}"#.utf8)) == nil)
+precondition(Source.currency.values(Data(#"{"base_code":"USD","rates":{"RUB":80,"EUR":0.93}}"#.utf8))?["rates.RUB"] == 80)
+precondition(Source.github.values(Data(#"{"message":"limit"}"#.utf8)) == nil)
+precondition(Source.github.values(Data(#"{"stargazers_count":4567}"#.utf8))?["stargazers_count"] == 4567)
+precondition(Source.forecast.values(Data(#"{"current":{"temperature_2m":2,"wind_speed_10m":9}}"#.utf8))?["current.wind_speed_10m"] == 9)
+let btcExample = ChatModsPills.fillFeed(Source.bitcoin.preset.text, values: market)
+precondition(btcExample == "78.4K $ -1.7%", btcExample)
+precondition(ChatModsPills.fillFeed("{x.y|mul:2|fixed:2|sign} {x.y|div:0|default:x}", values: ["x.y":3.5]) == "+7.00 x")
+precondition(ChatModsPills.fillFeed("{x.y|compact} {x.y|percent}", values: ["x.y":123456]) == "123K 12345600%")
+precondition(Source.bitcoin.preset.style.resolved(market).color == "RED")
+precondition(Source.bitcoin.preset.style.resolved(["bitcoin.usd_24h_change":1]).color == "ORANGE_BRIGHT")
+let expectedExamples: [Source: String] = [.github:"28.7K", .bitcoin:"78.4K $ -1.7%", .currency:"82.40 ₽", .forecast:"15° · 8 км/ч"]
+for source in Source.allCases {
+    let draft = source.preset
+    let preview = ChatModsPills.render("", preview: draft.text, previewStyle: draft.style)
+    precondition(preview == expectedExamples[source], preview)
+    precondition(ChatModsPills.saveWidget(original: nil, name: draft.name, template: draft.text, style: draft.style, tap: draft.tap))
+    let exported = ChatModsPills.exportWidget(draft.name)!
+    let imported = try! ChatModsPills.importWidget(exported)
+    precondition(imported.name != draft.name && imported.style == draft.style && imported.tap == draft.tap)
+    precondition(imported.text == draft.text)
+    var spec = try! JSONSerialization.jsonObject(with: exported) as! [String:Any]
+    for request in [["url":source.rawValue, "method":"POST"], ["url":source.rawValue + "&extra=1", "method":"GET"], ["url":source.rawValue, "method":"GET","headers":"x"]] {
+        spec["request"] = request
+        let rejected = try! JSONSerialization.data(withJSONObject:spec)
+        precondition((try? ChatModsPills.importWidget(rejected)) == nil)
+    }
+    ChatModsPills.edit(draft.name, template:nil)
+}
+let sample = Source.bitcoin.preset
+precondition(ChatModsPills.saveWidget(original: nil, name: sample.name, template: sample.text, style: sample.style, tap: sample.tap))
+store.set("Лимит запросов", forKey: "ChatMods.pills.btc.error")
+store.set(["at": Date().timeIntervalSince1970, "values": market] as [String:Any], forKey:"ChatMods.pills.btc")
+precondition(ChatModsPills.render(sample.name) == btcExample)
+precondition(ChatModsPills.details(sample.name).contains("Лимит запросов"))
+precondition(ChatModsPills.displayStyle(sample.name).color == "RED")
+store.set(["at": Date().timeIntervalSince1970 - 86460, "values": market] as [String:Any], forKey:"ChatMods.pills.btc")
+precondition(ChatModsPills.render(sample.name) == "Лимит запросов")
+ChatModsPills.edit(sample.name, template:nil)
+let originalPreset = #"{"v":1,"name":"GitHub","icon":{"type":"res","value":"pillstack_github"},"color":"GRAY","request":{"method":"GET","url":"https://api.github.com/repos/DrKLO/Telegram"},"text":"{stargazers_count|compact}","tap":{"open":"https://github.com/{full_name}"}}"#
+let github = try! ChatModsPills.importWidget(Data(originalPreset.utf8))
+precondition(github.tap == .github && github.style.feed == .github)
+precondition((try? ChatModsPills.importWidget(Data(originalPreset.replacingOccurrences(of:"{full_name}",with:"other").utf8))) == nil)
+print("exteraGram preset import, formatting, caching policy and export checks passed")

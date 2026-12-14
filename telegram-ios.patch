@@ -2132,10 +2132,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..8e6d6326
+index 00000000..41384952
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,1814 @@
+@@ -0,0 +1,1845 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import SpeechToTextSettingsScreen
@@ -3534,10 +3534,15 @@ index 00000000..8e6d6326
 +    private var widgetOriginal: String?
 +    private weak var widgetPreview: UILabel?
 +    private weak var templateField: UITextField?
-+    private static let tapOptions: [(String, ChatModsPills.Tap)] = [
-+        ("Следующий виджет", .cycle), ("Скопировать значение", .copy),
-+        ("Обновить из кэша", .refresh), ("Подробности", .details), ("Без действия", .disabled)
-+    ]
++    private static func tapOptions(_ feed: ChatModsPills.Feed?) -> [(String, ChatModsPills.Tap)] {
++        var items: [(String, ChatModsPills.Tap)] = [
++            ("Следующий виджет", .cycle), ("Скопировать значение", .copy),
++            (feed == nil ? "Обновить из кэша" : "Обновить данные", .refresh),
++            ("Подробности", .details), ("Без действия", .disabled)
++        ]
++        if feed == .github { items.append(("Открыть DrKLO/Telegram", .github)) }
++        return items
++    }
 +
 +    private func openWidget(_ draft: ChatModsPills.Draft, original: String? = nil) {
 +        let child = ModsScreen(context, .widget)
@@ -3580,7 +3585,7 @@ index 00000000..8e6d6326
 +        }
 +        alert.addAction(UIAlertAction(title: "Сохранить", style: .default) { [weak self, weak alert] _ in
 +            guard let value = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return }
-+            ChatModsPills.setCity(String(value.prefix(80)))
++            ChatModsPills.setCity(String(value.prefix(80)), activate: self?.page != .widget)
 +            self?.rebuild()
 +        })
 +        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
@@ -3589,8 +3594,8 @@ index 00000000..8e6d6326
 +
 +    @objc private func updateWidgetPreview() {
 +        guard let preview = widgetPreview else { return }
-+        let text = ChatModsPills.render("", preview: String(widgetDraft.text.prefix(256)))
-+        let style = widgetDraft.style
++        let text = ChatModsPills.render("", preview: String(widgetDraft.text.prefix(256)), previewStyle: widgetDraft.style)
++        let style = widgetDraft.style.preview
 +        preview.text = "  " + style.prefix + (text.isEmpty ? "Пример" : text) + "  "
 +        preview.backgroundColor = style.background
 +        preview.textColor = style.foreground
@@ -3704,8 +3709,22 @@ index 00000000..8e6d6326
 +        preview.widthAnchor.constraint(lessThanOrEqualTo: sample.widthAnchor, constant: -36).isActive = true
 +        widgetPreview = preview
 +        updateWidgetPreview()
-+        section("Предпросмотр", [sample])
-+        let tokens = ["time", "date", "disk", "weather", "USD", "EUR", "BTC", "GRAM"]
++        let source = widgetDraft.style.feed
++        section("Предпросмотр", [sample], "В редакторе сетевые значения показаны для примера. Запросы начнутся при показе сохранённого виджета в списке чатов.")
++        if let source {
++            var rows = [row(source.provider, "Раз в \(source.interval / 60) мин", icon: "globe")]
++            if source == .forecast {
++                rows.append(row("Город", ChatModsPills.city.isEmpty ? "Выбрать" : ChatModsPills.city) { $0.cityEditor() })
++            }
++            if source == .bitcoin {
++                rows.append(toggle("Красный при снижении за сутки", widgetDraft.style.redOnDrop) { screen, value in
++                    screen.widgetDraft.style.redOnDrop = value
++                    screen.updateWidgetPreview()
++                })
++            }
++            section("Источник", rows, source == .forecast ? "Для погоды используется общий город Pill Stack. Координаты города передаются Open-Meteo." : source.rawValue)
++        }
++        let tokens = source.map { $0.tokens + ["time", "date"] } ?? ["time", "date", "disk", "weather", "USD", "EUR", "BTC", "GRAM"]
 +        let insert = row("Вставить значение", icon: "plus.circle.fill") { screen in
 +            screen.choose("Вставить в шаблон", tokens.map { token in
 +                TextAlertAction(type: .genericAction, title: "{" + token + "}", action: { [weak screen] in
@@ -3721,9 +3740,10 @@ index 00000000..8e6d6326
 +            widgetInput("Значок · один эмодзи или символ", \.style.emoji)
 +        ], "Для отсчёта дней укажите дату в формате {$now|until:2030-01-01}. Курсы и погода используют настройки этого устройства.")
 +        section("Цвет", [widgetColors()])
-+        let tapTitle = Self.tapOptions.first(where: { $0.1 == widgetDraft.tap })?.0 ?? ""
++        let options = Self.tapOptions(source)
++        let tapTitle = options.first(where: { $0.1 == widgetDraft.tap })?.0 ?? ""
 +        section("", [row("При нажатии", tapTitle) { screen in
-+            screen.choose("При нажатии", Self.tapOptions.map { item in
++            screen.choose("При нажатии", options.map { item in
 +                TextAlertAction(type: .genericAction, title: item.0, action: { [weak screen] in
 +                    screen?.widgetDraft.tap = item.1
 +                    screen?.rebuild()
@@ -3733,6 +3753,10 @@ index 00000000..8e6d6326
 +        section("", [row("Сохранить виджет", icon: "checkmark.circle.fill") { screen in
 +            screen.view.endEditing(true)
 +            let draft = screen.widgetDraft
++            if draft.style.feed == .forecast && ChatModsPills.city.isEmpty {
++                screen.cityEditor()
++                return
++            }
 +            guard draft.style.valid else { screen.choose("Оставьте один символ или очистите значок.", []); return }
 +            guard ChatModsPills.saveWidget(original: screen.widgetOriginal, name: draft.name, template: draft.text, style: draft.style, tap: draft.tap) else {
 +                screen.choose("Укажите уникальное название до 32 символов и шаблон до 256 символов. Эмодзи могут занимать больше одного символа.", [])
@@ -3747,7 +3771,7 @@ index 00000000..8e6d6326
 +            let item = try ChatModsPills.importWidget(data)
 +            openWidget(item)
 +        } catch ChatModsPills.ImportIssue.unsupported {
-+            choose("Этот шаблон требует неподдерживаемой функции. Подходят локальные виджеты .pill версии 1 без HTTP-запросов, ссылок, правил и секретов.", [])
++            choose("Подходят локальные шаблоны .pill v1 и готовые источники exteraGram для погоды, курса доллара, Bitcoin и GitHub. Произвольные адреса, заголовки и секреты не поддерживаются.", [])
 +        } catch {
 +            choose("Не удалось прочитать виджет. Проверьте формат .pill и размер до 64 КБ.", [])
 +        }
@@ -3892,7 +3916,7 @@ index 00000000..8e6d6326
 +                    }))
 +                }
 +                choices.append(TextAlertAction(type: .genericAction, title: "При нажатии", action: { [weak screen] in
-+                    let options = Self.tapOptions
++                    let options = Self.tapOptions(ChatModsPills.style(name).feed)
 +                    let selected = ChatModsPills.tap(name)
 +                    screen?.choose("При нажатии", options.map { option in
 +                        let title = (selected == option.1 ? "✓ " : "") + option.0
@@ -3929,7 +3953,14 @@ index 00000000..8e6d6326
 +        }
 +        let load = row("Импорт виджета", icon: "square.and.arrow.down") { $0.importWidget() }
 +        let create = row("Создать виджет", icon: "plus.circle.fill") { $0.newWidget() }
-+        section("Активные виджеты", [create, load] + reorderRows, "Нажмите на виджет, чтобы настроить или скрыть его. Перетащите за маркер справа, чтобы изменить порядок. В строке поиска листайте виджеты свайпом. Действие по нажатию настраивается отдельно.")
++        let presets = row("Шаблоны exteraGram", icon: "square.grid.2x2", note: "Погода, валюты, Bitcoin и GitHub") { screen in
++            screen.choose("Шаблоны exteraGram", ChatModsPills.Feed.allCases.map { feed in
++                TextAlertAction(type: .genericAction, title: feed.title, action: { [weak screen] in
++                    screen?.openWidget(feed.preset)
++                })
++            })
++        }
++        section("Активные виджеты", [create, presets, load] + reorderRows, "Нажмите на виджет, чтобы настроить или скрыть его. Перетащите за маркер справа, чтобы изменить порядок. В строке поиска листайте виджеты свайпом. Действие по нажатию настраивается отдельно.")
 +        let hidden = ChatModsPills.all.filter { !active.contains($0) }
 +        if !hidden.isEmpty {
 +            section("Скрытые виджеты", hidden.map { name in
@@ -7262,7 +7293,7 @@ index 4f07a69c..b9b01780 100644
          "//submodules/AccountContext",
          "//submodules/TelegramCore",
 diff --git a/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListNavigationBar.swift b/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListNavigationBar.swift
-index e8c7db4f..5df82b4d 100644
+index e8c7db4f..b22c582a 100644
 --- a/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListNavigationBar.swift
 +++ b/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListNavigationBar.swift
 @@ -4,6 +4,7 @@ import Display
@@ -7326,7 +7357,7 @@ index e8c7db4f..5df82b4d 100644
          if lhs.hasOwnGlassContainer != rhs.hasOwnGlassContainer {
              return false
          }
-@@ -251,6 +270,124 @@ public final class ChatListNavigationBar: Component {
+@@ -251,6 +270,128 @@ public final class ChatListNavigationBar: Component {
  
      public final class View: UIView {
          private let edgeEffectView: EdgeEffectView
@@ -7347,13 +7378,17 @@ index e8c7db4f..5df82b4d 100644
 +            case .details:
 +                guard let presenter = self.window?.rootViewController, presenter.presentedViewController == nil else { return }
 +                let text = ChatModsPills.render(key)
-+                let details = UIAlertController(title: key, message: text, preferredStyle: .alert)
++                let details = UIAlertController(title: key, message: ChatModsPills.details(key), preferredStyle: .alert)
 +                details.addAction(UIAlertAction(title: "Скопировать", style: .default) { _ in
 +                    UIPasteboard.general.string = text
 +                })
 +                details.addAction(UIAlertAction(title: "Закрыть", style: .cancel))
 +                presenter.present(details, animated: true)
++            case .github:
++                guard ChatModsPills.style(key).feed == .github else { return }
++                self.component?.context.sharedContext.applicationBindings.openUrl("https://github.com/DrKLO/Telegram")
 +            case .refresh:
++                ChatModsPills.refresh(key)
 +                self.modsRenderPill()
 +            case .copy:
 +                let text = ChatModsPills.render(key)
@@ -7379,7 +7414,7 @@ index e8c7db4f..5df82b4d 100644
 +            guard let pill = self.modsPill, self.modsValues.indices.contains(self.modsIndex) else { return }
 +            let key = self.modsValues[self.modsIndex]
 +            let text = ChatModsPills.render(key)
-+            let style = ChatModsPills.style(key)
++            let style = ChatModsPills.displayStyle(key)
 +            pill.setTitle(style.prefix + text, for: .normal)
 +            pill.setTitleColor(style.foreground, for: .normal)
 +            pill.backgroundColor = style.background
@@ -7451,7 +7486,7 @@ index e8c7db4f..5df82b4d 100644
  
          // Layout remains in navigation bar coordinates when this view is hosted externally.
          public var edgeEffectBackgroundView: UIView {
-@@ -342,6 +479,7 @@ public final class ChatListNavigationBar: Component {
+@@ -342,6 +483,7 @@ public final class ChatListNavigationBar: Component {
              self.bottomContentsContainer.layer.anchorPoint = CGPoint()
              
              super.init(frame: frame)
@@ -7459,7 +7494,7 @@ index e8c7db4f..5df82b4d 100644
              
              self.addSubview(self.contentView)
              self.contentView.addSubview(self.edgeEffectView)
-@@ -648,6 +786,10 @@ public final class ChatListNavigationBar: Component {
+@@ -648,6 +790,10 @@ public final class ChatListNavigationBar: Component {
                  if let activeSearch = component.activeSearch, !activeSearch.isExternal {
                      searchRightInset += component.trailingButtonsInset
                  }
@@ -7470,7 +7505,7 @@ index e8c7db4f..5df82b4d 100644
                  let _ = searchContentNode.updateLayout(size: searchSize, leftInset: component.leftInset, rightInset: searchRightInset, transition: transition.containedViewLayoutTransition)
                  
                  var searchAlpha: CGFloat = search.isEnabled ? 1.0 : 0.5
-@@ -674,7 +816,22 @@ public final class ChatListNavigationBar: Component {
+@@ -674,7 +820,22 @@ public final class ChatListNavigationBar: Component {
              edgeEffectHeight = max(0.0, edgeEffectHeight)
              let edgeEffectFrame = CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: currentLayout.size.width, height: edgeEffectHeight))
              transition.setFrame(view: self.edgeEffectView, frame: edgeEffectFrame)
@@ -7494,7 +7529,7 @@ index e8c7db4f..5df82b4d 100644
              
              let headerTransition = transition
              
-@@ -978,6 +1135,8 @@ public final class ChatListNavigationBar: Component {
+@@ -978,6 +1139,8 @@ public final class ChatListNavigationBar: Component {
                      searchAccessoryHeight: component.searchAccessoryHeight,
                      hasEdgeEffect: component.hasEdgeEffect,
                      edgeEffectColor: component.edgeEffectColor,
@@ -11355,10 +11390,10 @@ index 00000000..560d1f71
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsPills.swift b/submodules/TelegramUIPreferences/Sources/ChatModsPills.swift
 new file mode 100644
-index 00000000..b96c7f79
+index 00000000..63b48ea5
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsPills.swift
-@@ -0,0 +1,379 @@
+@@ -0,0 +1,713 @@
 +import Foundation
 +
 +// Stable keys keep the previous active list intact across upgrades.
@@ -11382,10 +11417,179 @@ index 00000000..b96c7f79
 +        NotificationCenter.default.post(name: updated, object: nil)
 +    }
 +    public enum Tap: Int {
-+        case cycle, copy, refresh, details, disabled
++        case cycle, copy, refresh, details, disabled, github
 +    }
 +
-+    // Local subset of exteraGram CustomPillSpec v1. Imported data never defines a network request.
++    // Only the four built-in GET sources from exteraGram's CustomPillTemplates.
++    // URLs, headers and credentials from arbitrary documents never reach URLSession.
++    public enum Feed: String, CaseIterable {
++        case bitcoin = "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd&include_24hr_change=true"
++        case currency = "https://open.er-api.com/v6/latest/USD"
++        case github = "https://api.github.com/repos/DrKLO/Telegram"
++        case forecast = "https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,wind_speed_10m"
++
++        public var title: String {
++            switch self {
++            case .bitcoin: return "Bitcoin"
++            case .currency: return "Курс доллара"
++            case .github: return "GitHub"
++            case .forecast: return "Температура и ветер"
++            }
++        }
++        public var provider: String {
++            switch self {
++            case .bitcoin: return "CoinGecko"
++            case .currency: return "ExchangeRate-API"
++            case .github: return "GitHub · DrKLO/Telegram"
++            case .forecast: return "Open-Meteo"
++            }
++        }
++        public var interval: Int {
++            switch self {
++            case .bitcoin: return 300
++            case .forecast: return 1800
++            case .currency, .github: return 3600
++            }
++        }
++        public var tokens: [String] {
++            switch self {
++            case .bitcoin: return ["bitcoin.usd|compact", "bitcoin.usd_24h_change|fixed:1|sign"]
++            case .currency: return ["rates.RUB|fixed:2", "rates.EUR|fixed:3", "rates.GBP|fixed:3", "rates.CNY|fixed:2", "rates.KZT|fixed:2"]
++            case .github: return ["stargazers_count|compact", "forks_count|compact", "open_issues_count"]
++            case .forecast: return ["current.temperature_2m|round", "current.wind_speed_10m|round"]
++            }
++        }
++        public var preset: Draft {
++            let text: String
++            let color: String
++            let emoji: String
++            switch self {
++            case .bitcoin:
++                text = "{bitcoin.usd|compact} $ {bitcoin.usd_24h_change|fixed:1|sign}%"
++                color = "ORANGE_BRIGHT"
++                emoji = "₿"
++            case .currency:
++                text = "{rates.RUB|fixed:2} ₽"
++                color = "GREEN_DEEP"
++                emoji = "$"
++            case .github:
++                text = "{stargazers_count|compact}"
++                color = "GRAY"
++                emoji = "⭐"
++            case .forecast:
++                text = "{current.temperature_2m|round}° · {current.wind_speed_10m|round} км/ч"
++                color = "BLUE_ALT"
++                emoji = "⛅"
++            }
++            var style = Style(color: color, emoji: emoji)
++            style.feed = self
++            style.redOnDrop = self == .bitcoin
++            return Draft(name: uniqueName(title), text: text, style: style, tap: self == .github ? .github : .details)
++        }
++
++        // Used only in the editor. Never fetch while importing or previewing a file.
++        var example: [String: Double] {
++            switch self {
++            case .bitcoin: return ["bitcoin.usd": 78400, "bitcoin.usd_24h_change": -1.72]
++            case .currency: return ["rates.RUB": 82.4, "rates.EUR": 0.914, "rates.GBP": 0.765, "rates.CNY": 7.16, "rates.KZT": 500.8]
++            case .github: return ["stargazers_count": 28700, "forks_count": 9800, "open_issues_count": 123]
++            case .forecast: return ["current.temperature_2m": 14.8, "current.wind_speed_10m": 8.3]
++            }
++        }
++
++        func values(_ data: Data) -> [String: Double]? {
++            guard data.count <= 524288, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
++            var values: [String: Double] = [:]
++            func number(_ key: String, _ raw: Any?) {
++                guard let n = raw as? NSNumber, String(cString: n.objCType) != "c", n.doubleValue.isFinite else { return }
++                values[key] = n.doubleValue
++            }
++            switch self {
++            case .bitcoin:
++                guard let btc = json["bitcoin"] as? [String: Any] else { return nil }
++                number("bitcoin.usd", btc["usd"])
++                number("bitcoin.usd_24h_change", btc["usd_24h_change"])
++                guard values["bitcoin.usd"] != nil else { return nil }
++            case .currency:
++                guard let rates = json["rates"] as? [String: Any], json["base_code"] as? String == "USD" else { return nil }
++                for (key, raw) in rates where key.utf8.count == 3 && key.utf8.allSatisfy({ (65...90).contains($0) }) {
++                    number("rates." + key, raw)
++                }
++            case .github:
++                for key in ["stargazers_count", "forks_count", "open_issues_count"] { number(key, json[key]) }
++                guard values["stargazers_count"] != nil else { return nil }
++            case .forecast:
++                guard let current = json["current"] as? [String: Any] else { return nil }
++                number("current.temperature_2m", current["temperature_2m"])
++                number("current.wind_speed_10m", current["wind_speed_10m"])
++            }
++            return values.isEmpty ? nil : values
++        }
++
++        var cacheKey: String {
++            switch self {
++            case .forecast: return "ChatMods.weather"
++            case .bitcoin: return "ChatMods.pills.btc"
++            case .github: return "ChatMods.pills.github"
++            case .currency: return "ChatMods.pills.exchange"
++            }
++        }
++    }
++
++    private static let feedToken = try? NSRegularExpression(pattern: #"\{([^{}]+)\}"#)
++    static func fillFeed(_ text: String, values: [String: Double]) -> String {
++        guard let regex = feedToken else { return text }
++        var result = text
++        for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
++            guard let full = Range(match.range, in: result), let inside = Range(match.range(at: 1), in: result) else { continue }
++            let parts = result[inside].split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }
++            guard let key = parts.first, key.contains(".") || key.hasSuffix("_count") else { continue }
++            var value = values[key] ?? Double.nan
++            var digits: Int?
++            var fallback = "—"
++            for filter in parts.dropFirst() {
++                let args = filter.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
++                let argument = args.count == 2 ? String(args[1]) : ""
++                switch args.first {
++                case "fixed": digits = min(8, max(0, Int(argument) ?? 0))
++                case "round": digits = 0
++                case "abs": value = abs(value)
++                case "mul": value *= Double(argument) ?? .nan
++                case "div": value /= Double(argument) ?? .nan
++                case "add": value += Double(argument) ?? .nan
++                case "sub": value -= Double(argument) ?? .nan
++                case "percent": value *= 100
++                case "default": fallback = argument
++                default: break
++                }
++            }
++            guard value.isFinite && abs(value) < 1e30 else { result.replaceSubrange(full, with: fallback); continue }
++            var suffix = ""
++            if parts.contains("compact") {
++                for (scale, unit) in [(1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")] where abs(value) >= scale {
++                    value /= scale
++                    suffix = unit
++                    break
++                }
++            }
++            let precision = digits ?? (suffix.isEmpty ? (parts.contains("compact") ? 2 : 8) : (abs(value) >= 100 ? 0 : 1))
++            var input = abs(value) < 1e-12 ? Decimal(0) : Decimal(value)
++            var rounded = Decimal()
++            NSDecimalRound(&rounded, &input, precision, .plain)
++            var number = NSDecimalNumber(decimal: rounded).stringValue
++            if let digits, digits > 0 {
++                if !number.contains(".") { number += "." }
++                let places = number.split(separator: ".", omittingEmptySubsequences: false).last?.count ?? 0
++                number += String(repeating: "0", count: max(0, digits - places))
++            }
++            if value > 0 && parts.contains("sign") { number = "+" + number }
++            if parts.contains("percent") { suffix += "%" }
++            result.replaceSubrange(full, with: number + suffix)
++        }
++        return result
++    }
++
++
 +    public static let palette: [(String, UInt32)] = [
 +        ("NEUTRAL", 0x8699aa), ("RED", 0xf45255), ("ORANGE_DEEP", 0xe26314), ("ORANGE_BRIGHT", 0xefa612),
 +        ("YELLOW", 0xf4c430), ("GREEN", 0x55ca47), ("GREEN_DEEP", 0x1d8b5d), ("TEAL", 0x169884),
@@ -11396,6 +11600,7 @@ index 00000000..b96c7f79
 +        if color.first == "#", color.utf8.count == 7, color.dropFirst().allSatisfy({ $0.isHexDigit }) {
 +            return UInt32(color.dropFirst(), radix: 16)
 +        }
++        if color == "BLUE_ALT" { return 0x339af0 }
 +        return palette.first(where: { $0.0 == color })?.1
 +    }
 +
@@ -11403,10 +11608,19 @@ index 00000000..b96c7f79
 +    public struct Style: Equatable {
 +        public var color: String
 +        public var emoji: String
++        public var feed: Feed?
++        public var redOnDrop = false
++
++        public func resolved(_ values: [String: Double]) -> Style {
++            var result = self
++            if redOnDrop && feed == .bitcoin && (values["bitcoin.usd_24h_change"] ?? 0) < 0 { result.color = "RED" }
++            return result
++        }
 +        public init(color: String = "NEUTRAL", emoji: String = "") {
 +            self.color = color
 +            self.emoji = emoji
 +        }
++        public var preview: Style { resolved(feed?.example ?? [:]) }
 +        public var valid: Bool {
 +            rgb(color) != nil && (emoji.isEmpty || (emoji.count == 1 && emoji.utf16.count <= 32 && !emoji.contains(where: { $0.isWhitespace }) && !emoji.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) && $0.value != 0x200d })))
 +        }
@@ -11415,7 +11629,9 @@ index 00000000..b96c7f79
 +    public static func style(_ key: String) -> Style {
 +        guard let data = prefs.dictionary(forKey: stylesKey)?[key] as? [String: String],
 +              let color = data["color"], let emoji = data["emoji"] else { return Style() }
-+        let value = Style(color: color, emoji: emoji)
++        var value = Style(color: color, emoji: emoji)
++        value.feed = data["feed"].flatMap(Feed.init(rawValue:))
++        value.redOnDrop = data["redOnDrop"] == "1"
 +        return value.valid ? value : Style()
 +    }
 +
@@ -11462,6 +11678,7 @@ index 00000000..b96c7f79
 +        guard let item = draft(key) else { return nil }
 +        let action: String
 +        switch item.tap {
++        case .github: action = "none"
 +        case .copy: action = "copy"
 +        case .refresh: action = "refresh"
 +        case .details: action = "details"
@@ -11470,6 +11687,17 @@ index 00000000..b96c7f79
 +        let icon = item.style.emoji.isEmpty ? ["type": "res", "value": "pillstack_code"] : ["type": "emoji", "value": item.style.emoji]
 +        var spec: [String: Any] = ["v": 1, "name": item.name, "text": item.text, "color": item.style.color, "icon": icon, "tap": action]
 +        if item.tap == .cycle { spec["chatModsCycle"] = true }
++        if let source = item.style.feed {
++            spec["request"] = ["method": "GET", "url": source.rawValue]
++            spec["refresh"] = source.interval
++            if source == .github && item.tap == .github {
++                spec["tap"] = ["open": "https://github.com/{full_name}"]
++            }
++            if source == .bitcoin && item.style.redOnDrop {
++                let rule: [String: Any] = ["if": ["bitcoin.usd_24h_change", "<", "0"], "then": ["color": "RED"]]
++                spec["rules"] = [rule]
++            }
++        }
 +        return try? JSONSerialization.data(withJSONObject: spec, options: [.sortedKeys, .prettyPrinted])
 +    }
 +
@@ -11479,8 +11707,22 @@ index 00000000..b96c7f79
 +        guard trimmed.first == "{" else { throw ImportIssue.invalid }
 +        let data = Data(trimmed.utf8)
 +        guard let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw ImportIssue.invalid }
-+        guard fields["request"] == nil, fields["secrets"] == nil, fields["rules"] == nil,
-+              fields["tap"] == nil || fields["tap"] is String else { throw ImportIssue.unsupported }
++        guard fields["secrets"] == nil else { throw ImportIssue.unsupported }
++        var source: Feed?
++        if let request = fields["request"] {
++            guard let object = request as? [String: String], let url = object["url"],
++                  let feed = Feed(rawValue: url), object == ["method": "GET", "url": url] else { throw ImportIssue.unsupported }
++            source = feed
++        }
++        var redOnDrop = false
++        if let rawRules = fields["rules"] {
++            guard let rules = rawRules as? [[String: Any]], rules.count <= 1 else { throw ImportIssue.unsupported }
++            if let rule = rules.first {
++                guard source == .bitcoin, rule["if"] as? [String] == ["bitcoin.usd_24h_change", "<", "0"],
++                      rule["then"] as? [String: String] == ["color": "RED"] else { throw ImportIssue.unsupported }
++                redOnDrop = true
++            }
++        }
 +        guard let rawName = fields["name"] as? String, let rawText = fields["text"] as? String,
 +              let version = fields["v"] as? Int, fields["color"] == nil || fields["color"] is String else { throw ImportIssue.invalid }
 +        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -11489,23 +11731,31 @@ index 00000000..b96c7f79
 +              name.rangeOfCharacter(from: .newlines) == nil, text.rangeOfCharacter(from: .newlines) == nil else { throw ImportIssue.invalid }
 +        guard version == 1, !text.contains("{secret."), !text.contains("{$body"), !text.contains("{$status") else { throw ImportIssue.unsupported }
 +        let action: Tap
-+        switch fields["tap"] as? String ?? "refresh" {
-+        case "copy": action = .copy
-+        case "none": action = fields["chatModsCycle"] as? Bool == true ? .cycle : .disabled
-+        case "refresh": action = .refresh
-+        case "details": action = .details
-+        default: throw ImportIssue.unsupported
++        if let object = fields["tap"] as? [String: String], source == .github, object == ["open": "https://github.com/{full_name}"] {
++            action = .github
++        } else {
++            guard fields["tap"] == nil || fields["tap"] is String else { throw ImportIssue.unsupported }
++            switch fields["tap"] as? String ?? "refresh" {
++            case "copy": action = .copy
++            case "none": action = fields["chatModsCycle"] as? Bool == true ? .cycle : .disabled
++            case "refresh": action = .refresh
++            case "details": action = .details
++            default: throw ImportIssue.unsupported
++            }
 +        }
 +        var emoji = ""
 +        if let rawIcon = fields["icon"] {
 +            guard let icon = rawIcon as? [String: String], let type = icon["type"], let value = icon["value"] else { throw ImportIssue.invalid }
 +            switch type {
 +            case "emoji": emoji = value
-+            case "res": emoji = value == "filled_poll_deadline_24" ? "⏳" : ""
++            case "res":
++                emoji = ["filled_poll_deadline_24": "⏳", "pillstack_github": "⭐", "pillstack_btc": "₿", "pillstack_usd": "$", "weather_cloudy": "⛅"][value] ?? ""
 +            default: throw ImportIssue.unsupported
 +            }
 +        }
-+        let style = Style(color: fields["color"] as? String ?? "NEUTRAL", emoji: emoji)
++        var style = Style(color: fields["color"] as? String ?? "NEUTRAL", emoji: emoji)
++        style.feed = source
++        style.redOnDrop = redOnDrop
 +        guard style.valid else { throw ImportIssue.invalid }
 +        return Draft(name: uniqueName(name), text: text, style: style, tap: action)
 +    }
@@ -11536,7 +11786,7 @@ index 00000000..b96c7f79
 +    }
 +
 +    public static func setTap(_ key: String, _ action: Tap) {
-+        guard all.contains(key) else { return }
++        guard all.contains(key), action != .github || style(key).feed == .github else { return }
 +        var actions = prefs.dictionary(forKey: actionsKey) ?? [:]
 +        actions[key] = action == .cycle ? nil : action.rawValue
 +        prefs.set(actions, forKey: actionsKey)
@@ -11548,7 +11798,8 @@ index 00000000..b96c7f79
 +        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
 +        let template = template.trimmingCharacters(in: .whitespacesAndNewlines)
 +        var entries = custom
-+        guard !name.isEmpty, name.utf16.count <= 32, !template.isEmpty, template.utf16.count <= 256, style?.valid != false,
++        guard tap != .github || style?.feed == .github,
++              !name.isEmpty, name.utf16.count <= 32, !template.isEmpty, template.utf16.count <= 256, style?.valid != false,
 +              name.rangeOfCharacter(from: .newlines) == nil, template.rangeOfCharacter(from: .newlines) == nil,
 +              !builtins.contains(name), name == original || entries[name] == nil else { return false }
 +        var list = active
@@ -11567,7 +11818,10 @@ index 00000000..b96c7f79
 +        }
 +        if let style {
 +            var styles = prefs.dictionary(forKey: stylesKey) ?? [:]
-+            styles[name] = ["color": style.color, "emoji": style.emoji]
++            var fields = ["color": style.color, "emoji": style.emoji]
++            fields["feed"] = style.feed?.rawValue
++            if style.redOnDrop { fields["redOnDrop"] = "1" }
++            styles[name] = fields
 +            prefs.set(styles, forKey: stylesKey)
 +        }
 +        if let tap {
@@ -11611,7 +11865,45 @@ index 00000000..b96c7f79
 +        return String(format: "%.0f%%", 100 * (1 - free.doubleValue / total.doubleValue))
 +    }
 +
-+    public static func render(_ key: String, preview: String? = nil) -> String {
++    private static func cached(_ feed: Feed, now: Date) -> [String: Double]? {
++        guard let item = prefs.dictionary(forKey: feed.cacheKey), let at = item["at"] as? Double else { return nil }
++        let age = now.timeIntervalSince1970 - at
++        guard age >= 0, age <= (feed == .forecast ? 7200 : 86400) else { return nil }
++        if feed == .forecast {
++            guard let temp = item["temp"] as? Double, let wind = item["wind"] as? Double else { return nil }
++            return ["current.temperature_2m": temp, "current.wind_speed_10m": wind]
++        }
++        return item["values"] as? [String: Double]
++    }
++
++    public static func displayStyle(_ key: String) -> Style {
++        let base = style(key)
++        guard let feed = base.feed else { return base }
++        return base.resolved(cached(feed, now: Date()) ?? [:])
++    }
++
++    public static func details(_ key: String) -> String {
++        let text = render(key)
++        guard let feed = style(key).feed else { return text }
++        var lines = [text, feed.provider]
++        if let at = prefs.dictionary(forKey: feed.cacheKey)?["at"] as? Double, cached(feed, now: Date()) != nil {
++            lines.append("Обновлено " + DateFormatter.localizedString(from: Date(timeIntervalSince1970: at), dateStyle: .short, timeStyle: .short))
++        }
++        if let warning = prefs.string(forKey: feed.cacheKey + ".error"), warning != text { lines.append(warning) }
++        return lines.joined(separator: "\n")
++    }
++
++    public static func refresh(_ key: String) {
++        #if os(iOS)
++        if let feed = style(key).feed {
++            request(feed, now: Date(), force: true)
++        } else if key == "Погода" {
++            request(.forecast, now: Date(), force: true)
++        }
++        #endif
++    }
++
++    public static func render(_ key: String, preview: String? = nil, previewStyle: Style? = nil) -> String {
 +        let now = Date()
 +        func date(_ time: Bool) -> String {
 +            DateFormatter.localizedString(from: now, dateStyle: time ? .none : .short, timeStyle: time ? .short : .none)
@@ -11624,6 +11916,20 @@ index 00000000..b96c7f79
 +        case "Погода": return weather()
 +        default:
 +            guard var text = preview ?? custom[key] else { return key }
++            if let source = (previewStyle ?? style(key)).feed {
++                if preview != nil {
++                    text = fillFeed(text, values: source.example)
++                } else {
++                    if source == .forecast && city.isEmpty { return "Нет города" }
++                    #if os(iOS)
++                    request(source, now: now)
++                    #endif
++                    guard let values = cached(source, now: now) else {
++                        return prefs.string(forKey: source.cacheKey + ".error") ?? "Загрузка…"
++                    }
++                    text = fillFeed(text, values: values)
++                }
++            }
 +            for token in ["time", "date", "disk", "weather", "USD", "EUR", "BTC", "GRAM"] {
 +                let pattern = "{" + token + "}"
 +                guard text.contains(pattern) else { continue }
@@ -11632,8 +11938,8 @@ index 00000000..b96c7f79
 +                case "time": replacement = date(true)
 +                case "date": replacement = date(false)
 +                case "disk": replacement = disk()
-+                case "weather": replacement = weather()
-+                default: replacement = quote(token)
++                case "weather": replacement = previewStyle == nil ? weather() : "⛅ 15°C"
++                default: replacement = previewStyle == nil ? quote(token) : "…"
 +                }
 +                text = text.replacingOccurrences(of: pattern, with: replacement)
 +            }
@@ -11645,11 +11951,12 @@ index 00000000..b96c7f79
 +        prefs.string(forKey: "ChatMods.pills.city") ?? ""
 +    }
 +
-+    public static func setCity(_ value: String) {
++    public static func setCity(_ value: String, activate: Bool = true) {
 +        prefs.set(value, forKey: "ChatMods.pills.city")
 +        prefs.removeObject(forKey: "ChatMods.weather")
 +        prefs.removeObject(forKey: "ChatMods.weatherRetry")
-+        update(value.isEmpty || active.contains("Погода") ? active : active + ["Погода"])
++        prefs.removeObject(forKey: "ChatMods.weather.error")
++        update(!activate || value.isEmpty || active.contains("Погода") ? active : active + ["Погода"])
 +    }
 +
 +    private static func weather() -> String {
@@ -11663,34 +11970,96 @@ index 00000000..b96c7f79
 +            fetchWeather(query)
 +        }
 +        #endif
-+        guard (0...7200).contains(age), let temperature = cached?["temp"] as? Double else { return "Погода —" }
++        guard (0...7200).contains(age), let temperature = cached?["temp"] as? Double else { return prefs.string(forKey: "ChatMods.weather.error") ?? "Погода —" }
 +        let symbol = cached?["icon"] as? String ?? ""
 +        return symbol + String(format: " %.0f°C", temperature)
 +    }
 +
 +}
 +
-+#if os(iOS)
++#if canImport(FoundationNetworking)
++import FoundationNetworking
++#endif
++
 +extension ChatModsPills {
++    private final class FeedDelegate: NSObject, URLSessionTaskDelegate {
++        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
++            completionHandler(nil)
++        }
++    }
++
++    private static let feedSession: URLSession = {
++        let config = URLSessionConfiguration.ephemeral
++        config.httpShouldSetCookies = false
++        config.urlCredentialStorage = nil
++        config.timeoutIntervalForResource = 15
++        config.requestCachePolicy = .reloadIgnoringLocalCacheData
++        return URLSession(configuration: config, delegate: FeedDelegate(), delegateQueue: nil)
++    }()
++
++    private static func request(_ feed: Feed, now: Date, force: Bool = false) {
++        let key = feed.cacheKey
++        let stamp = now.timeIntervalSince1970
++        let age = stamp - ((prefs.dictionary(forKey: key)?["at"] as? Double) ?? 0)
++        if !force && age >= 0 && age < Double(feed.interval) && cached(feed, now: now) != nil { return }
++        if feed == .forecast {
++            guard !city.isEmpty, prefs.double(forKey: "ChatMods.weatherRetry") <= stamp else { return }
++            prefs.set(stamp + 120, forKey: "ChatMods.weatherRetry")
++            fetchWeather(city)
++            return
++        }
++        guard stamp >= prefs.double(forKey: key + ".retry"), let url = URL(string: feed.rawValue) else { return }
++        prefs.set(stamp + 60, forKey: key + ".retry")
++        var request = URLRequest(url: url)
++        request.setValue("exteraGram-iOS-PillStack/1", forHTTPHeaderField: "User-Agent")
++        feedSession.dataTask(with: request) { data, response, _ in
++            let code = (response as? HTTPURLResponse)?.statusCode
++            let values = code == 200 ? data.flatMap { feed.values($0) } : nil
++            let limited = code == 429 || (code == 403 && feed == .github)
++            DispatchQueue.main.async {
++                let timestamp = Date().timeIntervalSince1970
++                if let values {
++                    prefs.set(["at": timestamp, "values": values] as [String: Any], forKey: key)
++                    prefs.removeObject(forKey: key + ".error")
++                } else {
++                    prefs.set(limited ? "Лимит запросов" : "Нет данных", forKey: key + ".error")
++                    prefs.set(timestamp + (limited ? 900 : 120), forKey: key + ".retry")
++                }
++                NotificationCenter.default.post(name: updated, object: nil)
++            }
++        }.resume()
++    }
++
 +    private struct Places: Decodable {
 +        struct City: Decodable { let latitude: Double; let longitude: Double }
 +        let results: [City]
 +    }
 +    private struct Forecast: Decodable {
-+        struct Current: Decodable { let temperature_2m: Double; let weather_code: Int }
++        struct Current: Decodable { let temperature_2m: Double; let weather_code: Int; let wind_speed_10m: Double }
 +        let current: Current
 +    }
-+    private static let session = URLSession(configuration: .ephemeral)
++    private static func weatherError(_ query: String, _ error: String = "Нет данных") {
++        DispatchQueue.main.async {
++            guard city == query else { return }
++            prefs.set(error, forKey: "ChatMods.weather.error")
++            NotificationCenter.default.post(name: updated, object: nil)
++        }
++    }
 +    private static func fetchWeather(_ query: String) {
 +        var address = URLComponents(string: "https://geocoding-api.open-meteo.com/v1/search")
 +        address?.queryItems = [URLQueryItem(name: "name", value: query), URLQueryItem(name: "count", value: "1")]
 +        guard let url = address?.url else { return }
-+        session.dataTask(with: url) { data, _, _ in
-+            guard let data, let places = try? JSONDecoder().decode(Places.self, from: data),
++        feedSession.dataTask(with: url) { data, response, _ in
++            guard let data, (response as? HTTPURLResponse)?.statusCode == 200 else { weatherError(query); return }
++            guard let places = try? JSONDecoder().decode(Places.self, from: data),
 +                  let place = places.results.first, city == query,
-+                  let forecast = URL(string: "https://api.open-meteo.com/v1/forecast?latitude=\(place.latitude)&longitude=\(place.longitude)&current=temperature_2m,weather_code") else { return }
-+            session.dataTask(with: forecast) { data, _, _ in
-+                guard let data, let result = try? JSONDecoder().decode(Forecast.self, from: data) else { return }
++                  let forecast = URL(string: "https://api.open-meteo.com/v1/forecast?latitude=\(place.latitude)&longitude=\(place.longitude)&current=temperature_2m,weather_code,wind_speed_10m") else {
++                weatherError(query, "Город не найден")
++                return
++            }
++            feedSession.dataTask(with: forecast) { data, response, _ in
++                guard let data, (response as? HTTPURLResponse)?.statusCode == 200,
++                      let result = try? JSONDecoder().decode(Forecast.self, from: data) else { weatherError(query); return }
 +                let icon: String
 +                switch result.current.weather_code {
 +                case 0: icon = "☀️"
@@ -11702,15 +12071,15 @@ index 00000000..b96c7f79
 +                }
 +                DispatchQueue.main.async {
 +                    guard city == query else { return }
-+                    let payload: [String: Any] = ["at": Date().timeIntervalSince1970, "temp": result.current.temperature_2m, "icon": icon]
++                    let payload: [String: Any] = ["at": Date().timeIntervalSince1970, "temp": result.current.temperature_2m, "wind": result.current.wind_speed_10m, "icon": icon]
 +                    prefs.set(payload, forKey: "ChatMods.weather")
++                    prefs.removeObject(forKey: "ChatMods.weather.error")
 +                    NotificationCenter.default.post(name: updated, object: nil)
 +                }
 +            }.resume()
 +        }.resume()
 +    }
 +}
-+#endif
 +
 +#if os(iOS)
 +import UIKit
