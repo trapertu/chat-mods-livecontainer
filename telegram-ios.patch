@@ -6955,7 +6955,7 @@ index 4f07a69c..b9b01780 100644
          "//submodules/AccountContext",
          "//submodules/TelegramCore",
 diff --git a/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListNavigationBar.swift b/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListNavigationBar.swift
-index e8c7db4f..4805cd1e 100644
+index e8c7db4f..5df82b4d 100644
 --- a/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListNavigationBar.swift
 +++ b/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatListNavigationBar.swift
 @@ -4,6 +4,7 @@ import Display
@@ -6966,7 +6966,23 @@ index e8c7db4f..4805cd1e 100644
  import ComponentDisplayAdapters
  import SearchUI
  import AccountContext
-@@ -83,6 +84,8 @@ public final class ChatListNavigationBar: Component {
+@@ -14,6 +15,15 @@ import GlassBackgroundComponent
+ import SideColumnLayout
+ import NavigationBarComponent
+ 
++private final class ChatModsPillButton: UIButton {
++    override func layoutSubviews() {
++        super.layoutSubviews()
++        guard let label = self.titleLabel, self.bounds.width > 10 else { return }
++        label.frame = self.bounds.insetBy(dx: 5, dy: 0)
++        label.textAlignment = .center
++    }
++}
++
+ private func searchScrollHeightValue() -> CGFloat {
+     return 54.0
+ }
+@@ -83,6 +93,8 @@ public final class ChatListNavigationBar: Component {
      public let searchAccessoryHeight: CGFloat
      public let hasEdgeEffect: Bool
      public let edgeEffectColor: UIColor?
@@ -6975,7 +6991,7 @@ index e8c7db4f..4805cd1e 100644
      public let hasOwnGlassContainer: Bool
      public let activateSearch: (NavigationBarSearchContentNode) -> Void
      public let openStatusSetup: (UIView) -> Void
-@@ -117,6 +120,8 @@ public final class ChatListNavigationBar: Component {
+@@ -117,6 +129,8 @@ public final class ChatListNavigationBar: Component {
          searchAccessoryHeight: CGFloat = 0.0,
          hasEdgeEffect: Bool = true,
          edgeEffectColor: UIColor? = nil,
@@ -6984,7 +7000,7 @@ index e8c7db4f..4805cd1e 100644
          hasOwnGlassContainer: Bool = true,
          activateSearch: @escaping (NavigationBarSearchContentNode) -> Void,
          openStatusSetup: @escaping (UIView) -> Void,
-@@ -148,6 +153,8 @@ public final class ChatListNavigationBar: Component {
+@@ -148,6 +162,8 @@ public final class ChatListNavigationBar: Component {
          self.searchAccessoryHeight = searchAccessoryHeight
          self.hasEdgeEffect = hasEdgeEffect
          self.edgeEffectColor = edgeEffectColor
@@ -6993,7 +7009,7 @@ index e8c7db4f..4805cd1e 100644
          self.hasOwnGlassContainer = hasOwnGlassContainer
          self.activateSearch = activateSearch
          self.openStatusSetup = openStatusSetup
-@@ -229,6 +236,9 @@ public final class ChatListNavigationBar: Component {
+@@ -229,6 +245,9 @@ public final class ChatListNavigationBar: Component {
          if lhs.edgeEffectColor != rhs.edgeEffectColor {
              return false
          }
@@ -7003,7 +7019,7 @@ index e8c7db4f..4805cd1e 100644
          if lhs.hasOwnGlassContainer != rhs.hasOwnGlassContainer {
              return false
          }
-@@ -251,6 +261,125 @@ public final class ChatListNavigationBar: Component {
+@@ -251,6 +270,124 @@ public final class ChatListNavigationBar: Component {
  
      public final class View: UIView {
          private let edgeEffectView: EdgeEffectView
@@ -7079,14 +7095,13 @@ index e8c7db4f..4805cd1e 100644
 +            if let current = self.modsPill {
 +                button = current
 +            } else {
-+                button = UIButton(type: .system)
++                button = ChatModsPillButton(frame: .zero)
 +                button.layer.cornerRadius = 13
 +                button.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.12)
 +                button.titleLabel?.font = .systemFont(ofSize: 12, weight: .semibold)
 +                button.titleLabel?.adjustsFontSizeToFitWidth = true
 +                button.titleLabel?.minimumScaleFactor = 0.8
 +                button.titleLabel?.lineBreakMode = .byTruncatingTail
-+                button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 5, bottom: 0, right: 5)
 +                button.addTarget(self, action: #selector(self.modsTapPill), for: .touchUpInside)
 +                let previous = UISwipeGestureRecognizer(target: self, action: #selector(self.modsBack))
 +                previous.direction = .right
@@ -7129,7 +7144,7 @@ index e8c7db4f..4805cd1e 100644
  
          // Layout remains in navigation bar coordinates when this view is hosted externally.
          public var edgeEffectBackgroundView: UIView {
-@@ -342,6 +471,7 @@ public final class ChatListNavigationBar: Component {
+@@ -342,6 +479,7 @@ public final class ChatListNavigationBar: Component {
              self.bottomContentsContainer.layer.anchorPoint = CGPoint()
              
              super.init(frame: frame)
@@ -7137,7 +7152,7 @@ index e8c7db4f..4805cd1e 100644
              
              self.addSubview(self.contentView)
              self.contentView.addSubview(self.edgeEffectView)
-@@ -648,6 +778,10 @@ public final class ChatListNavigationBar: Component {
+@@ -648,6 +786,10 @@ public final class ChatListNavigationBar: Component {
                  if let activeSearch = component.activeSearch, !activeSearch.isExternal {
                      searchRightInset += component.trailingButtonsInset
                  }
@@ -7148,7 +7163,7 @@ index e8c7db4f..4805cd1e 100644
                  let _ = searchContentNode.updateLayout(size: searchSize, leftInset: component.leftInset, rightInset: searchRightInset, transition: transition.containedViewLayoutTransition)
                  
                  var searchAlpha: CGFloat = search.isEnabled ? 1.0 : 0.5
-@@ -674,7 +808,22 @@ public final class ChatListNavigationBar: Component {
+@@ -674,7 +816,22 @@ public final class ChatListNavigationBar: Component {
              edgeEffectHeight = max(0.0, edgeEffectHeight)
              let edgeEffectFrame = CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: currentLayout.size.width, height: edgeEffectHeight))
              transition.setFrame(view: self.edgeEffectView, frame: edgeEffectFrame)
@@ -7172,7 +7187,7 @@ index e8c7db4f..4805cd1e 100644
              
              let headerTransition = transition
              
-@@ -978,6 +1127,8 @@ public final class ChatListNavigationBar: Component {
+@@ -978,6 +1135,8 @@ public final class ChatListNavigationBar: Component {
                      searchAccessoryHeight: component.searchAccessoryHeight,
                      hasEdgeEffect: component.hasEdgeEffect,
                      edgeEffectColor: component.edgeEffectColor,
