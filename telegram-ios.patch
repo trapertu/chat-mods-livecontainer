@@ -2376,10 +2376,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..b3efaa28
+index 00000000..1a6ae8a5
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2348 @@
+@@ -0,0 +1,2372 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -2486,6 +2486,7 @@ index 00000000..b3efaa28
 +    case chats = "Чаты"
 +    case other = "Другое"
 +    case backup = "Резервная копия"
++    case player = "Музыкальный плеер"
 +    case navigation = "Навигация в приложении"
 +    case calculator = "Результаты вычислений"
 +    case swipe = "Действия свайпом"
@@ -3048,6 +3049,19 @@ index 00000000..b3efaa28
 +        case .launcher: launcherIcons()
 +        case .push: pushDiagnostics()
 +        case .backup: backupSettings()
++        case .player:
++            section("Оформление", [
++                pref("Цвета из обложки", "player.colors"),
++                pref("Ритмический фон", "player.rhythm", note: "Меняет интенсивность фона по басам."),
++                pref("Частицы", "player.particles")
++            ], "Анимации отключаются при экономии энергии и уменьшении движения.")
++            section("Воспроизведение", [pref("Скорость для всех треков", "player.rate", note: "Удерживайте кнопку скорости в развёрнутом плеере для точной настройки.")])
++            section("Тексты песен", [
++                pref("Искать текст в сети", "player.lyrics", note: "Добавить кнопку текста слева под шкалой трека."),
++                pref("LRCLIB", "player.LRCLIB", true),
++                pref("LrcMux", "player.LrcMux", true),
++                pref("Прокручивать за музыкой", "player.follow", true)
++            ], "При нажатии на кнопку текста выбранным сервисам передаются название, исполнитель и длительность. Сначала проверяется LRCLIB. Для перехода по треку нажмите на строку синхронизированного текста. После изменения настроек заново откройте плеер.")
 +        case .navigation:
 +            section("Нижняя панель", [option("Скрыть подписи вкладок", .hideTabBarLabels), option("Отключить свайп по вкладкам", .disableTabSwipe)])
 +        case .other:
@@ -3481,6 +3495,7 @@ index 00000000..b3efaa28
 +            "Меню сообщения",
 +            "Группировать меню сообщения",
 +            "Сообщения",
++            "Экспорт в PNG", "Сохранить в PNG", "Название чата", "Авторы", "Дата и время", "Подпись exteraGram",
 +            "Распознавание голоса",
 +            "Язык распознавания",
 +            "Тип камеры для фото",
@@ -3532,6 +3547,7 @@ index 00000000..b3efaa28
 +            "Темы, акценты и обои"
 +        ]),
 +        (.icons, []),
++        (.player, ["Цвета из обложки", "Ритмический фон", "Частицы", "Скорость для всех треков", "Тексты песен", "Искать текст в сети", "LRCLIB", "LrcMux", "Прокручивать за музыкой"]),
 +        (.launcher, []),
 +        (.incoming, []),
 +        (.outgoing, []),
@@ -3921,6 +3937,7 @@ index 00000000..b3efaa28
 +            link(.navigation, "rectangle.portrait.and.arrow.right", "Настройки нижней панели"),
 +            launcherRow(),
 +            link(.icons, "square.grid.2x2", "Меню exteraGram и нижняя панель"),
++            link(.player, "music.note", "Обложка, фон, скорость и тексты песен"),
 +            link(.pills, "magnifyingglass", "Интерактивные виджеты в поле поиска")
 +        ])
 +        var styles = [shapes(["◉  Круглая", "▣  Квадратная"], snapshot.enabled.contains(.squareChatListCompose) ? 1 : 0) { ChatModsAppearanceOption.squareChatListCompose.setEnabled($0 == 1) }]
@@ -4026,6 +4043,13 @@ index 00000000..b3efaa28
 +        messages += group("Меню сообщения", [("Копировать фото", "menu.copy", true), ("Сохранить в Избранное", "menu.savedMessages", true), ("Сохранить в галерею", "menu.save", true), ("Повторить отправку", "menu.resend", false), ("Очистить", "menu.clear", false), ("История сообщений автора", "menu.author", true), ("История правок", "menu.history", true), ("Пожаловаться", "menu.report", true), ("Детали", "appearance.1", false)])
 +        messages.append(pref("Группировать меню сообщения", "groupMenu"))
 +        section("Сообщения", messages, "Группировка собирает доступные кнопки ответа, копирования, пересылки и редактирования внизу меню. «Повторить отправку» сразу отправляет сообщение или весь альбом в этот же чат. Жест повтора по-прежнему вставляет текст в черновик.")
++        section("Экспорт в PNG", [
++            pref("Сохранить в PNG", "exportPNG", true, note: "В меню сообщения и при отправке выделенных сообщений."),
++            pref("Название чата", "export.source", true),
++            pref("Авторы", "export.authors"),
++            pref("Дата и время", "export.time", true),
++            pref("Подпись exteraGram", "export.watermark", true)
++        ], "До 60 сообщений с текстом и загруженными фото. В предпросмотре можно сменить фон и скрыть текст или фото.")
 +        section("Распознавание голоса", [row("Язык распознавания", "Telegram") { $0.show(SpeechToTextSettingsScreen(context: $0.context)) }], "Выберите языки и загрузите модели для распознавания на устройстве.")
 +        let videoCamera = ChatModsVideoCamera.selected()
 +        var cameraRows = [
@@ -9770,7 +9794,7 @@ index 6444271d..cadc7dcf 100644
          })
      }
 diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift b/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
-index bacb57f8..2f929290 100644
+index bacb57f8..d3561463 100644
 --- a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
 +++ b/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
 @@ -275,6 +275,8 @@ extension ChatControllerImpl {
@@ -9782,7 +9806,7 @@ index bacb57f8..2f929290 100644
              return (
                  nextChannelToRead.peer,
                  nextChannelToRead.threadData.flatMap { threadData -> (id: Int64, data: MessageHistoryThreadData) in
-@@ -2022,12 +2024,38 @@ extension ChatControllerImpl {
+@@ -2022,12 +2024,45 @@ extension ChatControllerImpl {
                  }
                  |> deliverOnMainQueue).startStandalone(next: { messages in
                      if let strongSelf = self, !messages.isEmpty {
@@ -9802,31 +9826,38 @@ index bacb57f8..2f929290 100644
 +                            strongSelf.chatDisplayNode.dismissInput()
 +                            strongSelf.context.sharedContext.presentExternalShare(context: strongSelf.context, subject: .messages(sortedMessages.map { $0._asMessage() }), shareAsLink: false)
 +                        }
-+                        if sortedMessages.count == selectedIds.count,
-+                           chatModsCanExportMessages(sortedMessages, copyProtected: strongSelf.presentationInterfaceState.copyProtectionEnabled) {
++                        let protected = strongSelf.presentationInterfaceState.copyProtectionEnabled
++                        let png = chatModsCanExportPNG(sortedMessages, copyProtected: protected)
++                        let html = chatModsCanExportMessages(sortedMessages, copyProtected: protected)
++                        if sortedMessages.count == selectedIds.count, png || html {
 +                            let strings = strongSelf.presentationData.strings
 +                            let isRussian = strings.baseLanguageCode == "ru"
-+                            strongSelf.present(textAlertController(context: strongSelf.context, title: "Msg2HTML", text: isRussian ? "Выбранные сообщения" : "Selected Messages", actions: [
-+                                TextAlertAction(type: .genericAction, title: isRussian ? "Поделиться" : "Share", action: share),
-+                                TextAlertAction(type: .genericAction, title: isRussian ? "Сохранить в HTML" : "Save as HTML", action: { [weak strongSelf] in
++                            var exportActions = [TextAlertAction(type: .genericAction, title: isRussian ? "Поделиться" : "Share", action: share)]
++                            if png {
++                                exportActions.append(TextAlertAction(type: .genericAction, title: isRussian ? "Сохранить в PNG" : "Save as PNG", action: { [weak strongSelf] in
++                                    guard let strongSelf, strongSelf.presentationInterfaceState.interfaceState.selectionState?.selectedIds == selectedIds else { return }
++                                    chatModsPresentPNG(context: strongSelf.context, messages: sortedMessages, host: strongSelf, copyProtected: strongSelf.presentationInterfaceState.copyProtectionEnabled)
++                                }))
++                            }
++                            if html {
++                                exportActions.append(TextAlertAction(type: .genericAction, title: isRussian ? "Сохранить в HTML" : "Save as HTML", action: { [weak strongSelf] in
 +                                    guard let strongSelf,
 +                                          strongSelf.presentationInterfaceState.interfaceState.selectionState?.selectedIds == selectedIds,
-+                                          chatModsCanExportMessages(sortedMessages, copyProtected: strongSelf.presentationInterfaceState.copyProtectionEnabled) else {
-+                                        return
-+                                    }
++                                          chatModsCanExportMessages(sortedMessages, copyProtected: strongSelf.presentationInterfaceState.copyProtectionEnabled) else { return }
 +                                    chatModsExportMessages(context: strongSelf.context, messages: sortedMessages, present: { child in
 +                                        strongSelf.present(child, in: .window(.root))
 +                                    })
-+                                }),
-+                                TextAlertAction(type: .defaultAction, title: strings.Common_Cancel, action: {}),
-+                            ], actionLayout: .vertical), in: .window(.root))
++                                }))
++                            }
++                            exportActions.append(TextAlertAction(type: .defaultAction, title: strings.Common_Cancel, action: {}))
++                            strongSelf.present(textAlertController(context: strongSelf.context, title: "exteraGram", text: isRussian ? "Выбранные сообщения" : "Selected Messages", actions: exportActions, actionLayout: .vertical), in: .window(.root))
 +                        } else {
 +                            share()
 +                        }
                      }
                  })
              }
-@@ -5541,7 +5569,7 @@ extension ChatControllerImpl {
+@@ -5541,7 +5576,7 @@ extension ChatControllerImpl {
                          return EmptyDisposable
                      }
                      
@@ -9835,7 +9866,7 @@ index bacb57f8..2f929290 100644
                      subscriber.putCompletion()
                      return EmptyDisposable
                  } |> then(.complete() |> delay(1.0, queue: Queue.mainQueue())) |> restart
-@@ -5688,6 +5716,12 @@ extension ChatControllerImpl {
+@@ -5688,6 +5723,12 @@ extension ChatControllerImpl {
                      
                      self.chatDisplayNode.dismissInput()
                  }
@@ -10031,11 +10062,13 @@ index 1001ce26..70c5f25e 100644
                  gesture: gesture,
 diff --git a/submodules/TelegramUI/Sources/Chat/ChatModsExportMessages.swift b/submodules/TelegramUI/Sources/Chat/ChatModsExportMessages.swift
 new file mode 100644
-index 00000000..055290e4
+index 00000000..25675d7f
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/Chat/ChatModsExportMessages.swift
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,304 @@
 +import Foundation
++import UIKit
++import ImageIO
 +import AccountContext
 +import Display
 +import LegacyMediaPickerUI
@@ -10047,9 +10080,13 @@ index 00000000..055290e4
 +
 +func chatModsCanExportMessages(_ messages: [EngineMessage], copyProtected: Bool) -> Bool {
 +    return ChatModsPortedPlugin.msg2HTML.isEnabled
-+        && !copyProtected
-+        && !messages.isEmpty
 +        && messages.contains(where: { !$0.text.isEmpty })
++        && chatModsExportAllowed(messages, copyProtected: copyProtected)
++}
++
++private func chatModsExportAllowed(_ messages: [EngineMessage], copyProtected: Bool) -> Bool {
++    return !copyProtected
++        && !messages.isEmpty
 +        && messages.allSatisfy { message in
 +            let original = message._asMessage()
 +            return message.id.namespace == Namespaces.Message.Cloud
@@ -10093,6 +10130,244 @@ index 00000000..055290e4
 +        present(textAlertController(context: context, title: nil, text: isRussian ? "Не удалось создать HTML-файл." : "Couldn't create the HTML file.", actions: [
 +            TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})
 +        ]))
++    }
++}
++
++
++// Use the same content restrictions for a single bubble and a multi-selection.
++func chatModsCanExportPNG(_ messages: [EngineMessage], copyProtected: Bool) -> Bool {
++    guard UserDefaults.standard.object(forKey: "ChatMods.exportPNG") as? Bool != false,
++          messages.count <= 60, chatModsExportAllowed(messages, copyProtected: copyProtected) else { return false }
++    return messages.allSatisfy { message in
++        !message.text.isEmpty || message.media.contains(where: { $0 is TelegramMediaImage })
++    }
++}
++
++func chatModsPresentPNG(context: AccountContext, messages: [EngineMessage], host: UIViewController, copyProtected: Bool) {
++    guard chatModsCanExportPNG(messages, copyProtected: copyProtected), let root = host.view.window?.rootViewController else { return }
++    var presenter = root
++    while let child = presenter.presentedViewController { presenter = child }
++    let screen = ChatModsPNGPreview(context: context, messages: messages)
++    presenter.present(UINavigationController(rootViewController: screen), animated: true)
++}
++
++private final class ChatModsPNGPreview: UIViewController {
++    private struct Entry {
++        let author: String
++        let date: String
++        let body: String
++        let outgoing: Bool
++        let photo: Bool
++        let image: UIImage?
++    }
++    private let scroll = UIScrollView()
++    private let preview = UIImageView()
++    private let status = UILabel()
++    private var entries: [Entry] = []
++    private var titleText = ""
++    private var revision = 0
++    private var dark = false
++    private var source = true
++    private var authors = false
++    private var times = true
++    private var watermark = true
++    private var maskText = false
++    private var maskPhotos = false
++    private let toggle = UIBarButtonItem(title: "Вид", style: .plain, target: nil, action: nil)
++    private let share = UIBarButtonItem(barButtonSystemItem: .action, target: nil, action: nil)
++
++    init(context: AccountContext, messages: [EngineMessage]) {
++        super.init(nibName: nil, bundle: nil)
++        let defaults = UserDefaults.standard
++        self.source = defaults.object(forKey: "ChatMods.export.source") as? Bool != false
++        self.times = defaults.object(forKey: "ChatMods.export.time") as? Bool != false
++        self.watermark = defaults.object(forKey: "ChatMods.export.watermark") as? Bool != false
++        self.authors = defaults.bool(forKey: "ChatMods.export.authors")
++        let presentation = context.sharedContext.currentPresentationData.with { $0 }
++        self.dark = presentation.theme.overallDarkAppearance
++        if let message = messages.first {
++            self.titleText = message.enginePeers[message.id.peerId]?.displayTitle(strings: presentation.strings, displayOrder: presentation.nameDisplayOrder) ?? ""
++        }
++        let account = context.account
++        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
++            let format = DateFormatter()
++            format.dateStyle = .short
++            format.timeStyle = .short
++            let entries: [Entry] = messages.map { message in
++                let photo = message.media.compactMap { $0 as? TelegramMediaImage }.first
++                var image: UIImage?
++                for representation in (photo?.representations ?? []).reversed() {
++                    guard let path = account.postbox.mediaBox.completedResourcePath(representation.resource),
++                          let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) else { continue }
++                    let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: messages.count > 16 ? 320 : 640]
++                    if let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
++                        image = UIImage(cgImage: cg)
++                        break
++                    }
++                }
++                return Entry(author: message.author?.displayTitle(strings: presentation.strings, displayOrder: presentation.nameDisplayOrder) ?? "", date: format.string(from: Date(timeIntervalSince1970: Double(message.timestamp))), body: message.text, outgoing: message.author?.id == account.peerId, photo: photo != nil, image: image)
++            }
++            DispatchQueue.main.async { [weak self] in
++                guard let self else { return }
++                self.entries = entries
++                if self.isViewLoaded { self.refresh() }
++            }
++        }
++    }
++
++    required init?(coder: NSCoder) { fatalError() }
++
++    override func viewDidLoad() {
++        super.viewDidLoad()
++        self.title = "Экспорт в PNG"
++        self.view.backgroundColor = .systemGroupedBackground
++        self.navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(self.close))
++        self.share.target = self
++        self.share.action = #selector(self.sharePNG)
++        self.share.isEnabled = false
++        self.navigationItem.rightBarButtonItems = [self.share, self.toggle]
++        self.view.addSubview(self.scroll)
++        self.scroll.addSubview(self.preview)
++        self.status.text = "Подготовка предпросмотра…"
++        self.status.textAlignment = .center
++        self.status.numberOfLines = 0
++        self.status.textColor = .secondaryLabel
++        self.view.addSubview(self.status)
++        self.preview.layer.cornerRadius = 16
++        self.preview.clipsToBounds = true
++        self.refresh()
++    }
++
++    @objc private func close() { self.dismiss(animated: true) }
++
++    override func viewDidLayoutSubviews() {
++        super.viewDidLayoutSubviews()
++        self.scroll.frame = self.view.bounds
++        self.status.frame = self.view.bounds.insetBy(dx: 28, dy: 80)
++        let width = min(440, max(1, self.scroll.bounds.width - 32))
++        if let image = self.preview.image {
++            self.preview.frame = CGRect(x: (self.scroll.bounds.width - width) / 2, y: 16, width: width, height: width * image.size.height / image.size.width)
++            self.scroll.contentSize = CGSize(width: self.scroll.bounds.width, height: self.preview.frame.maxY + 16)
++        }
++    }
++
++    private func refresh() {
++        func option(_ title: String, _ path: ReferenceWritableKeyPath<ChatModsPNGPreview, Bool>, _ key: String? = nil) -> UIAction {
++            return UIAction(title: title, state: self[keyPath: path] ? .on : .off) { [weak self] _ in
++                guard let self else { return }
++                self[keyPath: path].toggle()
++                if let key { UserDefaults.standard.set(self[keyPath: path], forKey: "ChatMods.export." + key) }
++                self.refresh()
++            }
++        }
++        self.toggle.menu = UIMenu(children: [
++            option("Тёмный фон", \.dark), option("Название чата", \.source, "source"),
++            option("Авторы", \.authors, "authors"), option("Дата и время", \.times, "time"),
++            option("Подпись exteraGram", \.watermark, "watermark"), option("Скрыть текст", \.maskText),
++            option("Скрыть фото", \.maskPhotos)
++        ])
++        guard !self.entries.isEmpty else { return }
++        self.share.isEnabled = false
++        self.revision += 1
++        let version = self.revision
++        self.preview.image = nil
++        self.status.isHidden = false
++        self.status.text = "Подготовка предпросмотра…"
++        let entries = self.entries
++        let title = self.source ? self.titleText : ""
++        let dark = self.dark, times = self.times, authors = self.authors, watermark = self.watermark
++        let maskText = self.maskText, maskPhotos = self.maskPhotos
++        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
++            let image = Self.render(entries, title: title, dark: dark, times: times, authors: authors, watermark: watermark, maskText: maskText, maskPhotos: maskPhotos)
++            DispatchQueue.main.async { [weak self] in
++                guard let self, self.revision == version else { return }
++                self.preview.image = image
++                self.share.isEnabled = image != nil
++                self.status.isHidden = image != nil
++                self.status.text = "Изображение слишком длинное. Выберите меньше сообщений."
++                self.view.setNeedsLayout()
++            }
++        }
++    }
++
++    private static func render(_ entries: [Entry], title: String, dark: Bool, times: Bool, authors: Bool, watermark: Bool, maskText: Bool, maskPhotos: Bool) -> UIImage? {
++        var draw: [() -> Void] = []
++        let ink = dark ? UIColor.white : UIColor.black
++        let muted = ink.withAlphaComponent(0.60)
++        let accent = dark ? UIColor(red: 0.52, green: 0.81, blue: 1, alpha: 1) : UIColor(red: 0.04, green: 0.35, blue: 0.63, alpha: 1)
++        var y: CGFloat = 20
++        func text(_ text: String, x: CGFloat, width: CGFloat, size: CGFloat, color: UIColor, weight: UIFont.Weight = .regular) {
++            guard !text.isEmpty else { return }
++            let value = NSAttributedString(string: text, attributes: [.font: UIFont.systemFont(ofSize: size, weight: weight), .foregroundColor: color])
++            let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
++            let height = ceil(value.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: options, context: nil).height) + 2
++            let frame = CGRect(x: x, y: y, width: width, height: height)
++            draw.append { value.draw(with: frame, options: options, context: nil) }
++            y += height + 4
++        }
++        if !title.isEmpty {
++            text(title, x: 22, width: 346, size: 19, color: ink, weight: .bold)
++            y += 12
++        }
++        for item in entries {
++            let start = y
++            let x: CGFloat = item.outgoing ? 60 : 16
++            let index = draw.count
++            y += 11
++            if authors { text(item.author, x: x + 13, width: 288, size: 14, color: accent, weight: .semibold) }
++            if item.photo {
++                if let image = item.image, !maskPhotos {
++                    let height = min(375, 288 * image.size.height / max(1, image.size.width))
++                    let width = min(288, height * image.size.width / max(1, image.size.height))
++                    let frame = CGRect(x: x + (314 - width) / 2, y: y, width: width, height: height)
++                    draw.append { image.draw(in: frame) }
++                    y += height + 6
++                } else {
++                    text(maskPhotos ? "Фото скрыто" : "Фото не загружено", x: x + 13, width: 288, size: 15, color: muted)
++                }
++            }
++            text(maskText && !item.body.isEmpty ? "••••••" : item.body, x: x + 13, width: 288, size: 17, color: ink)
++            if times { text(item.date, x: x + 13, width: 288, size: 12, color: muted) }
++            y += 7
++            let frame = CGRect(x: x, y: start, width: 314, height: y - start)
++            let surface = dark ? (item.outgoing ? UIColor(red: 0.12, green: 0.27, blue: 0.40, alpha: 1) : UIColor(white: 0.16, alpha: 1)) : (item.outgoing ? UIColor(red: 0.84, green: 0.96, blue: 0.82, alpha: 1) : .white)
++            draw.insert({
++                surface.setFill()
++                UIBezierPath(roundedRect: frame, cornerRadius: 18).fill()
++            }, at: index)
++            y += 9
++            guard y < 12000 else { return nil }
++        }
++        if watermark {
++            y += 8
++            text("exteraGram", x: 22, width: 346, size: 13, color: muted, weight: .bold)
++        }
++        let size = CGSize(width: 390, height: ceil(y + 12))
++        let format = UIGraphicsImageRendererFormat()
++        format.scale = size.height > 5400 ? 1 : 2
++        format.opaque = true
++        return UIGraphicsImageRenderer(size: size, format: format).image { context in
++            (dark ? UIColor(white: 0.08, alpha: 1) : UIColor(red: 0.89, green: 0.93, blue: 0.97, alpha: 1)).setFill()
++            context.fill(CGRect(origin: .zero, size: size))
++            for op in draw { op() }
++        }
++    }
++
++    @objc private func sharePNG() {
++        guard let data = self.preview.image?.pngData() else { return }
++        let url = FileManager.default.temporaryDirectory.appendingPathComponent("exteraGram-" + UUID().uuidString + ".png")
++        do {
++            try data.write(to: url, options: [.atomic, .completeFileProtection])
++        } catch {
++            let alert = UIAlertController(title: "Не удалось создать PNG", message: nil, preferredStyle: .alert)
++            alert.addAction(UIAlertAction(title: "OK", style: .default))
++            self.present(alert, animated: true)
++            return
++        }
++        let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
++        activity.popoverPresentationController?.barButtonItem = self.share
++        activity.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: url) }
++        self.present(activity, animated: true)
 +    }
 +}
 diff --git a/submodules/TelegramUI/Sources/ChatController.swift b/submodules/TelegramUI/Sources/ChatController.swift
@@ -10670,7 +10945,7 @@ index 8ca5944c..fb9a9f39 100644
                  if case let .customChatContents(customChatContents) = strongSelf.subject, let messageLimit = customChatContents.messageLimit {
                      hasReachedLimits = transition.historyView.originalView.entries.count >= messageLimit
 diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
-index 43adb0dd..0cdec4b6 100644
+index 43adb0dd..658d5e5f 100644
 --- a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
 +++ b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
 @@ -419,7 +419,7 @@ private func ephemeralReplacementContextMenuItems(chatPresentationInterfaceState
@@ -10799,7 +11074,7 @@ index 43adb0dd..0cdec4b6 100644
                  return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Reply"), color: theme.actionSheet.primaryTextColor)
              }, action: { c, _ in
                  interfaceInteraction.setupReplyMessage(messages[0].id, nil, { transition, completed in
-@@ -1368,11 +1455,181 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1368,11 +1455,192 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          }
          
          let isCopyProtected = chatPresentationInterfaceState.copyProtectionEnabled || message.isCopyProtected()
@@ -10961,7 +11236,18 @@ index 43adb0dd..0cdec4b6 100644
 +                }
 +            }
 +        }
-+        let exportMessages = ChatModsPortedPlugin.msg2HTML.isEnabled ? messages.map { EngineMessage($0) } : []
++        let exportMessages = messages.map { EngineMessage($0) }
++        if chatModsCanExportPNG(exportMessages, copyProtected: chatPresentationInterfaceState.copyProtectionEnabled) {
++            let title = chatPresentationInterfaceState.strings.baseLanguageCode == "ru" ? "Сохранить в PNG" : "Save as PNG"
++            actions.append(.action(ContextMenuActionItem(text: title, icon: { theme in
++                generateTintedImage(image: UIImage(systemName: "photo"), color: theme.contextMenu.primaryColor)
++            }, action: { controller, _ in
++                controller?.dismiss(completion: {
++                    guard let chat = interfaceInteraction.chatController() as? ChatControllerImpl else { return }
++                    chatModsPresentPNG(context: context, messages: exportMessages.sorted { $0.index < $1.index }, host: chat, copyProtected: chat.presentationInterfaceState.copyProtectionEnabled)
++                })
++            })))
++        }
 +        if chatModsCanExportMessages(exportMessages, copyProtected: chatPresentationInterfaceState.copyProtectionEnabled) {
 +            let title = chatPresentationInterfaceState.strings.baseLanguageCode == "ru" ? "Сохранить в HTML" : "Save as HTML"
 +            actions.append(.action(ContextMenuActionItem(text: title, icon: { theme in
@@ -10983,7 +11269,7 @@ index 43adb0dd..0cdec4b6 100644
                              return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor)
                          }, action: { _, f in
                              if let diceEmoji = diceEmoji {
-@@ -1426,7 +1683,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1426,7 +1694,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                                          controllerInteraction.displayUndo(content)
                                      })
                                  }
@@ -10992,7 +11278,7 @@ index 43adb0dd..0cdec4b6 100644
                                      for media in message.effectiveMedia {
                                          if let image = media as? TelegramMediaImage, let largest = largestImageRepresentation(image.representations) {
                                              let _ = (context.engine.resources.data(resource: EngineMediaResource(largest.resource), incremental: true)
-@@ -1434,23 +1691,11 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1434,23 +1702,11 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                                              |> deliverOnMainQueue).startStandalone(next: { data in
                                                  if data.isComplete, let imageData = try? Data(contentsOf: URL(fileURLWithPath: data.path)) {
                                                      if let image = UIImage(data: imageData) {
@@ -11021,7 +11307,7 @@ index 43adb0dd..0cdec4b6 100644
                                                      } else {
                                                          copyTextWithEntities()
                                                      }
-@@ -1473,6 +1718,27 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1473,6 +1729,27 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      }
                  }
                  
@@ -11049,7 +11335,7 @@ index 43adb0dd..0cdec4b6 100644
                  var showTranslateIfTopical = false
                  if let peer = chatPresentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramChannel, !(peer.addressName ?? "").isEmpty {
                      showTranslateIfTopical = true
-@@ -1494,7 +1760,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1494,7 +1771,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      canTranslate = false
                  }
                  if canTranslate {
@@ -11058,7 +11344,7 @@ index 43adb0dd..0cdec4b6 100644
                          return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.actionSheet.primaryTextColor)
                      }, action: { _, f in
                          if let richTranslationPage {
-@@ -1551,7 +1817,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1551,7 +1828,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      break
                  }
              }
@@ -11067,7 +11353,7 @@ index 43adb0dd..0cdec4b6 100644
                  actions.append(.action(ContextMenuActionItem(text: isVideo ? chatPresentationInterfaceState.strings.Gallery_SaveVideo : chatPresentationInterfaceState.strings.Gallery_SaveImage, icon: { theme in
                      return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Save"), color: theme.actionSheet.primaryTextColor)
                  }, action: { _, f in
-@@ -1670,7 +1936,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1670,7 +1947,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          }
          
          if data.canEdit && !isPinnedMessages && !isMigrated {
@@ -11076,7 +11362,7 @@ index 43adb0dd..0cdec4b6 100644
                  return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Edit"), color: theme.actionSheet.primaryTextColor)
              }, action: { c, f in
                  if let _ = activeTodo {
-@@ -1991,7 +2257,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1991,7 +2268,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
  
          if data.messageActions.options.contains(.forward) {
              if !isCopyProtected {
@@ -11085,7 +11371,7 @@ index 43adb0dd..0cdec4b6 100644
                      return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.actionSheet.primaryTextColor)
                  }, action: { _, f in
                      interfaceInteraction.forwardMessages(selectAll || isImage ? messages : [message])
-@@ -2000,7 +2266,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -2000,7 +2277,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
              }
          }
          
@@ -11094,7 +11380,7 @@ index 43adb0dd..0cdec4b6 100644
              actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuReport, icon: { theme in
                  return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Report"), color: theme.actionSheet.primaryTextColor)
              }, action: { controller, f in
-@@ -2143,7 +2409,10 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -2143,7 +2420,10 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      iconName = "Chat/Context Menu/DeletePaid"
                  }
                  
@@ -11106,7 +11392,7 @@ index 43adb0dd..0cdec4b6 100644
                      return generateTintedImage(image: UIImage(bundleImageName: iconName), color: theme.actionSheet.destructiveActionTextColor)
                  }, action: { controller, f in
                      if isEditing {
-@@ -2425,7 +2694,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -2425,7 +2705,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                          f(.dismissWithoutContent)
                      })))
                  }
@@ -11115,7 +11401,7 @@ index 43adb0dd..0cdec4b6 100644
                      actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopy, icon: { theme in
                          return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor)
                      }, action: { _, f in
-@@ -4041,6 +4310,97 @@ private func stringForRemainingTime(_ duration: Int32, strings: PresentationStri
+@@ -4041,6 +4321,97 @@ private func stringForRemainingTime(_ duration: Int32, strings: PresentationStri
      return strings.Conversation_AutoremoveRemainingTime(durationString).string
  }
  
@@ -11239,6 +11525,401 @@ index eb248ff0..1c9b07e9 100644
  
                                      // The widened range eats the leading "@" as well as the query.
                                      let updatedRange = NSRange(location: range.location - 1, length: range.length + 1)
+diff --git a/submodules/TelegramUI/Sources/OverlayAudioPlayerControllerNode.swift b/submodules/TelegramUI/Sources/OverlayAudioPlayerControllerNode.swift
+index 14821932..da913f2e 100644
+--- a/submodules/TelegramUI/Sources/OverlayAudioPlayerControllerNode.swift
++++ b/submodules/TelegramUI/Sources/OverlayAudioPlayerControllerNode.swift
+@@ -303,7 +303,7 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
+         
+         self.contentNode = ASDisplayNode()
+         
+-        self.controlsNode = OverlayAudioPlayerControlsNode(account: context.account, engine: context.engine, accountManager: context.sharedContext.accountManager, presentationData: self.presentationData, status: context.sharedContext.mediaManager.musicMediaPlayerState, chatLocation: self.chatLocation, source: self.source)
++        self.controlsNode = OverlayAudioPlayerControlsNode(mediaManager: context.sharedContext.mediaManager, account: context.account, engine: context.engine, accountManager: context.sharedContext.accountManager, presentationData: self.presentationData, status: context.sharedContext.mediaManager.musicMediaPlayerState, chatLocation: self.chatLocation, source: self.source)
+         self.controlsNode.getParentController = getParentController
+         
+         self.historyBackgroundNode = ASDisplayNode()
+diff --git a/submodules/TelegramUI/Sources/OverlayAudioPlayerControlsNode.swift b/submodules/TelegramUI/Sources/OverlayAudioPlayerControlsNode.swift
+index 65615fd4..20e4d507 100644
+--- a/submodules/TelegramUI/Sources/OverlayAudioPlayerControlsNode.swift
++++ b/submodules/TelegramUI/Sources/OverlayAudioPlayerControlsNode.swift
+@@ -145,6 +145,128 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+     private let chatLocation: ChatLocation
+     private let source: ChatHistoryListSource
+     
++    private let modsTint = ASDisplayNode()
++    private let modsLyrics = UIButton(type: .system)
++    private let modsFeatures = MetaDisposable()
++    private var modsParticles: CAEmitterLayer?
++    private var modsSamples: [(Double, Float)] = []
++    private var modsClock: Foundation.Timer?
++    private var modsCover = UIColor.systemBlue
++    private var modsSong: (title: String, artist: String)?
++    private var modsTrackVersion = 0
++
++    private func updateModsTrack(_ state: SharedMediaPlayerItemPlaybackState?, manager: MediaManager) {
++        self.modsTrackVersion += 1
++        self.modsFeatures.set(nil)
++        self.modsSamples.removeAll(keepingCapacity: true)
++        self.modsSong = nil
++        self.modsLyrics.isHidden = true
++        self.modsCover = self.presentationData.theme.list.itemAccentColor
++        self.modsTint.backgroundColor = self.modsCover
++        guard let state, case let .music(title, performer, _, _, _)? = state.item.displayData else { return }
++        if let title, !title.isEmpty {
++            self.modsSong = (title, performer ?? "")
++        }
++        let defaults = UserDefaults.standard
++        self.modsLyrics.isHidden = !defaults.bool(forKey: "ChatMods.player.lyrics") || self.modsSong == nil
++        if defaults.bool(forKey: "ChatMods.player.rhythm"), !UIAccessibility.isReduceMotionEnabled, !ProcessInfo.processInfo.isLowPowerModeEnabled {
++            let version = self.modsTrackVersion
++            self.modsFeatures.set((manager.filteredMusicPlayerAudioFeatures(accountId: self.account.id, playlistId: state.playlistId, itemId: state.item.id)
++            |> deliverOnMainQueue).startStrict(next: { [weak self] frames in
++                guard let self, self.modsTrackVersion == version else { return }
++                if let first = frames.first, let last = self.modsSamples.last, first.time < last.0 {
++                    self.modsSamples.removeAll(keepingCapacity: true)
++                }
++                for frame in frames where frame.bassDB.isFinite && frame.time.isFinite {
++                    self.modsSamples.append((frame.time, min(1, max(0, (frame.bassDB + 52) / 42))))
++                }
++                if self.modsSamples.count > 1800 { self.modsSamples.removeFirst(self.modsSamples.count - 1500) }
++            }))
++        }
++    }
++
++    private func updateModsCover(_ image: UIImage?) {
++        guard UserDefaults.standard.bool(forKey: "ChatMods.player.colors"),
++              let image = image?.cgImage else { return }
++        var pixel = [UInt8](repeating: 0, count: 4)
++        pixel.withUnsafeMutableBytes { bytes in
++            if let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
++                context.interpolationQuality = .medium
++                context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
++            }
++        }
++        guard pixel[3] > 0 else { return }
++        self.modsCover = UIColor(red: CGFloat(pixel[0]) / 255, green: CGFloat(pixel[1]) / 255, blue: CGFloat(pixel[2]) / 255, alpha: 1)
++        self.modsTint.backgroundColor = self.modsCover
++    }
++
++    private func updateModsEffects() {
++        let defaults = UserDefaults.standard
++        let colored = defaults.bool(forKey: "ChatMods.player.colors")
++        let motion = !UIAccessibility.isReduceMotionEnabled && !ProcessInfo.processInfo.isLowPowerModeEnabled
++        let rhythm = defaults.bool(forKey: "ChatMods.player.rhythm") && motion
++        let particles = defaults.bool(forKey: "ChatMods.player.particles") && motion
++        let playing = self.currentIsPaused == false && self.modsSong != nil
++        if self.modsParticles == nil && particles {
++            let emitter = CAEmitterLayer()
++            emitter.emitterShape = .line
++            let cell = CAEmitterCell()
++            cell.contents = UIGraphicsImageRenderer(size: CGSize(width: 6, height: 6)).image { ctx in
++                UIColor.systemBlue.setFill()
++                ctx.cgContext.fillEllipse(in: CGRect(x: 0, y: 0, width: 6, height: 6))
++            }.cgImage
++            cell.birthRate = 8
++            cell.lifetime = 4
++            cell.velocity = 46
++            cell.velocityRange = 20
++            cell.emissionLongitude = -.pi / 2
++            cell.emissionRange = 0.6
++            cell.scale = 0.28
++            cell.scaleRange = 0.14
++            cell.alphaSpeed = -0.22
++            emitter.emitterCells = [cell]
++            self.backgroundNode.layer.addSublayer(emitter)
++            self.modsParticles = emitter
++        }
++        self.modsParticles?.isHidden = !particles || !playing
++        self.modsParticles?.birthRate = particles && playing ? 1 : 0
++        self.modsParticles?.emitterPosition = CGPoint(x: self.backgroundNode.bounds.midX, y: self.backgroundNode.bounds.maxY)
++        self.modsParticles?.emitterSize = CGSize(width: self.backgroundNode.bounds.width, height: 1)
++        self.modsTint.alpha = self.modsSong != nil && colored ? 0.15 : 0
++        if playing && rhythm {
++            if self.modsClock == nil {
++                self.modsClock = Foundation.Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] timer in
++                    guard let self else { timer.invalidate(); return }
++                    guard let status = self.currentPlaybackStatus, self.view.window != nil else { return }
++                    let now = self.accessibilityCurrentPosition(status)
++                    let sample = self.modsSamples.last(where: { $0.0 <= now })
++                    let strength: CGFloat
++                    if let sample, now - sample.0 < 0.25 { strength = CGFloat(sample.1) } else { strength = 0 }
++                    self.modsTint.alpha = (colored ? 0.15 : 0) + strength * 0.16
++                }
++            }
++        } else {
++            self.modsClock?.invalidate()
++            self.modsClock = nil
++        }
++    }
++
++    @objc private func openModsLyrics() {
++        guard let song = self.modsSong, let presenter = self.getParentController()?.view.window?.rootViewController else { return }
++        let version = self.modsTrackVersion
++        let lyrics = ChatModsLyricsSheet(song: song.title, artist: song.artist, duration: self.currentDuration, position: { [weak self] in
++            guard let self, version == self.modsTrackVersion, let status = self.currentPlaybackStatus else { return nil }
++            return self.accessibilityCurrentPosition(status)
++        }, seek: { [weak self] time in
++            guard let self, version == self.modsTrackVersion else { return }
++            self.control?(.seek(min(time, self.currentDuration)))
++        })
++        var top = presenter
++        while let child = top.presentedViewController { top = child }
++        top.present(UINavigationController(rootViewController: lyrics), animated: true)
++    }
++
++
+     private let backgroundNode: ASImageNode
+     
+     let albumArtNode: TransformImageNode
+@@ -235,7 +357,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+     private var validLayout: (width: CGFloat, leftInset: CGFloat, rightInset: CGFloat, bottomInset: CGFloat, maxHeight: CGFloat, savedMusic: Bool?)?
+     private var hasCompletedLayout = false
+     
+-    init(account: Account, engine: TelegramEngine, accountManager: AccountManager<TelegramAccountManagerTypes>, presentationData: PresentationData, status: Signal<(Account, SharedMediaPlayerItemPlaybackStateOrLoading, MediaManagerPlayerType)?, NoError>, chatLocation: ChatLocation, source: ChatHistoryListSource) {
++    init(mediaManager: MediaManager, account: Account, engine: TelegramEngine, accountManager: AccountManager<TelegramAccountManagerTypes>, presentationData: PresentationData, status: Signal<(Account, SharedMediaPlayerItemPlaybackStateOrLoading, MediaManagerPlayerType)?, NoError>, chatLocation: ChatLocation, source: ChatHistoryListSource) {
+         self.accountManager = accountManager
+         self.account = account
+         self.engine = engine
+@@ -317,6 +439,12 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+         super.init()
+         
+         self.addSubnode(self.backgroundNode)
++        self.modsTint.isUserInteractionEnabled = false
++        self.modsTint.alpha = 0
++        self.addSubnode(self.modsTint)
++        self.albumArtNode.imageUpdated = { [weak self] image in
++            self?.updateModsCover(image)
++        }
+                 
+         self.addSubnode(self.albumArtNode)
+         //self.addSubnode(self.titleNode)
+@@ -385,6 +513,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+                 itemUpdated = true
+             }
+             
++            let previousPaused = strongSelf.currentIsPaused
+             var rateButtonIsHidden = true
+             var displayData: SharedMediaPlaybackDisplayData?
+             if let (_, valueOrLoading, _) = value, case let .state(value) = valueOrLoading {
+@@ -413,6 +542,9 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+                 strongSelf.forwardButton.isEnabled = true
+                 
+                 displayData = value.item.displayData
++                if itemUpdated || strongSelf.displayData != displayData {
++                    strongSelf.updateModsTrack(value, manager: mediaManager)
++                }
+                 
+                 if value.order != strongSelf.currentOrder {
+                     strongSelf.updateOrder?(value.order)
+@@ -430,7 +562,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+                     strongSelf.updateRateButton(baseRate)
+                 }
+                 
+-                if let displayData = displayData, case let .music(_, _, _, long, _) = displayData, long {
++                if let displayData = displayData, case let .music(_, _, _, long, _) = displayData, long || UserDefaults.standard.bool(forKey: "ChatMods.player.rate") {
+                     strongSelf.scrubberNode.enableFineScrubbing = true
+                     rateButtonIsHidden = false
+                 } else {
+@@ -455,6 +587,10 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+                 strongSelf.rateButton.isHidden = true
+                 displayData = nil
+                 strongSelf.currentPlaybackStatus = nil
++                if strongSelf.modsSong != nil { strongSelf.updateModsTrack(nil, manager: mediaManager) }
++            }
++            if strongSelf.isNodeLoaded && (itemUpdated || previousPaused != strongSelf.currentIsPaused || strongSelf.displayData != displayData) {
++                strongSelf.updateModsEffects()
+             }
+             strongSelf.updateScrubberAccessibility(position: nil)
+             
+@@ -601,6 +737,8 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+     }
+     
+     deinit {
++        self.modsClock?.invalidate()
++        self.modsFeatures.dispose()
+         self.statusDisposable?.dispose()
+         self.chapterDisposable?.dispose()
+     }
+@@ -608,6 +746,13 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+     override func didLoad() {
+         super.didLoad()
+         
++        self.modsLyrics.setImage(UIImage(systemName: "quote.bubble"), for: .normal)
++        self.modsLyrics.accessibilityLabel = "Текст песни"
++        self.modsLyrics.tintColor = self.presentationData.theme.list.itemAccentColor
++        self.modsLyrics.addTarget(self, action: #selector(self.openModsLyrics), for: .touchUpInside)
++        self.modsLyrics.isHidden = self.modsSong == nil || !UserDefaults.standard.bool(forKey: "ChatMods.player.lyrics")
++        self.view.addSubview(self.modsLyrics)
++        self.updateModsEffects()
+         self.albumArtNode.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.albumArtTap(_:))))
+         
+         let backwardLongPressGestureRecognizer = UILongPressGestureRecognizer(target: self, action: #selector(self.seekBackwardLongPress(_:)))
+@@ -984,9 +1129,12 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+         
+         
+         let rateRightOffset = timestampLabelWidthForDuration(self.currentDuration)
++        self.modsLyrics.frame = CGRect(x: leftInset + sideInset + rateRightOffset + 9.0, y: scrubberVerticalOrigin + 8.0, width: 40.0, height: 40.0)
++        transition.updateFrame(node: self.modsTint, frame: CGRect(x: 0, y: 0, width: width, height: finalPanelHeight))
+         transition.updateFrame(node: self.rateButton, frame: CGRect(origin: CGPoint(x: width - sideInset - rightInset - rateRightOffset - 38.0, y: scrubberVerticalOrigin + 10.0 + rightLabelVerticalOffset - 6.0 + UIScreenPixel), size: CGSize(width: 24.0, height: 44.0)))
+         
+         transition.updateFrame(node: self.backgroundNode, frame: CGRect(origin: CGPoint(x: 0.0, y: -8.0), size: CGSize(width: width, height: finalPanelHeight + 8.0)))
++        if self.isNodeLoaded { self.updateModsEffects() }
+         
+         let buttonSize = CGSize(width: 64.0, height: 64.0)
+         let buttonsWidth = min(width - leftInset - rightInset - sideButtonsInset * 2.0, 320.0)
+@@ -1404,3 +1552,152 @@ private final class HeaderContextReferenceContentSource: ContextReferenceContent
+         return ContextControllerReferenceViewInfo(referenceView: self.sourceNode.view, contentAreaInScreenSpace: mainWindowScreenBounds)
+     }
+ }
++
++
++// Opened only from the player, with a separate opt-in for each network source.
++// The request contains track metadata only. Keep the result in memory for this sheet.
++private final class ChatModsLyricsSheet: UITableViewController {
++    private let song: String
++    private let artist: String
++    private let duration: Double
++    private let position: () -> Double?
++    private let seek: (Double) -> Void
++    private let providers: [ChatModsLyrics.Provider]
++    private var request: URLSessionDataTask?
++    private var clock: Foundation.Timer?
++    private var lines: [ChatModsLyrics.Line] = []
++    private var active: Int?
++    private var manualScrollUntil: Double = 0
++    private let follow = UserDefaults.standard.object(forKey: "ChatMods.player.follow") as? Bool != false
++    private let session: URLSession = {
++        let config = URLSessionConfiguration.ephemeral
++        config.timeoutIntervalForRequest = 9
++        config.timeoutIntervalForResource = 15
++        config.httpShouldSetCookies = false
++        config.urlCache = nil
++        return URLSession(configuration: config)
++    }()
++
++    init(song: String, artist: String, duration: Double, position: @escaping () -> Double?, seek: @escaping (Double) -> Void) {
++        self.song = song
++        self.artist = artist
++        self.duration = duration
++        self.position = position
++        self.seek = seek
++        self.providers = ChatModsLyrics.Provider.allCases.filter { UserDefaults.standard.object(forKey: "ChatMods.player." + $0.rawValue) as? Bool != false }
++        super.init(style: .plain)
++    }
++
++    required init?(coder: NSCoder) { fatalError() }
++
++    deinit {
++        self.clock?.invalidate()
++        self.session.invalidateAndCancel()
++    }
++
++    override func viewDidLoad() {
++        super.viewDidLoad()
++        self.title = self.song
++        self.navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(self.closeSheet))
++        self.tableView.separatorStyle = .none
++        self.tableView.rowHeight = UITableView.automaticDimension
++        self.tableView.estimatedRowHeight = 68
++        self.tableView.contentInset = UIEdgeInsets(top: 18, left: 0, bottom: 80, right: 0)
++        self.fetch(0)
++    }
++
++    override func viewDidAppear(_ animated: Bool) {
++        super.viewDidAppear(animated)
++        self.clock?.invalidate()
++        self.clock = Foundation.Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in self?.refresh() }
++    }
++
++    override func viewDidDisappear(_ animated: Bool) {
++        super.viewDidDisappear(animated)
++        self.clock?.invalidate()
++        self.clock = nil
++        if self.navigationController?.isBeingDismissed == true { self.request?.cancel() }
++    }
++
++    @objc private func closeSheet() { self.dismiss(animated: true) }
++
++    private func status(_ text: String) {
++        let label = UILabel()
++        label.numberOfLines = 0
++        label.text = text
++        label.textColor = .secondaryLabel
++        label.textAlignment = .center
++        self.tableView.backgroundView = label
++    }
++
++    private func fetch(_ index: Int) {
++        guard UserDefaults.standard.bool(forKey: "ChatMods.player.lyrics"), index < self.providers.count else {
++            self.status(self.providers.isEmpty ? "Выберите источник в настройках плеера." : "Не удалось загрузить текст песни.")
++            return
++        }
++        let provider = self.providers[index]
++        guard let url = provider.url(title: self.song, artist: self.artist, duration: self.duration) else {
++            self.status("Не удалось определить трек.")
++            return
++        }
++        self.status("Загрузка из " + provider.rawValue + "…")
++        var request = URLRequest(url: url)
++        request.setValue("exteraGram-iOS/1.0 (https://github.com/trapertu/chat-mods-livecontainer)", forHTTPHeaderField: "User-Agent")
++        let seconds = self.duration
++        self.request = self.session.dataTask(with: request) { [weak self] data, response, error in
++            var lines: [ChatModsLyrics.Line] = []
++            if error == nil, let data, let http = response as? HTTPURLResponse, http.statusCode == 200 {
++                lines = provider.parse(data, duration: seconds)
++            }
++            let result = lines
++            DispatchQueue.main.async { [weak self] in
++                guard let self, self.position() != nil, self.request?.state != .canceling else { return }
++                if result.isEmpty { self.fetch(index + 1); return }
++                self.tableView.backgroundView = nil
++                self.lines = result
++                self.navigationItem.prompt = provider.rawValue
++                self.tableView.reloadData()
++                self.refresh()
++            }
++        }
++        self.request?.resume()
++    }
++
++    private func refresh() {
++        guard let position = self.position() else { self.clock?.invalidate(); self.closeSheet(); return }
++        let index = ChatModsLyrics.activeIndex(at: position, in: self.lines)
++        guard self.active != index else { return }
++        let previous = self.active
++        self.active = index
++        let paths = [previous, index].compactMap { $0 }.map { IndexPath(row: $0, section: 0) }
++        self.tableView.reloadRows(at: paths, with: .none)
++        if let index, self.follow, !self.tableView.isDragging, !self.tableView.isDecelerating, CACurrentMediaTime() > self.manualScrollUntil {
++            self.tableView.scrollToRow(at: IndexPath(row: index, section: 0), at: .middle, animated: !UIAccessibility.isReduceMotionEnabled)
++        }
++    }
++
++    override func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
++        self.manualScrollUntil = CACurrentMediaTime() + 6
++    }
++
++    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { self.lines.count }
++
++    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
++        let cell = tableView.dequeueReusableCell(withIdentifier: "line") ?? UITableViewCell(style: .default, reuseIdentifier: "line")
++        let line = self.lines[indexPath.row]
++        cell.textLabel?.numberOfLines = 0
++        cell.textLabel?.font = UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 22, weight: .semibold))
++        cell.textLabel?.text = line.text
++        cell.textLabel?.textColor = self.active == indexPath.row ? self.view.tintColor : (line.time == nil ? .label : .secondaryLabel)
++        cell.selectionStyle = line.time == nil ? .none : .default
++        cell.accessibilityTraits = line.time == nil ? .staticText : .button
++        return cell
++    }
++
++    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
++        tableView.deselectRow(at: indexPath, animated: true)
++        guard let time = self.lines[indexPath.row].time, self.position() != nil else { return }
++        self.manualScrollUntil = 0
++        self.seek(time)
++    }
++}
 diff --git a/submodules/TelegramUI/Sources/SharedAccountContext.swift b/submodules/TelegramUI/Sources/SharedAccountContext.swift
 index 6182073c..a1de3a7f 100644
 --- a/submodules/TelegramUI/Sources/SharedAccountContext.swift
@@ -11377,10 +12058,10 @@ index 66e74ffe..e1c842fc 100644
          if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..2eb65c22
+index 00000000..c1f8dd6d
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
-@@ -0,0 +1,624 @@
+@@ -0,0 +1,731 @@
 +import Foundation
 +#if canImport(CoreGraphics)
 +import CoreGraphics
@@ -11911,10 +12592,10 @@ index 00000000..2eb65c22
 +            case .general:
 +                return ["exactCounts", "seconds", "haptics", "zalgo", "upload", "relativePresence", "hidePhone", "archiveOnPull", "noUnarchive"]
 +            case .appearance:
-+                return ["centerTitle", "stickyAvatar", "chatThemes", "systemEmoji", "separateTitles", "md.progress", "md.sliders", "md.switches", "md.title", "md.tabs", "md.compose", "md.profile", "md.player"]
++                return ["player.colors", "player.rhythm", "player.particles", "player.rate", "player.follow", "centerTitle", "stickyAvatar", "chatThemes", "systemEmoji", "separateTitles", "md.progress", "md.sliders", "md.switches", "md.title", "md.tabs", "md.compose", "md.profile", "md.player"]
 +                    + [2, 3, 6, 10, 11, 12, 14, 16, 17, 18, 19, 20, 21].map { "appearance.\($0)" }
 +            case .chats:
-+                return ["reply.colors", "reply.emoji", "reply.background", "recentStickers", "hideReactions.private", "hideReactions.groups", "hideReactions.channels", "wideFeed", "wideChannels", "ai.editor", "ai.summaries", "ai.instantView", "adminShortcuts", "nextChannel", "nextTopic", "pollCounts", "menu.copy", "menu.save", "menu.savedMessages", "menu.resend", "menu.clear", "menu.history", "menu.author", "menu.report", "groupMenu"]
++                return ["exportPNG", "export.source", "export.authors", "export.time", "export.watermark", "reply.colors", "reply.emoji", "reply.background", "recentStickers", "hideReactions.private", "hideReactions.groups", "hideReactions.channels", "wideFeed", "wideChannels", "ai.editor", "ai.summaries", "ai.instantView", "adminShortcuts", "nextChannel", "nextTopic", "pollCounts", "menu.copy", "menu.save", "menu.savedMessages", "menu.resend", "menu.clear", "menu.history", "menu.author", "menu.report", "groupMenu"]
 +                    + [0, 1, 4, 5, 7, 8, 9, 13, 15, 22].map { "appearance.\($0)" }
 +            case .camera:
 +                return ["rememberCamera", "round60fps", "roundWide", "roundStabilization", "roundMirror", "zoomSlider", "staticZoom", "alwaysHD", "hideCameraTile", "videoQuality", "swipePiP", "volumeUnmute", "pause.video", "pause.voice", "pause.round"]
@@ -12003,6 +12684,113 @@ index 00000000..2eb65c22
 +            }
 +        }
 +        if selection.contains(.camera) { defaults.removeObject(forKey: "ChatMods.lastFront") }
++    }
++}
++
++// The playback panel asks for the active row on seek and during playback.
++// Keep provider parsing independent of UIKit and networking.
++public enum ChatModsLyrics {
++    public struct Line: Equatable {
++        public let time: Double?
++        public let text: String
++    }
++
++    public enum Provider: String, CaseIterable {
++        case lrclib = "LRCLIB"
++        case lrcmux = "LrcMux"
++
++        public func url(title: String, artist: String, duration: Double) -> URL? {
++            guard !title.isEmpty, title.utf8.count < 600, artist.utf8.count < 600 else { return nil }
++            var parts = URLComponents()
++            parts.scheme = "https"
++            parts.host = self == .lrclib ? "lrclib.net" : "api.lrcmux.dev"
++            parts.path = self == .lrclib ? "/api/get" : "/get"
++            var query = [URLQueryItem(name: self == .lrclib ? "track_name" : "title", value: title)]
++            if !artist.isEmpty {
++                query.append(URLQueryItem(name: self == .lrclib ? "artist_name" : "artist", value: artist))
++            }
++            if duration.isFinite, duration > 0, duration < 86400 {
++                query.append(URLQueryItem(name: "duration", value: String(Int(duration.rounded()))))
++            }
++            if self == .lrcmux {
++                query.append(URLQueryItem(name: "level", value: "word"))
++                query.append(URLQueryItem(name: "format", value: "json"))
++            }
++            parts.queryItems = query
++            parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
++            return parts.url
++        }
++
++        public func parse(_ data: Data, duration: Double) -> [Line] {
++            guard data.count <= 1024 * 1024, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
++            let track = object["track"] as? [String: Any] ?? object
++            if let seconds = track["duration"] as? Double, seconds > 0, duration > 0, abs(seconds - duration) > 15 { return [] }
++            switch self {
++            case .lrclib:
++                let timed = ChatModsLyrics.parseLRC(object["syncedLyrics"] as? String ?? "")
++                if !timed.isEmpty { return timed }
++                return ChatModsLyrics.parseLRC(object["plainLyrics"] as? String ?? "")
++            case .lrcmux:
++                guard let entries = object["lines"] as? [[String: Any]], entries.count <= 4000 else { return [] }
++                let meta = object["meta"] as? [String: Any]
++                let hasTiming = meta?["level"] as? String != "none"
++                let lines = entries.compactMap { entry -> Line? in
++                    var text = entry["text"] as? String ?? ""
++                    if text.isEmpty, let words = entry["words"] as? [[String: Any]] {
++                        text = words.compactMap { $0["text"] as? String }.joined()
++                    }
++                    text = text.trimmingCharacters(in: .whitespacesAndNewlines)
++                    guard !text.isEmpty, text.utf8.count < 8192 else { return nil }
++                    if hasTiming, let start = entry["start"] as? Double, (0...86400000).contains(start) {
++                        return Line(time: start / 1000, text: text)
++                    }
++                    return Line(time: nil, text: text)
++                }
++                let timed = lines.filter { $0.time != nil }
++                return timed.isEmpty ? lines : timed.sorted { ($0.time ?? 0) < ($1.time ?? 0) }
++            }
++        }
++    }
++
++    public static func parseLRC(_ input: String) -> [Line] {
++        guard input.utf8.count <= 524288 else { return [] }
++        var timed: [Line] = []
++        var plain: [Line] = []
++        var offset = 0.0
++        for line in input.components(separatedBy: .newlines) {
++            var body = line.trimmingCharacters(in: .whitespaces)[...]
++            var stamps: [Double] = []
++            guard body.utf8.count < 8192 else { continue }
++            while body.first == "[", let end = body.firstIndex(of: "]"), stamps.count < 12 {
++                let tag = body[body.index(after: body.startIndex)..<end]
++                let parts = tag.split(separator: ":", maxSplits: 1)
++                guard parts.count == 2 else { break }
++                if parts[0].lowercased() == "offset", let value = Int(parts[1]) {
++                    offset = Double(value) / 1000
++                } else if let minutes = Int(parts[0]), let seconds = Double(parts[1]), (0...1440).contains(minutes), (0..<60).contains(seconds) {
++                    stamps.append(Double(minutes * 60) + seconds)
++                }
++                body = body[body.index(after: end)...]
++            }
++            let text = body.trimmingCharacters(in: .whitespaces)
++            guard !text.isEmpty else { continue }
++            if stamps.isEmpty { plain.append(Line(time: nil, text: text)) }
++            for start in stamps { timed.append(Line(time: start, text: text)) }
++            if timed.count + plain.count > 4000 { return [] }
++        }
++        if timed.isEmpty { return plain }
++        return timed.map { Line(time: max(0, ($0.time ?? 0) - offset), text: $0.text) }.sorted { ($0.time ?? 0) < ($1.time ?? 0) }
++    }
++
++    public static func activeIndex(at position: Double, in lines: [Line]) -> Int? {
++        guard position.isFinite, lines.first?.time != nil else { return nil }
++        var low = 0
++        var high = lines.count
++        while low < high {
++            let mid = low + (high - low) / 2
++            if let time = lines[mid].time, time <= position { low = mid + 1 } else { high = mid }
++        }
++        return low == 0 ? nil : low - 1
 +    }
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsCalculation.swift b/submodules/TelegramUIPreferences/Sources/ChatModsCalculation.swift

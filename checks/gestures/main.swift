@@ -143,3 +143,29 @@ private func checkSettingsArchive() {
 }
 checkSettingsArchive()
 print("Selective settings archive, validation and reset checks passed")
+
+private func checkPlayerLyrics() {
+    typealias Lyrics = ChatModsLyrics
+    let lines = Lyrics.parseLRC("[ar:Artist]\n[00:04.25]Second\n[00:01.00][01:00.500]Repeated\n[offset:250]")
+    precondition(lines.map { $0.time } == [0.75, 4, 60.25])
+    precondition(Lyrics.activeIndex(at: 0, in: lines) == nil)
+    precondition(Lyrics.activeIndex(at: 60.25, in: lines) == 2)
+    precondition(Lyrics.activeIndex(at: 3.99, in: lines) == 0)
+    precondition(Lyrics.activeIndex(at: 4, in: lines) == 1)
+    precondition(Lyrics.activeIndex(at: 6, in: Lyrics.parseLRC("Plain\nText")) == nil)
+    let mux = Data(#"{"meta":{"level":"word"},"lines":[{"start":1250,"words":[{"text":"a "},{"text":"b"}]},{"start":2100,"text":"c"}]}"#.utf8)
+    let muxLines = Lyrics.Provider.lrcmux.parse(mux, duration: 180)
+    precondition(muxLines.map { $0.time } == [1.25, 2.1] && muxLines.first?.text == "a b")
+    let lrclib = Data(#"{"duration":187,"syncedLyrics":"[00:03.02]Test","plainLyrics":"Plain"}"#.utf8)
+    precondition(Lyrics.Provider.lrclib.parse(lrclib, duration: 187).first?.text == "Test")
+    precondition(Lyrics.Provider.lrclib.parse(lrclib, duration: 30).isEmpty)
+    for provider in Lyrics.Provider.allCases {
+        let url = provider.url(title: "One + Two & Three", artist: "А Б", duration: 180)!
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!
+        precondition(query.first?.value == "One + Two & Three" && query[1].value == "А Б")
+        precondition(provider.parse(Data("{}".utf8), duration: 0).isEmpty)
+        precondition(provider.parse(Data(repeating: 0, count: 1048577), duration: 1).isEmpty)
+    }
+}
+checkPlayerLyrics()
+print("Timed lyrics, seek, provider parsing and URL checks passed")
