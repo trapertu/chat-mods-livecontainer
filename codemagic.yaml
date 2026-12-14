@@ -1,0 +1,25 @@
+workflows:
+  ios-livecontainer:
+    name: Build exteraGram LiveContainer IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: latest
+      vars:
+        CHAT_MODS_LOGIN_MODE: "test-login"
+        CHAT_MODS_BAZEL_CACHE_DIR: "$CM_BUILD_DIR/.cache/chat-mods-bazel"
+        # Если захочешь использовать свой API ID вместо test-login,
+        # поменяй режим выше на "registered-app" и добавь TELEGRAM_API_ID и TELEGRAM_API_HASH
+        # во вкладке Environment variables в интерфейсе Codemagic.
+    cache:
+      cache_paths:
+        - $CM_BUILD_DIR/.cache/chat-mods-bazel
+    scripts:
+      - name: Prepare source and apply patches
+        script: |
+          bash scripts/prepare-source.sh Telegram-iOS
+      - name: Build IPA
+        script: |
+          bash scripts/build-ipa.sh Telegram-iOS exteraGram-LiveContainer.ipa
+    artifacts:
+      - exteraGram-LiveContainer.ipa
