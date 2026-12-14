@@ -2376,10 +2376,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..92f2c167
+index 00000000..48237a62
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2383 @@
+@@ -0,0 +1,2422 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -2493,6 +2493,7 @@ index 00000000..92f2c167
 +    case incoming = "Входящие сообщения"
 +    case outgoing = "Исходящие сообщения"
 +    case pills = "Pill Stack"
++    case pillCurrency = "Валюта виджета"
 +    case widget = "Редактор виджета"
 +    case icons = "Наборы иконок"
 +    case launcher = "Иконка приложения"
@@ -3044,6 +3045,19 @@ index 00000000..92f2c167
 +        case .swipe: swipeSettings()
 +        case .incoming, .outgoing: doubleTapSettings(incoming: page == .incoming)
 +        case .pills: pills()
++        case .pillCurrency:
++            let asset = currencyWidget
++            let current = ChatModsPills.currency(asset)
++            let locale = Locale(identifier: "ru_RU")
++            let rows = ChatModsPills.targets(asset).map { code -> UIView in
++                let title = code == "AUTO" ? "Авто" : code
++                let note = code == "AUTO" ? "По региону устройства" : (locale.localizedString(forCurrencyCode: code) ?? "")
++                return row(title, code == current ? "✓" : "", note: note) { screen in
++                    ChatModsPills.setCurrency(asset, code)
++                    screen.rebuild()
++                }
++            }
++            section(asset + " → " + ChatModsPills.effectiveCurrency(asset), rows, "Выбор относится только к этому виджету. Если у источника нет курса, вместо цены появится прочерк.")
 +        case .widget: widgetSettings()
 +        case .icons: iconPacks()
 +        case .launcher: launcherIcons()
@@ -3495,6 +3509,8 @@ index 00000000..92f2c167
 +            "Автозапуск виджетов",
 +            "Скрывать клавиатуру при прокрутке",
 +            "Запятая после упоминания",
++            "Перевести черновик",
++            "Отключить Markdown",
 +            "Скрыть кнопку «Отправить как…»",
 +            "Убрать хвост у сообщений",
 +            "Заменять «изменено» иконкой",
@@ -3514,6 +3530,8 @@ index 00000000..92f2c167
 +            "Повышенная частота кадров",
 +            "Стабилизация камеры",
 +            "Зеркальный режим",
++            "Теплота фронтальной вспышки",
++            "Яркость фронтальной вспышки",
 +            "Начинать с широкоугольной камеры",
 +            "Слайдер зума",
 +            "Статичный зум",
@@ -3582,7 +3600,7 @@ index 00000000..92f2c167
 +            let entries = [page.rawValue] + keywords + (page == .chats ? details : [])
 +            for item in entries {
 +                if item == "Запоминать последнюю камеру" && ChatModsVideoCamera.selected() == .ask { continue }
-+                if ["Повышенная частота кадров", "Стабилизация камеры", "Зеркальный режим", "Начинать с широкоугольной камеры"].contains(item) && !usesModernRoundCamera { continue }
++                if ["Повышенная частота кадров", "Стабилизация камеры", "Зеркальный режим", "Теплота фронтальной вспышки", "Яркость фронтальной вспышки", "Начинать с широкоугольной камеры"].contains(item) && !usesModernRoundCamera { continue }
 +                var haystack = page.rawValue + " " + item
 +                if item == "Камера в видеосообщениях" { haystack += " кружки спрашивать каждый раз" }
 +                if item == "Повышенная частота кадров" { haystack += " 60 fps" }
@@ -3807,7 +3825,15 @@ index 00000000..92f2c167
 +            } else if key == "sections" {
 +                badge.text = "\(n) pt"
 +            } else {
-+                badge.text = key == "avatar" && n == 30 ? "  КРУГ  " : "  \(n)  "
++                if key == "roundFlashWarmth" || key == "roundFlashIntensity" {
++                    badge.text = "  \(n)%  "
++                    bar?.accessibilityValue = "\(n)%"
++                    if key == "roundFlashWarmth" {
++                        bar?.minimumTrackTintColor = n < 50 ? .systemTeal : (n == 50 ? modsBlue : .systemOrange)
++                    }
++                } else {
++                    badge.text = key == "avatar" && n == 30 ? "  КРУГ  " : "  \(n)  "
++                }
 +            }
 +            reset?.alpha = n == ChatModsStickerLayout.defaultSize ? 0 : 1
 +            reset?.isEnabled = n != ChatModsStickerLayout.defaultSize
@@ -4035,6 +4061,8 @@ index 00000000..92f2c167
 +            pref("Автозапуск виджетов", "autoRunWidgets", false, note: "Иначе виджет в сообщении запустится только после нажатия. Откройте чат заново."),
 +            option("Скрывать клавиатуру при прокрутке", .dismissKeyboardOnScroll),
 +            option("Запятая после упоминания", .addCommaAfterMention),
++            pref("Перевести черновик", "translateDraft", true, note: "Удерживайте кнопку отправки и выберите перевод. Текст заменится только после подтверждения. Недоступно в секретных чатах и для сложных блоков."),
++            pref("Отключить Markdown", "disableMarkdown", note: "Сохранять символы разметки при отправке текста. Ручное форматирование останется доступно."),
 +            option("Скрыть кнопку «Отправить как…»", .hideSendAsButton)
 +        ]
 +        section("Чаты", chatRows)
@@ -4076,6 +4104,8 @@ index 00000000..92f2c167
 +            cameraRows.append(pref("Повышенная частота кадров", "round60fps", note: "До 60 кадров/с при поддержке камерой. Переключение камер может занять больше времени."))
 +            cameraRows.append(pref("Стабилизация камеры", "roundStabilization", true, note: "Если выбранный формат записи поддерживает стабилизацию."))
 +            cameraRows.append(pref("Зеркальный режим", "roundMirror", true, note: "Отражать изображение фронтальной камеры в предпросмотре и готовом кружке."))
++            cameraRows.append(slider("Теплота фронтальной вспышки", "roundFlashWarmth", 0...100, number("roundFlashWarmth", 50), "Холодная", "Тёплая"))
++            cameraRows.append(slider("Яркость фронтальной вспышки", "roundFlashIntensity", 0...100, number("roundFlashIntensity", 100), "Без подсветки", "Максимум"))
 +            cameraRows.append(pref("Начинать с широкоугольной камеры", "roundWide", note: "Для задней камеры используется объектив 0,5×, если он доступен. Переключение камер может занять больше времени."))
 +        }
 +        cameraRows.append(pref("Слайдер зума", "zoomSlider", true))
@@ -4306,6 +4336,7 @@ index 00000000..92f2c167
 +
 +    private var widgetDraft = ChatModsPills.Draft()
 +    private var widgetOriginal: String?
++    private var currencyWidget = "BTC"
 +    private weak var widgetPreview: UILabel?
 +    private weak var templateField: UITextField?
 +    private static func tapOptions(_ feed: ChatModsPills.Feed?) -> [(String, ChatModsPills.Tap)] {
@@ -4695,6 +4726,14 @@ index 00000000..92f2c167
 +                        } else if let draft = ChatModsPills.draft(name) {
 +                            screen?.openWidget(draft, original: name)
 +                        }
++                    }))
++                }
++                if !ChatModsPills.targets(name).isEmpty {
++                    choices.append(TextAlertAction(type: .genericAction, title: "Валюта · " + ChatModsPills.effectiveCurrency(name), action: { [weak screen] in
++                        guard let screen else { return }
++                        let child = ModsScreen(screen.context, .pillCurrency)
++                        child.currencyWidget = name
++                        screen.show(child)
 +                    }))
 +                }
 +                choices.append(TextAlertAction(type: .genericAction, title: "При нажатии", action: { [weak screen] in
@@ -7440,7 +7479,7 @@ index 846c1f22..4a072d43 100644
                          self.laidOutEnabled = enabled
                          if isMainThreadPass {
 diff --git a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
-index 22e73b77..188822ff 100644
+index 22e73b77..52bed25a 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
 +++ b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
 @@ -586,6 +586,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
@@ -7463,7 +7502,15 @@ index 22e73b77..188822ff 100644
          
          let emptyAreaTapRecognizer = UITapGestureRecognizer(target: self, action: #selector(self.emptyAreaTap(_:)))
          emptyAreaTapRecognizer.delegate = self
-@@ -1703,7 +1709,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -1430,6 +1436,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+         richTextInputNode.canPasteMedia = { Self.pasteboardMayHoldMedia() }
+         richTextInputNode.onPasteMedia = { [weak self] in self?.handlePastedMedia(perform: true) ?? false }
+         richTextInputNode.pastedMarkdownFragmentParser = { [weak self] text in
++            guard !UserDefaults.standard.bool(forKey: "ChatMods.disableMarkdown") else { return nil }
+             guard let self, let context = self.context, let content = self.pastedMarkdownParser?(context, text) else {
+                 return nil
+             }
+@@ -1703,7 +1710,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
          }
          
          var hasSendAsButton = false
@@ -7472,7 +7519,7 @@ index 22e73b77..188822ff 100644
              hasSendAsButton = true
          }
          
-@@ -2242,7 +2248,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -2242,7 +2249,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
          
          var displaySendAsAvatarButton = false
          let mediaRecordingState = interfaceState.inputTextPanelState.mediaRecordingState
@@ -7481,7 +7528,7 @@ index 22e73b77..188822ff 100644
              menuButtonExpanded = false
              displaySendAsAvatarButton = true
              
-@@ -3771,7 +3777,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -3771,7 +3778,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
          }
          
          var hasSendAsButton = false
@@ -7490,7 +7537,7 @@ index 22e73b77..188822ff 100644
              hasSendAsButton = true
          }
          
-@@ -4250,7 +4256,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -4250,7 +4257,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
          var isAIButtonVisible = false
          var attachmentPillHeight: CGFloat = 40.0
          let inputHasNonWhitespaceText = !(self.richTextInputNode?.inputContentIsEmptyWhitespaceTrimmed ?? true)
@@ -7499,7 +7546,7 @@ index 22e73b77..188822ff 100644
              let threeLineHeight = self.threeLineFieldHeight(forWidth: baseWidth, node: node, metrics: metrics, bottomInset: bottomInset, textFieldInsets: textFieldInsets)
              if textInputHeight >= threeLineHeight - 0.5 {
                  isAIButtonVisible = true
-@@ -4807,6 +4813,71 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -4807,6 +4814,71 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
          parentController.present(tooltipController, in: .current)
      }
      
@@ -7571,7 +7618,7 @@ index 22e73b77..188822ff 100644
      public func chatInputTextNodeDidUpdateText() {
          if self.ignoreChatInputTextNodeDidUpdateText {
              return
-@@ -4819,7 +4890,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -4819,7 +4891,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
              // overlays) now; the panel hands it the current theme/energy inputs and then reads interface state back.
              richTextInputNode.decorateAfterTextChange(context: context, baseFontSize: baseFontSize, textColor: presentationInterfaceState.theme.chat.inputPanel.inputTextColor, primaryTextColor: presentationInterfaceState.theme.chat.inputPanel.primaryTextColor, accentTextColor: presentationInterfaceState.theme.chat.inputPanel.panelControlAccentColor, spoilersRevealed: richTextInputNode.spoilersRevealed, fullTranslucency: fullTranslucency, availableEmojis: (self.context?.animatedEmojiStickersValue.keys).flatMap(Set.init) ?? Set(), emojiViewProvider: self.emojiViewProvider)
  
@@ -7580,7 +7627,7 @@ index 22e73b77..188822ff 100644
              
              self.interfaceInteraction?.updateTextInputStateAndMode({ _, inputMode in return (inputTextState, inputMode) })
              self.interfaceInteraction?.updateInputLanguage({ _ in return self.richTextInputNode?.primaryLanguage })
-@@ -5717,6 +5788,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -5717,6 +5789,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
      }
      
      public func chatInputTextNodeDidChangeSelection(dueToEditing: Bool) {
@@ -7591,7 +7638,7 @@ index 22e73b77..188822ff 100644
          if !dueToEditing && !self.updatingInputState {
              let inputTextState = self.inputTextState
              self.interfaceInteraction?.updateTextInputStateAndMode({ _, inputMode in return (inputTextState, inputMode) })
-@@ -5774,6 +5849,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -5774,6 +5850,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
      
      public var skipPresentationInterfaceStateUpdate = false
      public func chatInputTextNodeDidFinishEditing() {
@@ -9385,10 +9432,44 @@ index 82ac96d6..f43a7747 100644
                          transition: iconTransition,
                          component: AnyComponent(Image(
 diff --git a/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift b/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift
-index e18edc04..2fe1e240 100644
+index e18edc04..d2bf5e24 100644
 --- a/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift
 +++ b/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift
-@@ -619,10 +619,7 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
+@@ -51,6 +51,22 @@ private func storeUneditedVideoMessage(
+     return id
+ }
+ 
++private enum ChatModsScreenFlash {
++    private static func fraction(_ key: String, _ fallback: Int) -> CGFloat {
++        let n = UserDefaults.standard.object(forKey: "ChatMods." + key) as? Int ?? fallback
++        return CGFloat(max(0, min(100, n))) / 100
++    }
++
++    static var intensity: CGFloat { fraction("roundFlashIntensity", 100) }
++    static func color(_ base: UIColor) -> UIColor {
++        let offset = fraction("roundFlashWarmth", 50) * 2 - 1
++        let strength = abs(offset)
++        let tint = offset < 0 ? UIColor(red: 1 - 0.45 * strength, green: 1 - 0.13 * strength, blue: 1, alpha: 1)
++            : UIColor(red: 1, green: 1 - 0.07 * strength, blue: 1 - 0.45 * strength, alpha: 1)
++        return (offset == 0 ? base : tint).withAlphaComponent(intensity)
++    }
++}
++
+ struct CameraState: Equatable {
+     enum Recording: Equatable {
+         case none
+@@ -395,7 +411,9 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
+             if isFrontCamera && isFlashOn {
+                 if self.initialBrightness == nil {
+                     self.initialBrightness = mainWindowScreen.brightness
+-                    self.brightnessArguments = (CACurrentMediaTime(), 0.2, mainWindowScreen.brightness, 1.0)
++                    let current = mainWindowScreen.brightness
++                    let target = current + (1 - current) * ChatModsScreenFlash.intensity
++                    self.brightnessArguments = (CACurrentMediaTime(), 0.2, current, target)
+                     self.animateBrightnessChange()
+                 }
+             } else {
+@@ -619,10 +637,7 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
          }
          
          func updateZoom(fraction: CGFloat) {
@@ -9400,7 +9481,16 @@ index e18edc04..2fe1e240 100644
          }
      }
      
-@@ -1004,7 +1001,6 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -696,7 +711,7 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
+                         height: max(abs(frontFlashPosition.y), abs(context.availableSize.height - frontFlashPosition.y)) * 2.0
+                     )
+                     let frontFlash = frontFlash.update(
+-                        component: Image(image: state.image(.flashImage, theme: environment.theme), tintColor: component.cameraState.flashTint.color, contentMode: .scaleAspectFill),
++                        component: Image(image: state.image(.flashImage, theme: environment.theme), tintColor: ChatModsScreenFlash.color(component.cameraState.flashTint.color), contentMode: .scaleAspectFill),
+                         availableSize: frontFlashSize,
+                         transition: .easeInOut(duration: 0.2)
+                     )
+@@ -1004,7 +1019,6 @@ public class VideoMessageCameraScreen: ViewController {
          private let context: AccountContext
          private let cameraImpl: CameraImpl
          fileprivate var camera: CameraProtocol?
@@ -9408,7 +9498,7 @@ index e18edc04..2fe1e240 100644
          private let updateState: ActionSlot<CameraState>
          
          fileprivate var liveUploadInterface: LegacyLiveUploadInterface?
-@@ -1014,6 +1010,7 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -1014,6 +1028,7 @@ public class VideoMessageCameraScreen: ViewController {
          fileprivate let backgroundView: UIVisualEffectView
          fileprivate let containerView: UIView
          fileprivate let componentHost: ComponentView<ViewControllerComponentContainer.Environment>
@@ -9416,7 +9506,7 @@ index e18edc04..2fe1e240 100644
          fileprivate let previewContainerView: UIView
          fileprivate let previewContainerContentView: UIView
          private var previewSnapshotView: UIView?
-@@ -1115,7 +1112,7 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -1115,7 +1130,7 @@ public class VideoMessageCameraScreen: ViewController {
              self.previewContainerView.addSubview(self.previewContainerContentView)
                          
              let isDualCameraEnabled = cameraImpl.isDualCameraSupported(forRoundVideo: true)
@@ -9425,7 +9515,7 @@ index e18edc04..2fe1e240 100644
              
              self.mainPreviewView = cameraImpl.makeCameraSimplePreviewView(frame: .zero, main: true, roundVideo: true)
              self.additionalPreviewView = cameraImpl.makeCameraSimplePreviewView(frame: .zero, main: false, roundVideo: true)
-@@ -1256,6 +1253,10 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -1256,6 +1271,10 @@ public class VideoMessageCameraScreen: ViewController {
                  guard let self else {
                      return
                  }
@@ -9436,7 +9526,7 @@ index e18edc04..2fe1e240 100644
                  self.cameraState = self.cameraState.updatedPosition(position).updatedFlashMode(flashMode)
                  
                  if !self.cameraState.isDualCameraEnabled {
-@@ -1275,29 +1276,35 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -1275,29 +1294,35 @@ public class VideoMessageCameraScreen: ViewController {
              }
          }
          
@@ -9490,7 +9580,7 @@ index e18edc04..2fe1e240 100644
              default:
                  break
              }
-@@ -1497,6 +1504,7 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -1497,6 +1522,7 @@ public class VideoMessageCameraScreen: ViewController {
          
          override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
              let result = super.hitTest(point, with: event)
@@ -9498,7 +9588,7 @@ index e18edc04..2fe1e240 100644
              
              // The preview is claimed by its *bounding square*, while only the inscribed circle is
              // visible - `previewContainerContentView` clips to a corner radius. The component host is a
-@@ -1837,6 +1845,32 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -1837,6 +1863,32 @@ public class VideoMessageCameraScreen: ViewController {
                  transition.setFrame(view: componentView, frame: componentFrame)
              }
              
@@ -9531,7 +9621,7 @@ index e18edc04..2fe1e240 100644
              if let previewState = self.previewState {
                  if previewState.composition !== self.resultPreviewView?.composition {
                      self.resultPreviewView?.removeFromSuperview()
-@@ -2033,9 +2067,12 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -2033,9 +2085,12 @@ public class VideoMessageCameraScreen: ViewController {
      }
      
      fileprivate weak var chatNode: ASDisplayNode?
@@ -9544,7 +9634,7 @@ index e18edc04..2fe1e240 100644
          updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?,
          allowLiveUpload: Bool,
          viewOnceAvailable: Bool,
-@@ -2044,6 +2081,7 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -2044,6 +2099,7 @@ public class VideoMessageCameraScreen: ViewController {
          completion: @escaping (EnqueueMessage?, Bool?, Int32?, Int32?) -> Void
      ) {
          self.context = context
@@ -9983,13 +10073,43 @@ index fe873b27..e63d79f7 100644
                      actions.selectedReactionItems = selectedReactions.reactions
                      if message.areReactionsTags(accountPeerId: self.context.account.peerId) {
 diff --git a/submodules/TelegramUI/Sources/Chat/ChatMessageDisplaySendMessageOptions.swift b/submodules/TelegramUI/Sources/Chat/ChatMessageDisplaySendMessageOptions.swift
-index 1001ce26..70c5f25e 100644
+index 1001ce26..0f2e85c5 100644
 --- a/submodules/TelegramUI/Sources/Chat/ChatMessageDisplaySendMessageOptions.swift
 +++ b/submodules/TelegramUI/Sources/Chat/ChatMessageDisplaySendMessageOptions.swift
-@@ -34,6 +34,64 @@ private func makeRichTextSendPreview(context: AccountContext, content: ChatInput
+@@ -34,6 +34,94 @@ private func makeRichTextSendPreview(context: AccountContext, content: ChatInput
      return ChatSendMessageRichTextPreview(context: context, instantPage: instantPage(from: content))
  }
  
++private func chatModsDraftTranslation(for controller: ChatControllerImpl) -> SendMessageActionSheetControllerParams.SendMessage.DraftAction? {
++    guard UserDefaults.standard.object(forKey: "ChatMods.translateDraft") as? Bool != false,
++          let peer = controller.chatLocation.peerId, peer.namespace != Namespaces.Peer.SecretChat,
++          controller.presentationInterfaceState.interfaceState.editMessage == nil,
++          let draft = controller.chatDisplayNode.textInputPanelNode?.inputTextState,
++          !draft.content.isEmpty, draft.content.isEntityExpressible(),
++          draft.content.blocks.allSatisfy({ if case .paragraph = $0 { return true }; return false }),
++          draft.content.plainText.contains(where: { !$0.isWhitespace }) else {
++        return nil
++    }
++    let title = controller.presentationData.strings.baseLanguageCode == "ru" ? "Перевести черновик" : "Translate Draft"
++    return .init(id: "chatModsTranslateDraft", title: title, iconName: "Chat/Context Menu/Translate", perform: { [weak controller] in
++        guard let controller, controller.chatLocation.peerId == peer,
++              controller.presentationInterfaceState.interfaceState.editMessage == nil,
++              controller.chatDisplayNode.textInputPanelNode?.inputTextState.content == draft.content else {
++            return
++        }
++        controller.interfaceInteraction?.presentInputTextTranslation(draft.inputText, { [weak controller] translation in
++            guard let controller, controller.chatLocation.peerId == peer,
++                  controller.presentationInterfaceState.interfaceState.editMessage == nil,
++                  translation.length > 0 else { return }
++            // The translation screen may have remained open while the draft was edited on another device.
++            controller.interfaceInteraction?.updateTextInputStateAndMode { current, mode in
++                guard current.content == draft.content else { return (current, mode) }
++                return (ChatTextInputState(inputText: translation), mode)
++            }
++        })
++    })
++}
++
 +private func toggleLogQuoteAction(for controller: ChatControllerImpl) -> SendMessageActionSheetControllerParams.SendMessage.DraftAction? {
 +    guard ChatModsPortedPlugin.logQuote.isEnabled,
 +          controller.chatLocation.peerId?.namespace != Namespaces.Peer.SecretChat,
@@ -10051,17 +10171,17 @@ index 1001ce26..70c5f25e 100644
  func chatMessageDisplaySendMessageOptions(selfController: ChatControllerImpl, node: ASDisplayNode, gesture: ContextGesture) {
      guard let peerId = selfController.chatLocation.peerId, let textInputView = selfController.chatDisplayNode.textInputView(), let layout = selfController.validLayout else {
          return
-@@ -257,6 +315,9 @@ func chatMessageDisplaySendMessageOptions(selfController: ChatControllerImpl, no
+@@ -257,6 +345,9 @@ func chatMessageDisplaySendMessageOptions(selfController: ChatControllerImpl, no
                  }
              }
              
 +            let draftActions = mediaPreview == nil
-+                ? [toggleLogQuoteAction(for: selfController), sendDraftAsTextFileAction(for: selfController)].compactMap { $0 }
++                ? [chatModsDraftTranslation(for: selfController), toggleLogQuoteAction(for: selfController), sendDraftAsTextFileAction(for: selfController)].compactMap { $0 }
 +                : []
              let controller = makeChatSendMessageActionSheetController(
                  initialData: initialData,
                  context: selfController.context,
-@@ -284,7 +345,8 @@ func chatMessageDisplaySendMessageOptions(selfController: ChatControllerImpl, no
+@@ -284,7 +375,8 @@ func chatMessageDisplaySendMessageOptions(selfController: ChatControllerImpl, no
                      hasTimers: false,
                      sendPaidMessageStars: selfController.presentationInterfaceState.sendPaidMessageStars,
                      isMonoforum: selfController.presentationInterfaceState.renderedPeer?.peer?.isMonoForum ?? false,
@@ -12422,7 +12542,7 @@ index 66e74ffe..ea63f986 100644
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..c253b0e8
+index 00000000..67ebcccb
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 @@ -0,0 +1,793 @@
@@ -12959,7 +13079,7 @@ index 00000000..c253b0e8
 +                return ["feed.enabled", "feed.archived", "feed.badge", "player.colors", "player.rhythm", "player.particles", "player.rate", "player.follow", "centerTitle", "stickyAvatar", "chatThemes", "systemEmoji", "separateTitles", "md.progress", "md.sliders", "md.switches", "md.title", "md.tabs", "md.compose", "md.profile", "md.player"]
 +                    + [2, 3, 6, 10, 11, 12, 14, 16, 17, 18, 19, 20, 21].map { "appearance.\($0)" }
 +            case .chats:
-+                return ["exportPNG", "export.source", "export.authors", "export.time", "export.watermark", "reply.colors", "reply.emoji", "reply.background", "recentStickers", "hideReactions.private", "hideReactions.groups", "hideReactions.channels", "wideFeed", "wideChannels", "ai.editor", "ai.summaries", "ai.instantView", "adminShortcuts", "nextChannel", "nextTopic", "pollCounts", "menu.copy", "menu.save", "menu.savedMessages", "menu.resend", "menu.clear", "menu.history", "menu.author", "menu.report", "groupMenu"]
++                return ["translateDraft", "disableMarkdown", "exportPNG", "export.source", "export.authors", "export.time", "export.watermark", "reply.colors", "reply.emoji", "reply.background", "recentStickers", "hideReactions.private", "hideReactions.groups", "hideReactions.channels", "wideFeed", "wideChannels", "ai.editor", "ai.summaries", "ai.instantView", "adminShortcuts", "nextChannel", "nextTopic", "pollCounts", "menu.copy", "menu.save", "menu.savedMessages", "menu.resend", "menu.clear", "menu.history", "menu.author", "menu.report", "groupMenu"]
 +                    + [0, 1, 4, 5, 7, 8, 9, 13, 15, 22].map { "appearance.\($0)" }
 +            case .camera:
 +                return ["rememberCamera", "round60fps", "roundWide", "roundStabilization", "roundMirror", "zoomSlider", "staticZoom", "alwaysHD", "hideCameraTile", "videoQuality", "swipePiP", "volumeUnmute", "pause.video", "pause.voice", "pause.round"]
@@ -12973,7 +13093,7 @@ index 00000000..c253b0e8
 +            case .general: return ["download": 0...2, "album": 0...1, "profileTab": 0...2, "peerId": 0...2, "translationProvider": 0...1]
 +            case .appearance: return ["appearance.avatarRadius": 0...ChatModsAppearanceOption.defaultAvatarRadius, "appearance.sectionRadius": 0...ChatModsAppearanceOption.maxSectionRadius, "appearance.headerBlurStyle": 0...2, "appearance.chatListTitleMode": 0...4, "appearance.folderBadgeMode": 0...2, "appearance.sectionDividerStyle": 0...2, "appearance.folderTabStyle": 0...2, "glassOutline": 0...2, "iconStyle": 0...2]
 +            case .chats: return ["stickerSize": ChatModsStickerLayout.sizeRange, "stickerTime": 0...2, "stickerShape": 0...2, "channelButton": 0...2]
-+            case .camera: return ["camera": 0...2, "photoCamera": 0...1, "seek": 5...60]
++            case .camera: return ["camera": 0...2, "photoCamera": 0...1, "seek": 5...60, "roundFlashWarmth": 0...100, "roundFlashIntensity": 0...100]
 +            case .calculation: return ["calc.angle": 0...1, "calc.currency": 0...7, "calc.system": 0...2]
 +            }
 +        }
@@ -13828,10 +13948,10 @@ index 00000000..560d1f71
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsPills.swift b/submodules/TelegramUIPreferences/Sources/ChatModsPills.swift
 new file mode 100644
-index 00000000..63b48ea5
+index 00000000..78a2e33b
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsPills.swift
-@@ -0,0 +1,713 @@
+@@ -0,0 +1,741 @@
 +import Foundation
 +
 +// Stable keys keep the previous active list intact across upgrades.
@@ -14289,11 +14409,39 @@ index 00000000..63b48ea5
 +        update(list)
 +    }
 +
-+    private static func quote(_ name: String) -> String {
++    private static let currencies = ["RUB", "USD", "EUR", "GBP", "CNY", "KZT", "UAH", "BYN", "GEL", "TRY", "AED", "AMD", "AZN", "UZS", "KGS", "JPY", "INR", "CAD", "AUD", "CHF", "PLN", "THB", "KRW", "BRL", "HKD", "ILS", "MXN", "SEK", "SGD"]
++    public static func targets(_ name: String) -> [String] {
++        guard ["GRAM", "BTC", "USD", "EUR"].contains(name) else { return [] }
++        return ["AUTO"] + currencies.filter { $0 != name }
++    }
++    public static func currency(_ name: String) -> String {
++        if let selected = prefs.dictionary(forKey: "ChatMods.pills.currency")?[name] as? String, targets(name).contains(selected) {
++            return selected
++        }
++        return name == "USD" || name == "EUR" ? "RUB" : "USD"
++    }
++    public static func setCurrency(_ name: String, _ target: String) {
++        guard targets(name).contains(target) else { return }
++        var entries = prefs.dictionary(forKey: "ChatMods.pills.currency") as? [String: String] ?? [:]
++        entries[name] = target
++        prefs.set(entries, forKey: "ChatMods.pills.currency")
++        NotificationCenter.default.post(name: updated, object: nil)
++    }
++    public static func effectiveCurrency(_ name: String) -> String {
++        let target = currency(name)
++        if target != "AUTO" { return target }
++        if let local = (Locale.current as NSLocale).object(forKey: .currencyCode) as? String, targets(name).contains(local) { return local }
++        return name == "USD" ? "EUR" : "USD"
++    }
++    private static func quote(_ name: String, builtin: Bool = false) -> String {
 +        let asset = name == "GRAM" ? "TON" : name
 +        let fiat = name == "USD" || name == "EUR"
-+        guard let value = ChatModsCalculation.convert(1, asset, fiat ? "RUB" : "USD") else { return "—" }
-+        return String(format: fiat ? "%.2f ₽" : (name == "BTC" ? "%.0f $" : "%.3f $"), value)
++        // A custom template can label its values explicitly. Keep its units stable.
++        let target = builtin ? effectiveCurrency(name) : (fiat ? "RUB" : "USD")
++        guard let value = ChatModsCalculation.convert(1, asset, target) else { return "—" }
++        let symbol = ["USD": "$", "RUB": "₽", "EUR": "€", "GBP": "£", "KZT": "₸", "UAH": "₴", "TRY": "₺", "INR": "₹"][target] ?? target
++        let format = value < 0.01 ? "%.6f" : (fiat ? "%.2f" : (name == "BTC" ? "%.0f" : "%.3f"))
++        return String(format: format, value) + " " + symbol
 +    }
 +
 +    private static func disk() -> String {
@@ -14350,7 +14498,7 @@ index 00000000..63b48ea5
 +        case "Дата": return date(false)
 +        case "Время": return date(true)
 +        case "Использование памяти": return "Диск " + disk()
-+        case "USD", "EUR", "BTC", "GRAM": return key + " " + quote(key)
++        case "USD", "EUR", "BTC", "GRAM": return key + " " + quote(key, builtin: true)
 +        case "Погода": return weather()
 +        default:
 +            guard var text = preview ?? custom[key] else { return key }
@@ -15602,3 +15750,15 @@ index ff7b0c82..f6a0b4ea 100644
          if self.serifMessageFont {
              try container.encode(1 as Int32, forKey: "smf")
          }
+diff --git a/submodules/TextFormat/Sources/ChatTextInputAttributes.swift b/submodules/TextFormat/Sources/ChatTextInputAttributes.swift
+index 9de9c1b5..7f534ed6 100644
+--- a/submodules/TextFormat/Sources/ChatTextInputAttributes.swift
++++ b/submodules/TextFormat/Sources/ChatTextInputAttributes.swift
+@@ -1178,6 +1178,7 @@ private let markdownRegexFormat = "(^|\\s|\\n)(````?)([\\s\\S]+?)(````?)([\\s\\n
+ private let markdownRegex = try? NSRegularExpression(pattern: markdownRegexFormat, options: [.caseInsensitive, .anchorsMatchLines])
+ 
+ public func convertMarkdownToAttributes(_ text: NSAttributedString) -> NSAttributedString {
++    if UserDefaults.standard.bool(forKey: "ChatMods.disableMarkdown") { return text }
+     var string = text.string as NSString
+     
+     var offsetRanges:[(NSRange, Int)] = []

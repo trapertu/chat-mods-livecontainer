@@ -2,7 +2,7 @@ import Foundation
 
 // Compile with ChatModsCalculation.swift and ChatModsPills.swift, in a standalone test process.
 let store = UserDefaults.standard
-let keys = ["calc", "calc.math", "calc.time", "calc.units", "calc.money", "calc.system", "calc.groups", "calc.angle", "calc.currency", "pills", "pills.city", "pills.custom", "pills.taps", "pills.styles", "rates.at", "rates", "weather", "weatherRetry", "weather.error", "pills.btc", "pills.btc.error"].map { "ChatMods." + $0 }
+let keys = ["calc", "calc.math", "calc.time", "calc.units", "calc.money", "calc.system", "calc.groups", "calc.angle", "calc.currency", "pills", "pills.currency", "pills.city", "pills.custom", "pills.taps", "pills.styles", "rates.at", "rates", "weather", "weatherRetry", "weather.error", "pills.btc", "pills.btc.error"].map { "ChatMods." + $0 }
 let snapshot = store.dictionaryRepresentation()
 defer { for key in keys { store.set(snapshot[key], forKey: key) } }
 for key in keys { store.removeObject(forKey: key) }
@@ -69,6 +69,17 @@ ChatModsPills.edit("test", template: "USD {USD} {time}")
 precondition(ChatModsPills.active == ["BTC","Дата","test"])
 precondition(normalized(ChatModsPills.render("test"))!.hasPrefix("USD 80.00 ₽ "))
 precondition(normalized(ChatModsPills.render("GRAM")) == "GRAM 2.500 $")
+ChatModsPills.setCurrency("GRAM", "RUB")
+ChatModsPills.setCurrency("USD", "EUR")
+precondition(normalized(ChatModsPills.render("GRAM")) == "GRAM 200.000 ₽")
+precondition(normalized(ChatModsPills.render("USD")) == "USD 0.80 €")
+precondition(normalized(ChatModsPills.render("test"))!.hasPrefix("USD 80.00 ₽ "))
+ChatModsPills.setCurrency("USD", "USD")
+precondition(ChatModsPills.currency("USD") == "EUR")
+ChatModsPills.setCurrency("BTC", "AUTO")
+precondition(ChatModsPills.effectiveCurrency("BTC") != "AUTO")
+precondition(ChatModsPills.targets("test").isEmpty)
+store.removeObject(forKey: "ChatMods.pills.currency")
 ChatModsPills.edit("test", template: "{BTC}")
 precondition(ChatModsPills.render("test") == "100000 $")
 ChatModsPills.edit("test", template: nil)

@@ -107,6 +107,8 @@ private func checkSettingsArchive() {
     d.set(true, forKey: "ChatMods.round60fps")
     d.set(false, forKey: "ChatMods.roundMirror")
     d.set(2, forKey: "ChatMods.camera")
+    d.set(25, forKey: "ChatMods.roundFlashWarmth")
+    d.set(0, forKey: "ChatMods.roundFlashIntensity")
     d.set(20, forKey: "ChatMods.seek")
     d.set(24, forKey: "ChatMods.appearance.avatarRadius")
     d.set(true, forKey: "ChatMods.seconds")
@@ -121,6 +123,8 @@ private func checkSettingsArchive() {
     d.set(0, forKey: "ChatMods.camera")
     decoded.restore([.camera, .general], defaults: d)
     precondition(d.integer(forKey: "ChatMods.camera") == 2)
+    precondition(d.integer(forKey: "ChatMods.roundFlashWarmth") == 25)
+    precondition(d.object(forKey: "ChatMods.roundFlashIntensity") as? Int == 0)
     precondition(d.object(forKey: "ChatMods.roundMirror") as? Bool == false)
     precondition(d.object(forKey: "ChatMods.roundWide") == nil && d.object(forKey: "ChatMods.lastFront") == nil)
     precondition(d.integer(forKey: "ChatMods.appearance.avatarRadius") == 5 && d.bool(forKey: "ChatMods.seconds"))
@@ -131,6 +135,7 @@ private func checkSettingsArchive() {
         #"{"version":1,"sections":["camera"],"toggles":{"seconds":true},"numbers":{}}"#,
         #"{"version":1,"sections":["camera"],"toggles":{},"numbers":{"seek":17}}"#,
         #"{"version":1,"sections":["camera"],"toggles":{},"numbers":{"camera":7}}"#,
+        #"{"version":1,"sections":["camera"],"toggles":{},"numbers":{"roundFlashWarmth":101}}"#,
         #"{"version":1,"sections":["camera","camera"],"toggles":{},"numbers":{}}"#,
         #"{"version":1,"sections":["unknown"],"toggles":{},"numbers":{}}"#
     ] {
