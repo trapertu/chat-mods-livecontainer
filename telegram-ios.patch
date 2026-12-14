@@ -2376,10 +2376,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..1a6ae8a5
+index 00000000..92f2c167
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2372 @@
+@@ -0,0 +1,2383 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -3063,6 +3063,15 @@ index 00000000..1a6ae8a5
 +                pref("Прокручивать за музыкой", "player.follow", true)
 +            ], "При нажатии на кнопку текста выбранным сервисам передаются название, исполнитель и длительность. Сначала проверяется LRCLIB. Для перехода по треку нажмите на строку синхронизированного текста. После изменения настроек заново откройте плеер.")
 +        case .navigation:
++            section("Лента каналов", [
++                toggle("Вкладка «Лента»", flag("feed.enabled")) { screen, value in
++                    save("feed.enabled", value)
++                    NotificationCenter.default.post(name: Notification.Name("ChatMods.feed.changed"), object: nil)
++                    screen.rebuild()
++                },
++                pref("Включать архивные каналы", "feed.archived"),
++                pref("Счётчик ленты", "feed.badge", true)
++            ], "Лента показывает сохранённые на устройстве публикации. Выберите каналы и категории на самой вкладке. Счётчик учитывает непрочитанные записи в загруженной части ленты.")
 +            section("Нижняя панель", [option("Скрыть подписи вкладок", .hideTabBarLabels), option("Отключить свайп по вкладкам", .disableTabSwipe)])
 +        case .other:
 +            section("Настройки", [link(.backup, "externaldrive", "Экспорт, выборочный импорт и сброс")])
@@ -3165,6 +3174,7 @@ index 00000000..1a6ae8a5
 +                NotificationCenter.default.post(name: ChatModsAppearanceOption.chatListDidChange, object: nil)
 +                NotificationCenter.default.post(name: ChatModsAppearanceOption.navigationDidChange, object: nil)
 +                NotificationCenter.default.post(name: ChatModsFolderBadgeMode.didChange, object: nil)
++                NotificationCenter.default.post(name: Notification.Name("ChatMods.feed.changed"), object: nil)
 +                self.endBackupImport()
 +                self.choose("Готово. Для применения всех изменений перезапустите приложение.", [])
 +            })
@@ -3529,6 +3539,7 @@ index 00000000..1a6ae8a5
 +            "Часовые пояса"
 +        ]),
 +        (.navigation, [
++            "Лента каналов", "Вкладка «Лента»", "Включать архивные каналы", "Счётчик ленты",
 +            "Скрыть подписи вкладок",
 +            "Отключить свайп по вкладкам"
 +        ]),
@@ -12036,7 +12047,7 @@ index 4c17d35e..ee8349c5 100644
                  guard let strongSelf = self, let context = context else {
                      return
 diff --git a/submodules/TelegramUI/Sources/TelegramRootController.swift b/submodules/TelegramUI/Sources/TelegramRootController.swift
-index 66e74ffe..e1c842fc 100644
+index 66e74ffe..ea63f986 100644
 --- a/submodules/TelegramUI/Sources/TelegramRootController.swift
 +++ b/submodules/TelegramUI/Sources/TelegramRootController.swift
 @@ -5,6 +5,7 @@ import AsyncDisplayKit
@@ -12047,7 +12058,42 @@ index 66e74ffe..e1c842fc 100644
  import AccountContext
  import ProfileScreen
  import ContactListUI
-@@ -211,7 +212,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+@@ -84,6 +85,9 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+     public var callListController: CallListController?
+     public var chatListController: ChatListController?
+     public var accountSettingsController: PeerInfoScreen?
++    private var modsFeed: ChatModsFeedController?
++    private var modsShowCalls = false
++    private var modsShowNews = false
+     public var newsController: NewsScreen?
+     
+     private var permissionsDisposable: Disposable?
+@@ -203,7 +207,24 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+         super.containerLayoutUpdated(layout, transition: transition)
+     }
+     
++    private func appendModsFeed(to list: inout [ViewController], calls: Bool, news: Bool) {
++        self.modsShowCalls = calls
++        self.modsShowNews = news
++        guard UserDefaults.standard.bool(forKey: "ChatMods.feed.enabled") else {
++            self.modsFeed = nil
++            return
++        }
++        let controller = self.modsFeed ?? ChatModsFeedController(context: self.context)
++        self.modsFeed = controller
++        list.append(controller)
++    }
++
++    @objc private func modsFeedDidChange() {
++        self.updateRootControllers(showCallsTab: self.modsShowCalls, showNewsTab: self.modsShowNews)
++    }
++
+     public func addRootControllers(showCallsTab: Bool, showNewsTab: Bool) {
++        NotificationCenter.default.addObserver(self, selector: #selector(self.modsFeedDidChange), name: Notification.Name("ChatMods.feed.changed"), object: nil)
+         let tabBarController = TabBarControllerImpl(theme: self.presentationData.theme, strings: self.presentationData.strings)
+         tabBarController.navigationPresentation = .master
+         // The server's killswitch for swipes between tabs: any value turns them off, from the next swipe on.
+@@ -211,7 +232,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
              guard let self else {
                  return false
              }
@@ -12056,12 +12102,330 @@ index 66e74ffe..e1c842fc 100644
          }
          let chatListController = self.context.sharedContext.makeChatListController(context: self.context, location: .chatList(groupId: .root), controlsHistoryPreload: true, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: !GlobalExperimentalSettings.isAppStoreBuild, isSideList: false)
          if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
+@@ -239,6 +260,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+             controllers.append(newsController)
+         }
+         controllers.append(chatListController)
++        self.appendModsFeed(to: &controllers, calls: showCallsTab, news: showNewsTab)
+         
+         var restoreSettignsController: (ViewController & SettingsController)?
+         if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
+@@ -296,6 +318,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+             controllers.append(newsController)
+         }
+         controllers.append(self.chatListController!)
++        self.appendModsFeed(to: &controllers, calls: showCallsTab, news: showNewsTab)
+         controllers.append(self.accountSettingsController!)
+ 
+         // A removed selected tab would otherwise fall back to index 0 (Contacts): select Chats instead.
+@@ -1015,3 +1038,301 @@ extension MediaEditorScreenImpl.Result: @retroactive MediaEditorScreenResult {
+     }
+ }
+ #endif
++
++
++// Local timeline modeled on exteraGram's FeedConfig. This is separate from
++// Telegram's server-side News tab and never marks posts read just by scrolling.
++private final class ChatModsFeedController: ViewController, UITableViewDelegate, UITableViewDataSource, UISearchBarDelegate {
++    private struct Post {
++        let channel: TelegramChannel
++        let id: EngineMessage.Id
++        let timestamp: Int32
++        let text: String
++        let unread: Bool
++    }
++
++    private let context: AccountContext
++    private let table = UITableView(frame: .zero, style: .plain)
++    private let bar = UISearchBar()
++    private let filter = UIButton(type: .system)
++    private let manage = UIButton(type: .system)
++    private let refreshFeed = UIRefreshControl()
++    private let empty = UILabel()
++    private let task = MetaDisposable()
++    private let dates = DateFormatter()
++    private var filters: ChatModsFeedFilters
++    private var posts: [Post] = []
++    private var visible: [Post] = []
++    private var channels: [TelegramChannel] = []
++    private var channelRows: [TelegramChannel] = []
++    private var editingChannels = false
++    private var loading = false
++    private var perChannel = 10
++    private var generation = 0
++    private var accountKey: Int64 { self.context.account.peerId.toInt64() }
++
++    init(context: AccountContext) {
++        self.context = context
++        self.filters = ChatModsFeedFilters.read(account: context.account.peerId.toInt64())
++        super.init(navigationBarPresentationData: nil)
++        self.title = "Лента"
++        self.tabBarItem.title = "Лента"
++        self.tabBarItem.image = UIImage(systemName: "rectangle.stack")
++        self.tabBarItem.selectedImage = UIImage(systemName: "rectangle.stack.fill")
++        self.dates.dateStyle = .short
++        self.dates.timeStyle = .short
++        self.statusBar.statusBarStyle = .Ignore
++    }
++
++    required init(coder: NSCoder) { fatalError() }
++    deinit { self.task.dispose() }
++
++    override func loadDisplayNode() {
++        self.displayNode = ViewControllerTracingNode()
++        let root = self.displayNode.view
++        root.backgroundColor = .systemGroupedBackground
++        self.table.backgroundColor = .clear
++        self.table.contentInsetAdjustmentBehavior = .never
++        self.table.keyboardDismissMode = .onDrag
++        self.table.dataSource = self
++        self.table.delegate = self
++        self.table.estimatedRowHeight = 130
++        self.table.rowHeight = UITableView.automaticDimension
++        self.table.refreshControl = self.refreshFeed
++        self.refreshFeed.addAction(UIAction { [weak self] _ in self?.reloadPosts() }, for: .valueChanged)
++        self.empty.numberOfLines = 0
++        self.empty.textColor = .secondaryLabel
++        self.empty.textAlignment = .center
++        self.empty.font = .systemFont(ofSize: 15)
++        self.table.backgroundView = self.empty
++        self.bar.searchBarStyle = .minimal
++        self.bar.delegate = self
++        self.filter.titleLabel?.font = .systemFont(ofSize: 19, weight: .semibold)
++        self.filter.titleLabel?.lineBreakMode = .byTruncatingTail
++        self.filter.contentHorizontalAlignment = .left
++        self.filter.showsMenuAsPrimaryAction = true
++        self.manage.addAction(UIAction { [weak self] _ in
++            guard let self else { return }
++            self.editingChannels.toggle()
++            self.bar.text = ""
++            self.bar.resignFirstResponder()
++            if self.editingChannels { self.applyFilters() } else { self.reloadPosts() }
++            self.table.setContentOffset(.zero, animated: false)
++        }, for: .touchUpInside)
++        root.addSubview(self.filter)
++        root.addSubview(self.manage)
++        root.addSubview(self.bar)
++        root.addSubview(self.table)
++        self.updateControls()
++    }
++
++    override func viewWillAppear(_ animated: Bool) {
++        super.viewWillAppear(animated)
++        self.displayNode.view.overrideUserInterfaceStyle = self.context.sharedContext.currentPresentationData.with { $0.theme.overallDarkAppearance } ? .dark : .light
++        self.reloadPosts()
++    }
++
++    override func containerLayoutUpdated(_ layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) {
++        super.containerLayoutUpdated(layout, transition: transition)
++        let x = layout.safeInsets.left
++        let width = layout.size.width - x - layout.safeInsets.right
++        let y = max(layout.statusBarHeight ?? 0, layout.safeInsets.top) + 4
++        self.filter.frame = CGRect(x: x + 16, y: y, width: max(1, width - 122), height: 44)
++        self.manage.frame = CGRect(x: x + width - 100, y: y, width: 92, height: 44)
++        self.bar.frame = CGRect(x: x + 6, y: y + 44, width: width - 12, height: 48)
++        let bottom = max(layout.intrinsicInsets.bottom, layout.inputHeight ?? 0)
++        self.table.frame = CGRect(x: x, y: y + 98, width: width, height: max(1, layout.size.height - y - 98 - bottom))
++    }
++
++    private func persist() {
++        self.filters.save(account: self.accountKey)
++    }
++
++    private func updateControls() {
++        self.filter.setTitle((self.filters.selected ?? "Все каналы") + " ▾", for: .normal)
++        self.manage.setTitle(self.editingChannels ? "Готово" : "Каналы", for: .normal)
++        self.bar.placeholder = self.editingChannels ? "Поиск каналов" : "Поиск по публикациям"
++        var choices: [UIMenuElement] = []
++        let categories: [String?] = [nil] + self.filters.categories.map { Optional($0.name) }
++        for name in categories {
++            choices.append(UIAction(title: name ?? "Все каналы", state: self.filters.selected == name ? .on : .off) { [weak self] _ in
++                guard let self else { return }
++                self.filters.selected = name
++                self.persist()
++                self.bar.text = ""
++                self.table.setContentOffset(.zero, animated: false)
++                self.reloadPosts()
++            })
++        }
++        choices.append(UIAction(title: "Только непрочитанные", image: UIImage(systemName: "circle.fill"), state: self.filters.unreadOnly ? .on : .off) { [weak self] _ in
++            guard let self else { return }
++            self.filters.unreadOnly.toggle()
++            self.persist()
++            self.applyFilters()
++        })
++        choices.append(UIAction(title: "Создать категорию", image: UIImage(systemName: "plus")) { [weak self] _ in self?.editCategory(delete: false) })
++        if self.filters.selected != nil {
++            choices.append(UIAction(title: "Удалить категорию", attributes: .destructive) { [weak self] _ in self?.editCategory(delete: true) })
++        }
++        self.filter.menu = UIMenu(children: choices)
++    }
++
++    private func editCategory(delete: Bool) {
++        guard var presenter = self.view.window?.rootViewController else { return }
++        while let child = presenter.presentedViewController { presenter = child }
++        let prompt = UIAlertController(title: delete ? "Удалить категорию «\(self.filters.selected ?? "")»?" : "Создать категорию", message: delete ? "Подписки на каналы сохранятся." : "Введите уникальное название до 32 символов.", preferredStyle: .alert)
++        if !delete { prompt.addTextField { $0.placeholder = "Название" } }
++        prompt.addAction(UIAlertAction(title: "Отмена", style: .cancel))
++        prompt.addAction(UIAlertAction(title: delete ? "Удалить" : "Создать", style: delete ? .destructive : .default) { [weak self, weak prompt] _ in
++            guard let self else { return }
++            if delete {
++                self.filters.removeSelected()
++                self.editingChannels = false
++            } else {
++                guard self.filters.create(prompt?.textFields?.first?.text ?? "") else { return }
++                self.editingChannels = true
++            }
++            self.persist()
++            self.bar.text = ""
++            self.reloadPosts()
++        })
++        presenter.present(prompt, animated: true)
++    }
++
++    private func reloadPosts() {
++        let includeArchived = UserDefaults.standard.bool(forKey: "ChatMods.feed.archived")
++        let filters = self.filters
++        let limit = self.perChannel
++        self.generation += 1
++        let generation = self.generation
++        self.loading = true
++        self.applyFilters()
++        let signal = self.context.account.postbox.transaction { transaction -> [TelegramChannel] in
++            var peers = transaction.getChatListPeers(groupId: .root, filterPredicate: nil, additionalFilter: { $0 is TelegramChannel })
++            if includeArchived {
++                peers += transaction.getChatListPeers(groupId: Namespaces.PeerGroup.archive, filterPredicate: nil, additionalFilter: { $0 is TelegramChannel })
++            }
++            var seen = Set<Int64>()
++            return peers.compactMap { peer -> TelegramChannel? in
++                guard let channel = peer as? TelegramChannel, case .broadcast = channel.info,
++                      channel.participationStatus == .member, channel.restrictionInfo == nil,
++                      seen.insert(channel.id.toInt64()).inserted else { return nil }
++                return channel
++            }
++        }
++        self.task.set((signal |> deliverOnMainQueue).start(next: { [weak self] channels in
++            guard let self, self.generation == generation else { return }
++            self.channels = channels.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
++            let included = channels.filter { filters.includes($0.id.toInt64()) }
++            self.loadBatch(channels: included[...], generation: generation, limit: limit, accumulated: [])
++        }))
++    }
++
++    // Yield the Postbox queue between small channel batches. Filter changes
++    // replace the disposable and invalidate results from an older generation.
++    private func loadBatch(channels: ArraySlice<TelegramChannel>, generation: Int, limit: Int, accumulated: [Post]) {
++        if channels.isEmpty {
++            self.loading = false
++            self.refreshFeed.endRefreshing()
++            self.posts = accumulated.sorted { $0.timestamp == $1.timestamp ? $0.id > $1.id : $0.timestamp > $1.timestamp }
++            self.applyFilters()
++            return
++        }
++        let batch = channels.prefix(12)
++        let signal = self.context.account.postbox.transaction { transaction -> [Post] in
++            var posts: [Post] = []
++            for channel in batch {
++                let read = transaction.getCombinedPeerReadState(channel.id)
++                var groups = Set<Int64>()
++                transaction.scanTopMessages(peerId: channel.id, namespace: Namespaces.Message.Cloud, limit: limit) { message in
++                    guard !message.containsSecretMedia, !message.hasMediaViewTimer,
++                          !message.attributes.contains(where: { $0 is RestrictedContentMessageAttribute }),
++                          !message.media.contains(where: { $0 is TelegramMediaExpiredContent || $0 is TelegramMediaAction || $0 is TelegramMediaPaidContent }) else { return true }
++                    if let key = message.groupingKey, !groups.insert(key).inserted { return true }
++                    let body = message.text.isEmpty ? (message.media.contains(where: { $0 is TelegramMediaImage }) ? "Фотография" : "Вложение") : String(message.text.prefix(1200))
++                    let unread = message.flags.contains(.Incoming) && read?.isIncomingMessageIndexRead(message.index) == false
++                    posts.append(Post(channel: channel, id: message.id, timestamp: message.timestamp, text: body, unread: unread))
++                    return true
++                }
++            }
++            return posts
++        }
++        self.task.set((signal |> deliverOnMainQueue).start(next: { [weak self] posts in
++            guard let self, self.generation == generation else { return }
++            self.loadBatch(channels: channels.dropFirst(batch.count), generation: generation, limit: limit, accumulated: accumulated + posts)
++        }))
++    }
++
++    private func applyFilters() {
++        self.updateControls()
++        let query = (self.bar.text ?? "").trimmingCharacters(in: .whitespaces)
++        self.channelRows = self.channels.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
++        self.visible = self.posts.filter {
++            self.filters.includes($0.channel.id.toInt64()) && (!self.filters.unreadOnly || $0.unread)
++                && (query.isEmpty || $0.channel.title.localizedCaseInsensitiveContains(query) || $0.text.localizedCaseInsensitiveContains(query))
++        }
++        let count = self.posts.filter { $0.unread && self.filters.includes($0.channel.id.toInt64()) }.count
++        self.tabBarItem.badgeValue = count > 0 && UserDefaults.standard.object(forKey: "ChatMods.feed.badge") as? Bool != false ? String(count) : nil
++        self.empty.isHidden = self.editingChannels ? !self.channelRows.isEmpty : !self.visible.isEmpty
++        self.empty.text = self.loading ? "Обновление…" : (!query.isEmpty ? "Ничего не найдено" : "Нет публикаций в кэше.\nПроверьте фильтры и список каналов.")
++        self.table.reloadData()
++    }
++
++    func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) { self.applyFilters() }
++    func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { searchBar.resignFirstResponder() }
++
++    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
++        if self.editingChannels { return self.channelRows.count }
++        return self.visible.count + (self.perChannel < 40 && !self.posts.isEmpty ? 1 : 0)
++    }
++
++    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
++        let cell = tableView.dequeueReusableCell(withIdentifier: "post") ?? UITableViewCell(style: .subtitle, reuseIdentifier: "post")
++        cell.accessoryType = .none
++        cell.textLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
++        cell.textLabel?.numberOfLines = 2
++        cell.textLabel?.textColor = .label
++        cell.detailTextLabel?.text = nil
++        cell.detailTextLabel?.numberOfLines = 9
++        cell.detailTextLabel?.font = .systemFont(ofSize: 16)
++        cell.detailTextLabel?.textColor = .label
++        cell.backgroundColor = .secondarySystemGroupedBackground
++        let inset: CGFloat = UserDefaults.standard.bool(forKey: "ChatMods.wideFeed") ? 6 : 16
++        cell.layoutMargins = UIEdgeInsets(top: 15, left: inset, bottom: 15, right: inset)
++        if self.editingChannels {
++            let item = self.channelRows[indexPath.row]
++            cell.textLabel?.text = item.title
++            cell.accessoryType = self.filters.includes(item.id.toInt64()) ? .checkmark : .none
++        } else if indexPath.row == self.visible.count {
++            cell.textLabel?.text = self.loading ? "Обновление…" : "Показать более ранние публикации"
++            cell.textLabel?.textColor = .systemBlue
++        } else {
++            let post = self.visible[indexPath.row]
++            let date = self.dates.string(from: Date(timeIntervalSince1970: Double(post.timestamp)))
++            cell.textLabel?.text = (post.unread ? "●  " : "") + post.channel.title + "  ·  " + date
++            cell.textLabel?.textColor = .systemBlue
++            cell.detailTextLabel?.text = post.text
++        }
++        return cell
++    }
++
++    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
++        self.table.deselectRow(at: indexPath, animated: true)
++        if self.editingChannels {
++            guard self.channelRows.indices.contains(indexPath.row) else { return }
++            self.filters.toggle(self.channelRows[indexPath.row].id.toInt64())
++            self.persist()
++            self.applyFilters()
++            return
++        }
++        if indexPath.row == self.visible.count {
++            guard !self.loading else { return }
++            self.perChannel = min(40, self.perChannel * 2)
++            self.reloadPosts()
++            return
++        }
++        guard self.visible.indices.contains(indexPath.row), let navigation = self.navigationController as? NavigationController else { return }
++        let post = self.visible[indexPath.row]
++        self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigation, context: self.context, chatLocation: .peer(EnginePeer(post.channel)), subject: .message(id: .id(post.id), highlight: ChatControllerSubject.MessageHighlight(quote: nil), timecode: nil, setupReply: false), useExisting: true))
++    }
++}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..c1f8dd6d
+index 00000000..c253b0e8
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
-@@ -0,0 +1,731 @@
+@@ -0,0 +1,793 @@
 +import Foundation
 +#if canImport(CoreGraphics)
 +import CoreGraphics
@@ -12592,7 +12956,7 @@ index 00000000..c1f8dd6d
 +            case .general:
 +                return ["exactCounts", "seconds", "haptics", "zalgo", "upload", "relativePresence", "hidePhone", "archiveOnPull", "noUnarchive"]
 +            case .appearance:
-+                return ["player.colors", "player.rhythm", "player.particles", "player.rate", "player.follow", "centerTitle", "stickyAvatar", "chatThemes", "systemEmoji", "separateTitles", "md.progress", "md.sliders", "md.switches", "md.title", "md.tabs", "md.compose", "md.profile", "md.player"]
++                return ["feed.enabled", "feed.archived", "feed.badge", "player.colors", "player.rhythm", "player.particles", "player.rate", "player.follow", "centerTitle", "stickyAvatar", "chatThemes", "systemEmoji", "separateTitles", "md.progress", "md.sliders", "md.switches", "md.title", "md.tabs", "md.compose", "md.profile", "md.player"]
 +                    + [2, 3, 6, 10, 11, 12, 14, 16, 17, 18, 19, 20, 21].map { "appearance.\($0)" }
 +            case .chats:
 +                return ["exportPNG", "export.source", "export.authors", "export.time", "export.watermark", "reply.colors", "reply.emoji", "reply.background", "recentStickers", "hideReactions.private", "hideReactions.groups", "hideReactions.channels", "wideFeed", "wideChannels", "ai.editor", "ai.summaries", "ai.instantView", "adminShortcuts", "nextChannel", "nextTopic", "pollCounts", "menu.copy", "menu.save", "menu.savedMessages", "menu.resend", "menu.clear", "menu.history", "menu.author", "menu.report", "groupMenu"]
@@ -12791,6 +13155,68 @@ index 00000000..c1f8dd6d
 +            if let time = lines[mid].time, time <= position { low = mid + 1 } else { high = mid }
 +        }
 +        return low == 0 ? nil : low - 1
++    }
++}
++
++
++// Account-local filters. Opening a category never changes the Telegram folder
++// or read state. Persist ids only, never titles or message contents.
++public struct ChatModsFeedFilters: Codable {
++    public struct Category: Codable {
++        public let name: String
++        public var channels: Set<Int64>
++    }
++
++    public var excluded: Set<Int64> = []
++    public var categories: [Category] = []
++    public var selected: String?
++    public var unreadOnly = false
++    public init() {}
++
++    public mutating func create(_ input: String) -> Bool {
++        let name = String(input.trimmingCharacters(in: .whitespacesAndNewlines).prefix(32))
++        guard !name.isEmpty, categories.count < 24,
++              !categories.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else { return false }
++        categories.append(Category(name: name, channels: []))
++        selected = name
++        return true
++    }
++
++    public mutating func removeSelected() {
++        categories.removeAll { $0.name == selected }
++        selected = nil
++    }
++
++    public mutating func toggle(_ id: Int64) {
++        if let index = categories.firstIndex(where: { $0.name == selected }) {
++            if excluded.remove(id) != nil {
++                categories[index].channels.insert(id)
++            } else if !categories[index].channels.insert(id).inserted {
++                categories[index].channels.remove(id)
++            } else {
++                excluded.remove(id)
++            }
++        } else if !excluded.insert(id).inserted {
++            excluded.remove(id)
++        }
++    }
++
++    public func includes(_ id: Int64) -> Bool {
++        if excluded.contains(id) { return false }
++        guard let selected else { return true }
++        return categories.first(where: { $0.name == selected })?.channels.contains(id) ?? false
++    }
++
++    public static func read(account: Int64, defaults: UserDefaults = .standard) -> Self {
++        guard let data = defaults.data(forKey: "ChatMods.feed.filters.\(account)"),
++              let value = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
++        return value
++    }
++
++    public func save(account: Int64, defaults: UserDefaults = .standard) {
++        if let data = try? JSONEncoder().encode(self) {
++            defaults.set(data, forKey: "ChatMods.feed.filters.\(account)")
++        }
 +    }
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsCalculation.swift b/submodules/TelegramUIPreferences/Sources/ChatModsCalculation.swift

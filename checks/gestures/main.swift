@@ -169,3 +169,35 @@ private func checkPlayerLyrics() {
 }
 checkPlayerLyrics()
 print("Timed lyrics, seek, provider parsing and URL checks passed")
+
+private func checkFeedFilters() {
+    typealias Filters = ChatModsFeedFilters
+    let name = "ChatMods.FeedTests." + UUID().uuidString
+    let d = UserDefaults(suiteName: name)!
+    defer { d.removePersistentDomain(forName: name) }
+    var feed = Filters.read(account: 101, defaults: d)
+    precondition(feed.includes(42) && feed.categories.isEmpty)
+    feed.toggle(42)
+    precondition(!feed.includes(42))
+    precondition(!feed.create("  "))
+    precondition(feed.create("  Music  "))
+    precondition(!feed.create("music"))
+    precondition(!feed.includes(42) && !feed.includes(13))
+    feed.toggle(42)
+    precondition(feed.includes(42) && !feed.includes(13))
+    feed.save(account: 101, defaults: d)
+    let other = Filters.read(account: 102, defaults: d)
+    precondition(other.categories.isEmpty && other.includes(13))
+    feed = Filters.read(account: 101, defaults: d)
+    precondition(feed.selected == "Music" && feed.includes(42) && !feed.includes(13))
+    feed.selected = nil
+    feed.toggle(42)
+    feed.selected = "Music"
+    precondition(!feed.includes(42))
+    feed.toggle(42)
+    precondition(feed.includes(42))
+    feed.removeSelected()
+    precondition(feed.categories.isEmpty && feed.selected == nil && feed.includes(13))
+}
+checkFeedFilters()
+print("Channel feed filter and account isolation checks passed")
