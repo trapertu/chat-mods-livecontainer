@@ -12167,18 +12167,21 @@ index 4c17d35e..ee8349c5 100644
                  guard let strongSelf = self, let context = context else {
                      return
 diff --git a/submodules/TelegramUI/Sources/TelegramRootController.swift b/submodules/TelegramUI/Sources/TelegramRootController.swift
-index 66e74ffe..ea63f986 100644
+index 66e74ffe..2b7f948b 100644
 --- a/submodules/TelegramUI/Sources/TelegramRootController.swift
 +++ b/submodules/TelegramUI/Sources/TelegramRootController.swift
-@@ -5,6 +5,7 @@ import AsyncDisplayKit
+@@ -3,8 +3,10 @@ import UIKit
+ import Display
+ import AsyncDisplayKit
  import TelegramCore
++import Postbox
  import SwiftSignalKit
  import TelegramPresentationData
 +import TelegramUIPreferences
  import AccountContext
  import ProfileScreen
  import ContactListUI
-@@ -84,6 +85,9 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+@@ -84,6 +86,9 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
      public var callListController: CallListController?
      public var chatListController: ChatListController?
      public var accountSettingsController: PeerInfoScreen?
@@ -12188,7 +12191,7 @@ index 66e74ffe..ea63f986 100644
      public var newsController: NewsScreen?
      
      private var permissionsDisposable: Disposable?
-@@ -203,7 +207,24 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+@@ -203,7 +208,24 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
          super.containerLayoutUpdated(layout, transition: transition)
      }
      
@@ -12213,7 +12216,7 @@ index 66e74ffe..ea63f986 100644
          let tabBarController = TabBarControllerImpl(theme: self.presentationData.theme, strings: self.presentationData.strings)
          tabBarController.navigationPresentation = .master
          // The server's killswitch for swipes between tabs: any value turns them off, from the next swipe on.
-@@ -211,7 +232,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+@@ -211,7 +233,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
              guard let self else {
                  return false
              }
@@ -12222,7 +12225,7 @@ index 66e74ffe..ea63f986 100644
          }
          let chatListController = self.context.sharedContext.makeChatListController(context: self.context, location: .chatList(groupId: .root), controlsHistoryPreload: true, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: !GlobalExperimentalSettings.isAppStoreBuild, isSideList: false)
          if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
-@@ -239,6 +260,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+@@ -239,6 +261,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
              controllers.append(newsController)
          }
          controllers.append(chatListController)
@@ -12230,7 +12233,7 @@ index 66e74ffe..ea63f986 100644
          
          var restoreSettignsController: (ViewController & SettingsController)?
          if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
-@@ -296,6 +318,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+@@ -296,6 +319,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
              controllers.append(newsController)
          }
          controllers.append(self.chatListController!)
@@ -12238,7 +12241,7 @@ index 66e74ffe..ea63f986 100644
          controllers.append(self.accountSettingsController!)
  
          // A removed selected tab would otherwise fall back to index 0 (Contacts): select Chats instead.
-@@ -1015,3 +1038,301 @@ extension MediaEditorScreenImpl.Result: @retroactive MediaEditorScreenResult {
+@@ -1015,3 +1039,322 @@ extension MediaEditorScreenImpl.Result: @retroactive MediaEditorScreenResult {
      }
  }
  #endif
@@ -12353,7 +12356,9 @@ index 66e74ffe..ea63f986 100644
 +    }
 +
 +    private func updateControls() {
-+        self.filter.setTitle((self.filters.selected ?? "Все каналы") + " ▾", for: .normal)
++        let category = self.filters.selected ?? "Все каналы"
++        let label = self.filters.role.map { $0.rawValue + " · " + category } ?? category
++        self.filter.setTitle((self.filters.unreadOnly ? "● " : "") + label + " ▾", for: .normal)
 +        self.manage.setTitle(self.editingChannels ? "Готово" : "Каналы", for: .normal)
 +        self.bar.placeholder = self.editingChannels ? "Поиск каналов" : "Поиск по публикациям"
 +        var choices: [UIMenuElement] = []
@@ -12368,6 +12373,19 @@ index 66e74ffe..ea63f986 100644
 +                self.reloadPosts()
 +            })
 +        }
++        let roles: [ChatModsFeedFilters.Role?] = [nil, .owner, .admin]
++        let roleActions: [UIMenuElement] = roles.map { role in
++            UIAction(title: role?.rawValue ?? "Любая роль", state: self.filters.role == role ? .on : .off) { [weak self] _ in
++                guard let self else { return }
++                self.filters.role = role
++                self.persist()
++                self.bar.text = ""
++                self.posts.removeAll()
++                self.table.setContentOffset(.zero, animated: false)
++                self.reloadPosts()
++            }
++        }
++        choices.append(UIMenu(title: "Моя роль", image: UIImage(systemName: "person.crop.circle.badge.checkmark"), children: roleActions))
 +        choices.append(UIAction(title: "Только непрочитанные", image: UIImage(systemName: "circle.fill"), state: self.filters.unreadOnly ? .on : .off) { [weak self] _ in
 +            guard let self else { return }
 +            self.filters.unreadOnly.toggle()
@@ -12420,6 +12438,7 @@ index 66e74ffe..ea63f986 100644
 +            return peers.compactMap { peer -> TelegramChannel? in
 +                guard let channel = peer as? TelegramChannel, case .broadcast = channel.info,
 +                      channel.participationStatus == .member, channel.restrictionInfo == nil,
++                      filters.matchesRole(creator: channel.flags.contains(.isCreator), administrator: channel.adminRights != nil),
 +                      seen.insert(channel.id.toInt64()).inserted else { return nil }
 +                return channel
 +            }
@@ -12478,7 +12497,12 @@ index 66e74ffe..ea63f986 100644
 +        let count = self.posts.filter { $0.unread && self.filters.includes($0.channel.id.toInt64()) }.count
 +        self.tabBarItem.badgeValue = count > 0 && UserDefaults.standard.object(forKey: "ChatMods.feed.badge") as? Bool != false ? String(count) : nil
 +        self.empty.isHidden = self.editingChannels ? !self.channelRows.isEmpty : !self.visible.isEmpty
-+        self.empty.text = self.loading ? "Обновление…" : (!query.isEmpty ? "Ничего не найдено" : "Нет публикаций в кэше.\nПроверьте фильтры и список каналов.")
++        if self.loading { self.empty.text = "Обновление…" }
++        else if !query.isEmpty { self.empty.text = "Ничего не найдено" }
++        else if self.channels.isEmpty { self.empty.text = self.filters.role == nil ? "Нет доступных каналов" : "Нет каналов с этой ролью" }
++        else if self.editingChannels { self.empty.text = "Нет каналов" }
++        else if self.filters.unreadOnly { self.empty.text = "Нет непрочитанных среди загруженных публикаций" }
++        else { self.empty.text = "Нет публикаций в кэше.\nПроверьте фильтры и список каналов." }
 +        self.table.reloadData()
 +    }
 +
@@ -12542,10 +12566,10 @@ index 66e74ffe..ea63f986 100644
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..67ebcccb
+index 00000000..4fc949a0
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
-@@ -0,0 +1,793 @@
+@@ -0,0 +1,805 @@
 +import Foundation
 +#if canImport(CoreGraphics)
 +import CoreGraphics
@@ -13291,6 +13315,18 @@ index 00000000..67ebcccb
 +    public var categories: [Category] = []
 +    public var selected: String?
 +    public var unreadOnly = false
++    public enum Role: String, Codable, CaseIterable {
++        case owner = "Я владелец"
++        case admin = "Я администратор"
++    }
++    public var role: Role?
++    public func matchesRole(creator: Bool, administrator: Bool) -> Bool {
++        switch role {
++        case .owner: return creator
++        case .admin: return administrator && !creator
++        case nil: return true
++        }
++    }
 +    public init() {}
 +
 +    public mutating func create(_ input: String) -> Bool {

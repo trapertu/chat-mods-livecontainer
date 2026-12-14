@@ -190,9 +190,17 @@ private func checkFeedFilters() {
     precondition(!feed.includes(42) && !feed.includes(13))
     feed.toggle(42)
     precondition(feed.includes(42) && !feed.includes(13))
+    precondition(feed.matchesRole(creator: false, administrator: false))
+    feed.role = .owner
+    precondition(feed.matchesRole(creator: true, administrator: true))
+    precondition(!feed.matchesRole(creator: false, administrator: true))
+    feed.role = .admin
+    precondition(feed.matchesRole(creator: false, administrator: true))
+    precondition(!feed.matchesRole(creator: true, administrator: true))
     feed.save(account: 101, defaults: d)
     let other = Filters.read(account: 102, defaults: d)
-    precondition(other.categories.isEmpty && other.includes(13))
+    precondition(other.categories.isEmpty && other.includes(13) && other.role == nil)
+    precondition(Filters.read(account: 101, defaults: d).role == .admin)
     feed = Filters.read(account: 101, defaults: d)
     precondition(feed.selected == "Music" && feed.includes(42) && !feed.includes(13))
     feed.selected = nil
