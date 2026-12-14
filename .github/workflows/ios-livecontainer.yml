@@ -42,6 +42,16 @@ jobs:
           echo "build=$(awk '/^Build version / { print $3 }' <<< "$toolchain")" >> "$GITHUB_OUTPUT"
           df -h .
 
+      - name: Validate exteraGram app icons with Xcode
+        run: |
+          check_dir="$RUNNER_TEMP/extera-icons"
+          mkdir -p "$check_dir"
+          xcrun --sdk iphoneos actool --compile "$check_dir" --platform iphoneos \
+            --minimum-deployment-target 15.0 --target-device iphone --target-device ipad \
+            --app-icon ExteraApp --output-partial-info-plist "$RUNNER_TEMP/extera-icon-info.plist" \
+            --output-format human-readable-text --errors --warnings --notices \
+            "$GITHUB_WORKSPACE/Telegram-iOS/Telegram/Telegram-iOS/Extera.xcassets"
+
       - name: Check appearance preferences and plugins
         run: |
           python3 -m unittest discover -s checks -p 'test_*.py'
@@ -76,16 +86,29 @@ jobs:
 
       - name: Build the iPhone IPA
         id: build_ipa
+        shell: bash
         env:
           CHAT_MODS_LOGIN_MODE: ${{ inputs.login_mode }}
           CHAT_MODS_BAZEL_CACHE_DIR: ${{ inputs.login_mode == 'test-login' && format('{0}/chat-mods-bazel', runner.temp) || '' }}
           TELEGRAM_API_ID: ${{ inputs.login_mode == 'registered-app' && secrets.TELEGRAM_API_ID || '' }}
           TELEGRAM_API_HASH: ${{ inputs.login_mode == 'registered-app' && secrets.TELEGRAM_API_HASH || '' }}
         run: |
-          if [[ -n "$CHAT_MODS_BAZEL_CACHE_DIR" ]]; then
-            printf '\n%s\n' 'build --experimental_disk_cache_gc_max_size=7G --experimental_disk_cache_gc_idle_delay=0s' >> Telegram-iOS/.bazelrc
+          if [[ -z "$CHAT_MODS_BAZEL_CACHE_DIR" ]]; then
+            exec bash scripts/build-ipa.sh Telegram-iOS "exteraGram-LiveContainer.ipa"
           fi
-          bash scripts/build-ipa.sh Telegram-iOS "exteraGram-LiveContainer.ipa"
+          # Keep the existing restore prefix. Bazel limits uncompressed data,
+          # while GitHub stores a compressed archive.
+          printf '\n%s\n' 'build --experimental_disk_cache_gc_max_size=14G --experimental_disk_cache_gc_idle_delay=0s' >> Telegram-iOS/.bazelrc
+          {
+            echo '### Bazel disk cache'
+            if [[ -d "$CHAT_MODS_BAZEL_CACHE_DIR/ac" ]]; then
+              echo "Restored $(du -sh "$CHAT_MODS_BAZEL_CACHE_DIR" | cut -f1) with $(find "$CHAT_MODS_BAZEL_CACHE_DIR/ac" -type f | wc -l) action records."
+            else
+              echo 'No action records restored.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          set -o pipefail
+          bash scripts/build-ipa.sh Telegram-iOS "exteraGram-LiveContainer.ipa" 2>&1 | tee "$RUNNER_TEMP/ipa-build.log"
 
       - name: Upload the iPhone IPA
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -101,18 +124,22 @@ jobs:
         continue-on-error: true
         run: |
           cache_dir="$RUNNER_TEMP/chat-mods-bazel"
+          if [[ -f "$RUNNER_TEMP/ipa-build.log" ]]; then
+            awk '/^INFO: (Elapsed time:|[0-9]+ processes:)/ {print "\n" $0}' "$RUNNER_TEMP/ipa-build.log" >> "$GITHUB_STEP_SUMMARY"
+          fi
           if [[ ! -d "$cache_dir/ac" ]]; then
             exit 0
           fi
           for attempt in {1..10}; do
             size_kib="$(du -sk "$cache_dir" | awk '{ print $1 }')"
-            if (( size_kib <= 8 * 1024 * 1024 )); then
+            if (( size_kib <= 15 * 1024 * 1024 )); then
+              echo "Preparing $((size_kib / 1024)) MiB with $(find "$cache_dir/ac" -type f | wc -l) action records for upload." >> "$GITHUB_STEP_SUMMARY"
               echo 'upload=true' >> "$GITHUB_OUTPUT"
               exit 0
             fi
             sleep 3
           done
-          echo "Skipping Bazel cache upload: $size_kib KiB exceeds the 8 GiB budget."
+          echo "Skipping Bazel cache upload, $size_kib KiB exceeds the 15 GiB budget." | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Save Bazel build cache
         if: ${{ !cancelled() && steps.bazel_cache_size.outputs.upload == 'true' && steps.bazel_cache.outputs.cache-primary-key != '' }}

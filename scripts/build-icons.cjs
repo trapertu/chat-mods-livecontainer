@@ -58,9 +58,15 @@ async function primary(data) {
     json(path.join(catalog,"Contents.json"),{info});
     const dir = path.join(catalog,"ExteraApp.appiconset");
     const images = [];
-    for (const [idiom,sizes,scales] of [["iphone",[20,29,40,60],[2,3]], ["ipad",[20,29,40,76,83.5],[1,2]], ["ios-marketing",[1024],[1]]]) {
+    // The 76-point 1x launcher icon is only valid for targets before iOS 10.
+    fs.rmSync(path.join(dir, "ipad-76-1.png"), {force:true});
+    for (const [idiom,sizes,scales] of [
+        ["iphone",[20,29,40,60],[2,3]],
+        ["ipad",[20,29,40],[1,2]],
+        ["ipad",[76,83.5],[2]],
+        ["ios-marketing",[1024],[1]]
+    ]) {
         for (const size of sizes) for (const scale of scales) {
-            if (size === 83.5 && scale === 1) continue;
             const filename = [idiom, size, scale].join("-") + ".png";
             images.push({idiom,filename,size:size+"x"+size,scale:scale+"x"});
             await output(data,path.join(dir,filename),size*scale);

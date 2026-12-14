@@ -20,7 +20,20 @@ class LauncherTests(unittest.TestCase):
         self.assert_icon(branding / "ExteraPreview.png", 256)
         folder = branding / "Extera.xcassets/ExteraApp.appiconset"
         assets = json.loads((folder / "Contents.json").read_text())["images"]
-        self.assertEqual(len(assets), 18)
+        expected = {
+            ("iphone", "2x"): {"20x20", "29x29", "40x40", "60x60"},
+            ("iphone", "3x"): {"20x20", "29x29", "40x40", "60x60"},
+            ("ipad", "1x"): {"20x20", "29x29", "40x40"},
+            ("ipad", "2x"): {"20x20", "29x29", "40x40", "76x76", "83.5x83.5"},
+            ("ios-marketing", "1x"): {"1024x1024"},
+        }
+        slots = [(item["idiom"], item["scale"], item["size"]) for item in assets]
+        self.assertCountEqual(slots, [
+            (device, scale, size)
+            for (device, scale), sizes in expected.items() for size in sizes
+        ])
+        self.assertCountEqual([item["filename"] for item in assets],
+                              [path.name for path in folder.glob("*.png")])
         for slot in assets:
             side = float(slot["size"].split("x")[0]) * int(slot["scale"][0])
             self.assert_icon(folder / slot["filename"], int(side))
