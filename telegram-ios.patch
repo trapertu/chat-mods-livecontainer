@@ -2132,10 +2132,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..bf700fa1
+index 00000000..e9949d59
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,1989 @@
+@@ -0,0 +1,1995 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -3444,13 +3444,19 @@ index 00000000..bf700fa1
 +        messages.append(pref("Группировать меню сообщения", "groupMenu"))
 +        section("Сообщения", messages, "Группировка собирает доступные кнопки ответа, копирования, пересылки и редактирования внизу меню. У фото с подписью можно отдельно скопировать снимок и текст.")
 +        section("Распознавание голоса", [row("Язык распознавания", "Telegram") { $0.show(SpeechToTextSettingsScreen(context: $0.context)) }], "Выберите языки и загрузите модели для распознавания на устройстве.")
-+        section("Камера", [
++        let videoCamera = ChatModsVideoCamera.selected()
++        var cameraRows = [
 +            picker("Тип камеры для фото", "photoCamera", ["Telegram", "Системная"]),
-+            picker("Камера в видеосообщениях", "camera", ["Фронтальная", "Основная"]),
-+            pref("Запоминать последнюю камеру", "rememberCamera", note: "При записи видеосообщений будет выбрана последняя использованная камера."),
-+            pref("Слайдер зума", "zoomSlider", true),
-+            pref("Статичный зум", "staticZoom")
-+        ], "Статичный зум сохраняет приближение после того, как вы отпустили пальцы.")
++            select("Камера в видеосообщениях", videoCamera.title, ChatModsVideoCamera.allCases.map { $0.title }) { _, index in
++                ChatModsVideoCamera.allCases[index].select()
++            }
++        ]
++        if videoCamera != .ask {
++            cameraRows.append(pref("Запоминать последнюю камеру", "rememberCamera", note: "При записи видеосообщений будет выбрана последняя использованная камера."))
++        }
++        cameraRows.append(pref("Слайдер зума", "zoomSlider", true))
++        cameraRows.append(pref("Статичный зум", "staticZoom"))
++        section("Камера", cameraRows, "Статичный зум сохраняет приближение после того, как вы отпустили пальцы.")
 +        section("Фото", [pref("Всегда отправлять в HD", "alwaysHD"), pref("Скрыть плитку камеры", "hideCameraTile")], "Вместо плитки появится плавающая кнопка. Нажмите для выбранной камеры, удерживайте для системной камеры iOS.")
 +        let seconds = [5, 10, 15, 20, 30, 60]
 +        let configuration = context.currentAppConfiguration.with({ $0 }).data
@@ -8747,7 +8753,7 @@ index 82ac96d6..f43a7747 100644
                          transition: iconTransition,
                          component: AnyComponent(Image(
 diff --git a/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift b/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift
-index e18edc04..939c2dab 100644
+index e18edc04..2fe1e240 100644
 --- a/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift
 +++ b/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift
 @@ -619,10 +619,7 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
@@ -8778,31 +8784,27 @@ index e18edc04..939c2dab 100644
          fileprivate let previewContainerView: UIView
          fileprivate let previewContainerContentView: UIView
          private var previewSnapshotView: UIView?
-@@ -1115,7 +1112,9 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -1115,7 +1112,7 @@ public class VideoMessageCameraScreen: ViewController {
              self.previewContainerView.addSubview(self.previewContainerContentView)
                          
              let isDualCameraEnabled = cameraImpl.isDualCameraSupported(forRoundVideo: true)
 -            let isFrontPosition = "".isEmpty
-+            let saved = UserDefaults.standard
-+            let previous = saved.bool(forKey: "ChatMods.rememberCamera") ? saved.object(forKey: "ChatMods.lastFront") as? Bool : nil
-+            let isFrontPosition = previous ?? (saved.integer(forKey: "ChatMods.camera") == 0)
++            let isFrontPosition = controller.initialFront
              
              self.mainPreviewView = cameraImpl.makeCameraSimplePreviewView(frame: .zero, main: true, roundVideo: true)
              self.additionalPreviewView = cameraImpl.makeCameraSimplePreviewView(frame: .zero, main: false, roundVideo: true)
-@@ -1256,6 +1255,12 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -1256,6 +1253,10 @@ public class VideoMessageCameraScreen: ViewController {
                  guard let self else {
                      return
                  }
-+                if UserDefaults.standard.bool(forKey: "ChatMods.rememberCamera") {
-+                    UserDefaults.standard.set(position == .front, forKey: "ChatMods.lastFront")
-+                }
++                self.controller?.onCameraPositionChanged?(position == .front)
 +                if self.cameraState.position != position {
 +                    self.modsZoom?.value = 0
 +                }
                  self.cameraState = self.cameraState.updatedPosition(position).updatedFlashMode(flashMode)
                  
                  if !self.cameraState.isDualCameraEnabled {
-@@ -1275,29 +1280,35 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -1275,29 +1276,35 @@ public class VideoMessageCameraScreen: ViewController {
              }
          }
          
@@ -8856,7 +8858,7 @@ index e18edc04..939c2dab 100644
              default:
                  break
              }
-@@ -1497,6 +1508,7 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -1497,6 +1504,7 @@ public class VideoMessageCameraScreen: ViewController {
          
          override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
              let result = super.hitTest(point, with: event)
@@ -8864,7 +8866,7 @@ index e18edc04..939c2dab 100644
              
              // The preview is claimed by its *bounding square*, while only the inscribed circle is
              // visible - `previewContainerContentView` clips to a corner radius. The component host is a
-@@ -1837,6 +1849,32 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -1837,6 +1845,32 @@ public class VideoMessageCameraScreen: ViewController {
                  transition.setFrame(view: componentView, frame: componentFrame)
              }
              
@@ -8897,6 +8899,27 @@ index e18edc04..939c2dab 100644
              if let previewState = self.previewState {
                  if previewState.composition !== self.resultPreviewView?.composition {
                      self.resultPreviewView?.removeFromSuperview()
+@@ -2033,9 +2067,12 @@ public class VideoMessageCameraScreen: ViewController {
+     }
+     
+     fileprivate weak var chatNode: ASDisplayNode?
++    fileprivate let initialFront: Bool
++    public var onCameraPositionChanged: ((Bool) -> Void)?
+     
+     public init(
+         context: AccountContext,
++        initialFront: Bool,
+         updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?,
+         allowLiveUpload: Bool,
+         viewOnceAvailable: Bool,
+@@ -2044,6 +2081,7 @@ public class VideoMessageCameraScreen: ViewController {
+         completion: @escaping (EnqueueMessage?, Bool?, Int32?, Int32?) -> Void
+     ) {
+         self.context = context
++        self.initialFront = initialFront
+         self.updatedPresentationData = updatedPresentationData
+         self.allowLiveUpload = allowLiveUpload
+         self.viewOnceAvailable = viewOnceAvailable
 diff --git a/submodules/TelegramUI/Components/VideoPlaybackControlsComponent/Sources/VideoPlaybackControlsComponent.swift b/submodules/TelegramUI/Components/VideoPlaybackControlsComponent/Sources/VideoPlaybackControlsComponent.swift
 index d4effd3c..9471fed2 100644
 --- a/submodules/TelegramUI/Components/VideoPlaybackControlsComponent/Sources/VideoPlaybackControlsComponent.swift
@@ -9228,6 +9251,61 @@ index bacb57f8..2f929290 100644
              }
          }
      
+diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift b/submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift
+index 0b210465..2fbfa647 100644
+--- a/submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift
++++ b/submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift
+@@ -147,6 +147,32 @@ extension ChatControllerImpl {
+     }
+     
+     func requestVideoRecorder() {
++        let camera = ChatModsVideoCamera.selected()
++        guard camera == .ask else {
++            self.startRoundVideo(front: camera == .front, remember: true)
++            return
++        }
++        // The finger that opened the chooser must not send or cancel the clip.
++        self.chatDisplayNode.textInputPanelNode?.cancelMediaRecordingButtonInteraction()
++        self.beginMediaRecordingRequestId += 1
++        self.lockMediaRecordingRequestId = nil
++        let requestId = self.beginMediaRecordingRequestId
++        let actions = [ChatModsVideoCamera.front, .rear].map { choice in
++            TextAlertAction(type: .defaultAction, title: choice.title, action: { [weak self] in
++                guard let self, self.beginMediaRecordingRequestId == requestId,
++                      self.isViewLoaded, self.view.window != nil,
++                      self.audioRecorderValue == nil, self.videoRecorderValue == nil else { return }
++                self.beginMediaRecordingRequestId += 1
++                self.lockMediaRecordingRequestId = self.beginMediaRecordingRequestId
++                self.startRoundVideo(front: choice == .front, remember: false)
++            })
++        }
++        self.present(textAlertController(context: self.context, title: nil, text: "Камера в видеосообщениях", actions: actions + [
++            TextAlertAction(type: .genericAction, title: self.presentationData.strings.Common_Cancel, action: {})
++        ], actionLayout: .vertical), in: .window(.root))
++    }
++
++    private func startRoundVideo(front: Bool, remember: Bool) {
+         if self.videoRecorderValue == nil {
+             if let currentInputPanelFrame = self.chatDisplayNode.currentInputPanelFrame() {
+                 if self.recorderFeedback == nil {
+@@ -176,6 +202,7 @@ extension ChatControllerImpl {
+                 
+                 let controller = VideoMessageCameraScreen(
+                     context: self.context,
++                    initialFront: front,
+                     updatedPresentationData: self.updatedPresentationData,
+                     allowLiveUpload: allowLiveUpload,
+                     viewOnceAvailable: viewOnceAvailable,
+@@ -235,6 +262,9 @@ extension ChatControllerImpl {
+                         self.sendMessages(transformedMessages)
+                     }
+                 )
++                if remember {
++                    controller.onCameraPositionChanged = { ChatModsVideoCamera.remember(front: $0) }
++                }
+                 controller.onResume = { [weak self] in
+                     guard let self else {
+                         return
 diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerOpenMessageContextMenu.swift b/submodules/TelegramUI/Sources/Chat/ChatControllerOpenMessageContextMenu.swift
 index fe873b27..e63d79f7 100644
 --- a/submodules/TelegramUI/Sources/Chat/ChatControllerOpenMessageContextMenu.swift
@@ -10629,14 +10707,43 @@ index 66e74ffe..e1c842fc 100644
          if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..cb68b0d8
+index 00000000..f3ba685e
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
-@@ -0,0 +1,489 @@
+@@ -0,0 +1,518 @@
 +import Foundation
 +#if canImport(CoreGraphics)
 +import CoreGraphics
 +#endif
++
++public enum ChatModsVideoCamera: Int, CaseIterable {
++    case front = 0, rear = 1, ask = 2
++
++    public var title: String {
++        switch self {
++        case .front: return "Фронтальная"
++        case .rear: return "Основная"
++        case .ask: return "Спрашивать каждый раз"
++        }
++    }
++
++    public static func selected(in defaults: UserDefaults = .standard) -> Self {
++        let mode = Self(rawValue: defaults.integer(forKey: "ChatMods.camera")) ?? .front
++        guard mode != .ask, defaults.bool(forKey: "ChatMods.rememberCamera"),
++              let front = defaults.object(forKey: "ChatMods.lastFront") as? Bool else { return mode }
++        return front ? .front : .rear
++    }
++
++    public func select(in defaults: UserDefaults = .standard) {
++        defaults.set(rawValue, forKey: "ChatMods.camera")
++        defaults.removeObject(forKey: "ChatMods.lastFront")
++    }
++
++    public static func remember(front: Bool, in defaults: UserDefaults = .standard) {
++        guard defaults.bool(forKey: "ChatMods.rememberCamera"), selected(in: defaults) != .ask else { return }
++        defaults.set(front, forKey: "ChatMods.lastFront")
++    }
++}
 +
 +// Same scale and shape for the preview, static stickers and animation frames.
 +// The phone and tablet curves follow exteraGram's ChatMessageCell.

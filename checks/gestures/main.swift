@@ -64,3 +64,34 @@ precondition(status(true, shareButton: share).minX == 236)
 precondition(status(true, shareButton: share, right: 280) == original)
 precondition(status(true, reply: share) == original)
 print("Sticker sizing, shape and timestamp checks passed")
+
+private func checkVideoCamera() {
+    typealias Camera = ChatModsVideoCamera
+    let suite = "ChatMods.CameraTests." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    precondition(Camera.allCases.map { $0.rawValue } == [0, 1, 2])
+    precondition(Camera.selected(in: defaults) == .front)
+    defaults.set(1, forKey: "ChatMods.camera")
+    Camera.remember(front: true, in: defaults)
+    precondition(Camera.selected(in: defaults) == .rear)
+    defaults.set(true, forKey: "ChatMods.rememberCamera")
+    Camera.remember(front: true, in: defaults)
+    precondition(Camera.selected(in: defaults) == .front)
+    Camera.ask.select(in: defaults)
+    precondition(defaults.object(forKey: "ChatMods.lastFront") == nil)
+    for front in [true, false, true] {
+        Camera.remember(front: front, in: defaults)
+        precondition(Camera.selected(in: defaults) == .ask)
+        precondition(defaults.object(forKey: "ChatMods.lastFront") == nil)
+    }
+    defaults.set(false, forKey: "ChatMods.lastFront")
+    precondition(Camera.selected(in: defaults) == .ask)
+    Camera.front.select(in: defaults)
+    precondition(Camera.selected(in: defaults) == .front)
+    precondition(defaults.bool(forKey: "ChatMods.rememberCamera"))
+    Camera.remember(front: false, in: defaults)
+    precondition(Camera.selected(in: defaults) == .rear)
+}
+checkVideoCamera()
+print("Round video camera selection and ask mode checks passed")
