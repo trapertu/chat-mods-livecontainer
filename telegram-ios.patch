@@ -2132,10 +2132,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..f970da60
+index 00000000..bf700fa1
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,1974 @@
+@@ -0,0 +1,1989 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -2797,6 +2797,11 @@ index 00000000..f970da60
 +    private var pushTestNote = "Локальное уведомление через 5 секунд. Можно заблокировать экран."
 +
 +    @objc private func reloadPushStatus() {
++        UNUserNotificationCenter.current().getDeliveredNotifications { notifications in
++            if let date = notifications.filter({ $0.request.trigger is UNPushNotificationTrigger }).map({ $0.date }).max() {
++                ChatModsPushProfile.observeRemote(date)
++            }
++        }
 +        UNUserNotificationCenter.current().getNotificationSettings { [weak self] value in
 +            DispatchQueue.main.async {
 +                guard let self else { return }
@@ -2850,14 +2855,20 @@ index 00000000..f970da60
 +            row("Звуки", option(settings.soundSetting)),
 +            row("Открыть настройки iOS", icon: "gearshape") { $0.context.sharedContext.applicationBindings.openSettings() }
 +        ])
-+        let profile: String
-+        switch ChatModsPushProfile.current {
-+        case .production: profile = "Production"
-+        case .development: profile = "Development"
-+        case .disabled: profile = "Без права на push"
-+        case .otherApp: profile = "Другой Bundle ID"
-+        case .unavailable: profile = "Не определён"
++        func environment(_ source: ChatModsPushProfile) -> String {
++            switch source {
++            case .production: return "Production"
++            case .development: return "Development"
++            case .disabled: return "Без права на push"
++            case .otherApp: return "Другой Bundle ID"
++            case .unavailable: return "Нет данных"
++            }
 +        }
++        let selected = ChatModsPushProfile.current
++        let route = selected.sandbox ? "Sandbox" : "Production"
++        let observed = ChatModsPushProfile.lastRemoteDate.map {
++            DateFormatter.localizedString(from: $0, dateStyle: .short, timeStyle: .medium)
++        } ?? "Нет данных"
 +        let apple: String
 +        if ChatModsPushProfile.registered {
 +            apple = "Токен получен"
@@ -2870,21 +2881,24 @@ index 00000000..f970da60
 +        switch ChatModsPushRegistration.state(for: context.account.id) {
 +        case .inactive: telegram = "Аккаунт выключен"
 +        case .pending: telegram = "Регистрация"
-+        case .accepted: telegram = "Принято"
++        case .accepted: telegram = "Токен принят"
 +        case .rejected: telegram = "Отклонено"
 +        case .invalidated: telegram = "Токен отозван"
 +        case .failed: telegram = "Ошибка запроса"
 +        case nil: telegram = "Нет ответа"
 +        }
 +        let note: String
-+        if !ChatModsPushProfile.registered && (ChatModsPushProfile.errorCode == 3000 || ChatModsPushProfile.current == .disabled || ChatModsPushProfile.current == .otherApp) {
++        if !ChatModsPushProfile.registered && (ChatModsPushProfile.errorCode == 3000 || selected == .disabled || selected == .otherApp || ChatModsPushProfile.signed == .disabled) {
 +            note = "Проверьте профиль и подпись IPA. Для push требуется право aps-environment для этого Bundle ID. Одна лишь подпись приложения его не добавляет."
 +        } else {
-+            note = "Профиль показывает разрешённую среду. Получение токена и ответ Telegram ещё не подтверждают доставку. Сверните приложение и попросите отправить сообщение в чат со звуком."
++            let fallback = selected == .development || selected == .production ? "" : "Среда неизвестна. Выбрана Production для подписанного IPA. "
++            note = fallback + "Регистрация токена не подтверждает доставку. Для отправки серверу Telegram нужен доступ к APNs для этого Bundle ID."
 +        }
 +        section("Регистрация push", [
 +            row("Bundle ID", note: Bundle.main.bundleIdentifier ?? "—"),
-+            row("Профиль", profile),
++            row("Профиль", environment(ChatModsPushProfile.embedded)),
++            row("Подпись", environment(ChatModsPushProfile.signed)),
++            row("Среда регистрации", route),
 +            row("Apple APNs", apple),
 +            row("Telegram", ChatModsPushProfile.registered ? telegram : "—"),
 +            row("Повторить регистрацию", icon: "arrow.clockwise") { screen in
@@ -2903,7 +2917,8 @@ index 00000000..f970da60
 +                }
 +            }
 +        ], note)
-+        section("Проверка", [row("Отправить тест на это устройство", icon: "bell.badge") { screen in
++        section("Доставка", [row("Последний push", observed)], "Показано время уведомления, которое приложение увидело при получении, открытии или в Центре уведомлений. Учитываются все аккаунты. Локальный тест сюда не попадает.")
++        section("Проверка", [row("Отправить локальный тест", icon: "bell.badge") { screen in
 +            if settings.authorizationStatus == .denied || settings.authorizationStatus == .notDetermined {
 +                screen.choose("Сначала разрешите уведомления в iOS. Для первого запроса нажмите «Повторить регистрацию».", [])
 +            } else {
@@ -8912,7 +8927,7 @@ index d4effd3c..9471fed2 100644
              environment: {},
              containerSize: size
 diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
-index 6444271d..756b6447 100644
+index 6444271d..cadc7dcf 100644
 --- a/submodules/TelegramUI/Sources/AppDelegate.swift
 +++ b/submodules/TelegramUI/Sources/AppDelegate.swift
 @@ -298,6 +298,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
@@ -9090,10 +9105,13 @@ index 6444271d..756b6447 100644
      }
      
      func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable : Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
-@@ -3261,6 +3302,10 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -3261,6 +3302,13 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
      }
      
      func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
++        if response.notification.request.trigger is UNPushNotificationTrigger {
++            ChatModsPushProfile.observeRemote(response.notification.date)
++        }
 +        if response.notification.request.identifier == ChatModsPushProfile.testIdentifier {
 +            completionHandler()
 +            return
@@ -9101,10 +9119,13 @@ index 6444271d..756b6447 100644
          if response.notification.request.content.userInfo[CallUnlockVideoNotificationState.userInfoKey] != nil {
              if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
                  let _ = (self.sharedContextPromise.get()
-@@ -3469,17 +3514,22 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -3469,17 +3517,25 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
      
      @available(iOS 10.0, *)
      func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
++        if notification.request.trigger is UNPushNotificationTrigger {
++            ChatModsPushProfile.observeRemote(notification.date)
++        }
 +        if notification.request.identifier == ChatModsPushProfile.testIdentifier {
 +            completionHandler([.banner, .list, .sound])
 +            return
@@ -12487,10 +12508,10 @@ index 00000000..b2db05e1
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsPushProfile.swift b/submodules/TelegramUIPreferences/Sources/ChatModsPushProfile.swift
 new file mode 100644
-index 00000000..b8711cf0
+index 00000000..8af3dbdf
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsPushProfile.swift
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,139 @@
 +import Foundation
 +
 +// A provisioning profile describes capabilities allowed by the signer. Only
@@ -12498,18 +12519,94 @@ index 00000000..b8711cf0
 +public enum ChatModsPushProfile: Equatable {
 +    case unavailable, otherApp, disabled, production, development
 +
-+    public static let current: ChatModsPushProfile = {
++    public static let embedded: ChatModsPushProfile = {
 +        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
 +              let data = try? Data(contentsOf: url), let id = Bundle.main.bundleIdentifier else { return .unavailable }
 +        return read(data, bundleId: id)
 +    }()
++
++    // A re-signer can omit the embedded profile. Read only the entitlements
++    // from our own thin arm64 executable. This is a routing hint, not proof
++    // that the remote provider has credentials for this application.
++    public static let signed: ChatModsPushProfile = {
++        guard let url = Bundle.main.executableURL, let id = Bundle.main.bundleIdentifier else { return .unavailable }
++        return readSignature(url, bundleId: id)
++    }()
++
++    public static var current: ChatModsPushProfile {
++        return resolve(signed: signed, embedded: embedded)
++    }
++
++    public static func resolve(signed: ChatModsPushProfile, embedded: ChatModsPushProfile) -> ChatModsPushProfile {
++        switch signed {
++        case .production, .development: return signed
++        default: return embedded
++        }
++    }
++
++    public static func readSignature(_ url: URL, bundleId: String) -> ChatModsPushProfile {
++        guard let file = try? FileHandle(forReadingFrom: url) else { return .unavailable }
++        defer { try? file.close() }
++        func readBlock(_ offset: Int, _ count: Int) -> Data? {
++            guard count > 0, count <= 4 * 1024 * 1024 else { return nil }
++            do {
++                try file.seek(toOffset: UInt64(offset))
++                guard let block = try file.read(upToCount: count), block.count == count else { return nil }
++                return block
++            } catch {
++                return nil
++            }
++        }
++        func word(_ data: Data, _ offset: Int, big: Bool = false) -> Int {
++            let raw = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self) }
++            return Int(big ? UInt32(bigEndian: raw) : UInt32(littleEndian: raw))
++        }
++        guard let header = readBlock(0, 32), word(header, 0) == 0xfeedfacf,
++              let commands = readBlock(32, word(header, 20)) else { return .unavailable }
++        var index = 0
++        for _ in 0..<word(header, 16) {
++            guard index + 8 <= commands.count else { return .unavailable }
++            let size = word(commands, index + 4)
++            guard size >= 8, index + size <= commands.count else { return .unavailable }
++            if word(commands, index) == 0x1d { // LC_CODE_SIGNATURE
++                guard size >= 16 else { return .unavailable }
++                let base = word(commands, index + 8)
++                let limit = word(commands, index + 12)
++                guard limit >= 12, let blob = readBlock(base, 12),
++                      word(blob, 0, big: true) == 0xfade0cc0 else { return .unavailable }
++                let length = word(blob, 4, big: true)
++                let count = word(blob, 8, big: true)
++                guard length <= limit, 12 + count * 8 <= length, count <= 256,
++                      let slots = readBlock(base + 12, count * 8) else { return .unavailable }
++                for i in 0..<count where word(slots, i * 8, big: true) == 5 { // CSSLOT_ENTITLEMENTS
++                    let offset = word(slots, i * 8 + 4, big: true)
++                    guard offset >= 12 + count * 8, offset + 8 <= length,
++                          let entry = readBlock(base + offset, 8),
++                          word(entry, 0, big: true) == 0xfade7171 else { return .unavailable }
++                    let bytes = word(entry, 4, big: true)
++                    guard bytes > 8, offset + bytes <= length,
++                          let xml = readBlock(base + offset + 8, bytes - 8),
++                          let values = try? PropertyListSerialization.propertyList(from: xml, format: nil) as? [String: Any] else { return .unavailable }
++                    return parse(values, bundleId: bundleId)
++                }
++                return .unavailable
++            }
++            index += size
++        }
++        return .unavailable
++    }
 +
 +    public static func read(_ data: Data, bundleId: String) -> ChatModsPushProfile {
 +        guard !bundleId.isEmpty, data.count <= 4 * 1024 * 1024,
 +              let start = data.range(of: Data("<plist".utf8)),
 +              let end = data.range(of: Data("</plist>".utf8), in: start.upperBound..<data.endIndex),
 +              let plist = try? PropertyListSerialization.propertyList(from: data.subdata(in: start.lowerBound..<end.upperBound), format: nil) as? [String: Any],
-+              let entitlements = plist["Entitlements"] as? [String: Any],
++              let entitlements = plist["Entitlements"] as? [String: Any] else { return .unavailable }
++        return parse(entitlements, bundleId: bundleId)
++    }
++
++    private static func parse(_ entitlements: [String: Any], bundleId: String) -> ChatModsPushProfile {
++        guard !bundleId.isEmpty,
 +              let application = entitlements["application-identifier"] as? String,
 +              let separator = application.firstIndex(of: ".") else { return .unavailable }
 +        let pattern = String(application[application.index(after: separator)...])
@@ -12528,14 +12625,8 @@ index 00000000..b8711cf0
 +
 +    public var sandbox: Bool {
 +        switch self {
-+        case .production: return false
 +        case .development: return true
-+        default:
-+            #if DEBUG
-+            return true
-+            #else
-+            return false
-+            #endif
++        default: return false // Distribution IPA, even when built with debug_arm64.
 +        }
 +    }
 +
@@ -12544,6 +12635,15 @@ index 00000000..b8711cf0
 +    public static let retry = Notification.Name("ChatMods.push.retry")
 +    public static private(set) var registered = false
 +    public static private(set) var errorCode: Int?
++    public static private(set) var lastRemoteDate: Date?
++
++    public static func observeRemote(_ date: Date) {
++        DispatchQueue.main.async {
++            if let previous = lastRemoteDate, previous >= date { return }
++            lastRemoteDate = date
++            NotificationCenter.default.post(name: changed, object: nil)
++        }
++    }
 +
 +    public static func update(registered: Bool, error: Int? = nil) {
 +        self.registered = registered

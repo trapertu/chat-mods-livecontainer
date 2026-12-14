@@ -24,6 +24,44 @@ precondition(read(profile("TEAM.org.example.client", "x")) == .unavailable)
 precondition(read(Data("<plist".utf8)) == .unavailable)
 precondition(read(Data()) == .unavailable)
 precondition(read(Data(repeating: 0, count: 4194305)) == .unavailable)
+precondition(!ChatModsPushProfile.unavailable.sandbox)
+precondition(ChatModsPushProfile.resolve(signed: .production, embedded: .development) == .production)
+precondition(ChatModsPushProfile.resolve(signed: .development, embedded: .unavailable) == .development)
+precondition(ChatModsPushProfile.resolve(signed: .unavailable, embedded: .development) == .development)
+
+// Thin arm64 fixture with one LC_CODE_SIGNATURE and a single XML entitlement slot.
+private func image(_ id: String, _ env: String?) -> Data {
+    var values = ["application-identifier": id]
+    values["aps-environment"] = env
+    let xml = try! PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0)
+    let length = UInt32(xml.count + 28)
+    let header: [UInt32] = [0xfeedfacf, 0x0100000c, 0, 2, 1, 16, 0, 0, 0x1d, 16, 48, length]
+    let blob: [UInt32] = [0xfade0cc0, length, 1, 5, 20, 0xfade7171, length - 20]
+    return header.map { $0.littleEndian }.withUnsafeBytes { Data($0) }
+        + blob.map { $0.bigEndian }.withUnsafeBytes { Data($0) } + xml
+}
+private func checkImages() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    func inspect(_ data: Data) -> ChatModsPushProfile {
+        try! data.write(to: url)
+        return ChatModsPushProfile.readSignature(url, bundleId: appId)
+    }
+    let fixture = image("TEAM." + appId, "production")
+    precondition(inspect(fixture) == .production)
+    precondition(inspect(image("TEAM." + appId, "development")) == .development)
+    precondition(inspect(image("TEAM." + appId, nil)) == .disabled)
+    precondition(inspect(image("TEAM.wrong.id", "production")) == .otherApp)
+    for size in [0, 30, 39, 49, 61, 72, fixture.count - 1] {
+        precondition(inspect(fixture.prefix(size)) == .unavailable)
+    }
+    for offset in [0, 20, 32, 36, 40, 48, 52, 56, 60, 64, 68, 72] {
+        var damaged = fixture
+        damaged.replaceSubrange(offset..<(offset + 4), with: [255, 255, 255, 255])
+        precondition(inspect(damaged) == .unavailable)
+    }
+}
+try checkImages()
 ChatModsPushProfile.update(registered: false, error: 3000)
 precondition(!ChatModsPushProfile.registered && ChatModsPushProfile.errorCode == 3000)
 ChatModsPushProfile.update(registered: true)
