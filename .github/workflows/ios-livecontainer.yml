@@ -59,6 +59,8 @@ jobs:
           "${RUNNER_TEMP}/chat-mods-ayu-check"
           swiftc "$preferences/ChatModsAppearance.swift" checks/gestures/main.swift -o "${RUNNER_TEMP}/chat-mods-gestures"
           "${RUNNER_TEMP}/chat-mods-gestures"
+          swiftc -D DEBUG "$preferences/ChatModsPushProfile.swift" checks/push/main.swift -o "${RUNNER_TEMP}/chat-mods-push"
+          "${RUNNER_TEMP}/chat-mods-push"
 
       - name: Restore Bazel build cache
         id: bazel_cache

@@ -2132,12 +2132,13 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..41384952
+index 00000000..f970da60
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,1845 @@
+@@ -0,0 +1,1974 @@
 +import UIKit
 +import UniformTypeIdentifiers
++import UserNotifications
 +import SpeechToTextSettingsScreen
 +import AsyncDisplayKit
 +import TelegramCore
@@ -2249,6 +2250,7 @@ index 00000000..41384952
 +    case widget = "Редактор виджета"
 +    case icons = "Наборы иконок"
 +    case launcher = "Иконка приложения"
++    case push = "Проверка уведомлений"
 +}
 +
 +private let modsBlue = UIColor(red: 0.13, green: 0.61, blue: 0.95, alpha: 1)
@@ -2498,6 +2500,12 @@ index 00000000..41384952
 +        heading.adjustsFontSizeToFitWidth = true
 +        root.addSubview(heading)
 +        rebuild()
++        if page == .push {
++            for event in [ChatModsPushProfile.changed, ChatModsPushRegistration.changed, UIApplication.didBecomeActiveNotification] {
++                NotificationCenter.default.addObserver(self, selector: #selector(self.reloadPushStatus), name: event, object: nil)
++            }
++            reloadPushStatus()
++        }
 +        if page == .widget {
 +            for event in [ChatModsPills.updated, Notification.Name("ChatMods.rates")] {
 +                NotificationCenter.default.addObserver(self, selector: #selector(self.updateWidgetPreview), name: event, object: nil)
@@ -2776,12 +2784,132 @@ index 00000000..41384952
 +        case .widget: widgetSettings()
 +        case .icons: iconPacks()
 +        case .launcher: launcherIcons()
++        case .push: pushDiagnostics()
 +        case .navigation:
 +            section("Нижняя панель", [option("Скрыть подписи вкладок", .hideTabBarLabels), option("Отключить свайп по вкладкам", .disableTabSwipe)])
 +        case .other:
 +            section("Оформление", [row("Темы, акценты и обои", icon: "paintbrush") { $0.show(themeSettingsController(context: $0.context)) }, row("Взять акцент из обоев чата", icon: "eyedropper") { chatModsApplyWallpaperAccent(context: $0.context, controller: $0) }])
 +            section("История", [row("Ayu", icon: "clock.arrow.circlepath") { $0.show(chatModsAyuSettingsController(context: $0.context)) }])
 +        }
++    }
++
++    private var pushSettings: UNNotificationSettings?
++    private var pushTestNote = "Локальное уведомление через 5 секунд. Можно заблокировать экран."
++
++    @objc private func reloadPushStatus() {
++        UNUserNotificationCenter.current().getNotificationSettings { [weak self] value in
++            DispatchQueue.main.async {
++                guard let self else { return }
++                self.pushSettings = value
++                self.rebuild()
++            }
++        }
++    }
++
++    private func testLocalNotification() {
++        let content = UNMutableNotificationContent()
++        content.title = "exteraGram"
++        content.body = "Локальные уведомления работают. Доставка из Telegram проверяется отдельно."
++        content.sound = .default
++        let request = UNNotificationRequest(identifier: ChatModsPushProfile.testIdentifier, content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: 5, repeats: false))
++        UNUserNotificationCenter.current().add(request) { [weak self] error in
++            let scheduled = error == nil
++            DispatchQueue.main.async {
++                guard let self else { return }
++                self.pushTestNote = scheduled ? "Тест назначен через 5 секунд. Если баннера нет, проверьте настройки iOS и фокусирование." : "iOS не приняла запрос. Проверьте разрешения."
++                self.reloadPushStatus()
++            }
++        }
++    }
++
++    private func pushDiagnostics() {
++        guard let settings = self.pushSettings else {
++            section("", [row("Проверка разрешений…")])
++            return
++        }
++        let permission: String
++        switch settings.authorizationStatus {
++        case .authorized: permission = "Разрешены"
++        case .denied: permission = "Отключены"
++        case .notDetermined: permission = "Нет решения"
++        case .provisional: permission = "Без звука"
++        case .ephemeral: permission = "Временно"
++        @unknown default: permission = "Неизвестно"
++        }
++        func option(_ value: UNNotificationSetting) -> String {
++            switch value {
++            case .enabled: return "Вкл."
++            case .disabled: return "Выкл."
++            default: return "Недоступно"
++            }
++        }
++        section("Разрешения iOS", [
++            row("Уведомления", permission),
++            row("Баннеры", option(settings.alertSetting)),
++            row("Экран блокировки", option(settings.lockScreenSetting)),
++            row("Звуки", option(settings.soundSetting)),
++            row("Открыть настройки iOS", icon: "gearshape") { $0.context.sharedContext.applicationBindings.openSettings() }
++        ])
++        let profile: String
++        switch ChatModsPushProfile.current {
++        case .production: profile = "Production"
++        case .development: profile = "Development"
++        case .disabled: profile = "Без права на push"
++        case .otherApp: profile = "Другой Bundle ID"
++        case .unavailable: profile = "Не определён"
++        }
++        let apple: String
++        if ChatModsPushProfile.registered {
++            apple = "Токен получен"
++        } else if let code = ChatModsPushProfile.errorCode {
++            apple = "Ошибка \(code)"
++        } else {
++            apple = "Ожидание"
++        }
++        let telegram: String
++        switch ChatModsPushRegistration.state(for: context.account.id) {
++        case .inactive: telegram = "Аккаунт выключен"
++        case .pending: telegram = "Регистрация"
++        case .accepted: telegram = "Принято"
++        case .rejected: telegram = "Отклонено"
++        case .invalidated: telegram = "Токен отозван"
++        case .failed: telegram = "Ошибка запроса"
++        case nil: telegram = "Нет ответа"
++        }
++        let note: String
++        if !ChatModsPushProfile.registered && (ChatModsPushProfile.errorCode == 3000 || ChatModsPushProfile.current == .disabled || ChatModsPushProfile.current == .otherApp) {
++            note = "Проверьте профиль и подпись IPA. Для push требуется право aps-environment для этого Bundle ID. Одна лишь подпись приложения его не добавляет."
++        } else {
++            note = "Профиль показывает разрешённую среду. Получение токена и ответ Telegram ещё не подтверждают доставку. Сверните приложение и попросите отправить сообщение в чат со звуком."
++        }
++        section("Регистрация push", [
++            row("Bundle ID", note: Bundle.main.bundleIdentifier ?? "—"),
++            row("Профиль", profile),
++            row("Apple APNs", apple),
++            row("Telegram", ChatModsPushProfile.registered ? telegram : "—"),
++            row("Повторить регистрацию", icon: "arrow.clockwise") { screen in
++                switch settings.authorizationStatus {
++                case .denied:
++                    screen.context.sharedContext.applicationBindings.openSettings()
++                case .notDetermined:
++                    screen.context.sharedContext.applicationBindings.registerForNotifications { [weak screen] granted in
++                        DispatchQueue.main.async {
++                            if granted { NotificationCenter.default.post(name: ChatModsPushProfile.retry, object: nil) }
++                            screen?.reloadPushStatus()
++                        }
++                    }
++                default:
++                    NotificationCenter.default.post(name: ChatModsPushProfile.retry, object: nil)
++                }
++            }
++        ], note)
++        section("Проверка", [row("Отправить тест на это устройство", icon: "bell.badge") { screen in
++            if settings.authorizationStatus == .denied || settings.authorizationStatus == .notDetermined {
++                screen.choose("Сначала разрешите уведомления в iOS. Для первого запроса нажмите «Повторить регистрацию».", [])
++            } else {
++                screen.testLocalNotification()
++            }
++        }], pushTestNote)
 +    }
 +
 +    private func launcherImage(_ icon: ExteraLauncherIcon?, side: CGFloat) -> UIImageView {
@@ -2943,8 +3071,9 @@ index 00000000..41384952
 +        section("Уведомления", [
 +            row("Уведомления и звуки", icon: "bell", note: "Настройки Telegram для этого аккаунта") { screen in
 +                screen.show(notificationsAndSoundsController(context: screen.context, exceptionsList: nil))
-+            }
-+        ], "LiveContainer не получает удалённые push-уведомления для exteraGram. Для фоновых уведомлений используйте официальный Telegram с тем же аккаунтом.")
++            },
++            link(.push, "bell.badge", "Разрешения iOS, APNs и регистрация в Telegram")
++        ], "Для отдельной установки проверьте профиль подписи и регистрацию. LiveContainer не поддерживает удалённые push-уведомления гостевых приложений.")
 +        section("Ускорение загрузки", [
 +            slider("Ускорение загрузки", "download", 0...2, number("download", 0), "Откл.", "Ультра"),
 +            pref("Ускорение отправки", "upload")
@@ -4633,6 +4762,66 @@ index fe1b5734..9b71ce77 100644
          }
          addSynchronizeRecentlyUsedMediaOperation(transaction: transaction, category: .stickers, operation: .add(id: resource.fileId, accessHash: resource.accessHash, fileReference: fileReference))
      }
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/AccountData/RegisterNotificationToken.swift b/submodules/TelegramCore/Sources/TelegramEngine/AccountData/RegisterNotificationToken.swift
+index 1cf44fa0..f57e6b2f 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/AccountData/RegisterNotificationToken.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/AccountData/RegisterNotificationToken.swift
+@@ -4,6 +4,25 @@ import Postbox
+ internal import TelegramApi
+ 
+ 
++// In-memory only. Do not retain tokens or expose raw RPC responses to the UI.
++public enum ChatModsPushRegistration {
++    case inactive, pending, accepted, rejected, invalidated, failed
++
++    public static let changed = Notification.Name("ChatMods.push.telegramRegistration")
++    private static var states: [AccountRecordId: ChatModsPushRegistration] = [:]
++
++    public static func state(for id: AccountRecordId) -> ChatModsPushRegistration? {
++        return states[id]
++    }
++
++    public static func set(_ state: ChatModsPushRegistration, for id: AccountRecordId) {
++        DispatchQueue.main.async {
++            states[id] = state
++            NotificationCenter.default.post(name: changed, object: nil)
++        }
++    }
++}
++
+ public enum NotificationTokenType {
+     case aps(encrypt: Bool)
+     case voip
+@@ -23,6 +42,11 @@ func _internal_unregisterNotificationToken(account: Account, token: Data, type:
+ }
+ 
+ func _internal_registerNotificationToken(account: Account, token: Data, type: NotificationTokenType, sandbox: Bool, otherAccountUserIds: [PeerId.Id], excludeMutedChats: Bool) -> Signal<Bool, NoError> {
++    let id = account.id
++    let report: (ChatModsPushRegistration) -> Void = { state in
++        if case .aps = type { ChatModsPushRegistration.set(state, for: id) }
++    }
++    report(.pending)
+     return masterNotificationsKey(account: account, ignoreDisabled: false)
+     |> mapToSignal { masterKey -> Signal<Bool, NoError> in
+         let mappedType: Int32
+@@ -42,13 +66,16 @@ func _internal_registerNotificationToken(account: Account, token: Data, type: No
+             flags |= 1 << 0
+         }
+         return account.network.request(Api.functions.account.registerDevice(flags: flags, tokenType: mappedType, token: hexString(token), appSandbox: sandbox ? .boolTrue : .boolFalse, secret: Buffer(data: keyData), otherUids: otherAccountUserIds.map({ $0._internalGetInt64Value() })))
+-        |> map { _ -> Bool in
++        |> map { result -> Bool in
++            if case .boolTrue = result { report(.accepted) } else { report(.rejected) }
+             return true
+         }
+         |> `catch` { error -> Signal<Bool, NoError> in
+             if error.errorDescription == "TOKEN_WAS_INVALIDATED" {
++                report(.invalidated)
+                 return .single(false)
+             } else {
++                report(.failed)
+                 return .single(true)
+             }
+         }
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsGhostSettings.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsGhostSettings.swift
 new file mode 100644
 index 00000000..48c4b096
@@ -8723,7 +8912,7 @@ index d4effd3c..9471fed2 100644
              environment: {},
              containerSize: size
 diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
-index 6444271d..bf44979a 100644
+index 6444271d..756b6447 100644
 --- a/submodules/TelegramUI/Sources/AppDelegate.swift
 +++ b/submodules/TelegramUI/Sources/AppDelegate.swift
 @@ -298,6 +298,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
@@ -8764,7 +8953,21 @@ index 6444271d..bf44979a 100644
          
          let buildConfig = BuildConfig(baseAppBundleId: baseAppBundleId)
          self.buildConfig = buildConfig
-@@ -687,8 +700,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -597,12 +610,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+                 CallSessionManagerImplementationVersion(version: version, supportsVideo: supportsVideo)
+             },
+             appData: self.regularDeviceToken.get() |> map { token in
+-                let tokenEnvironment: String
+-                #if DEBUG
+-                tokenEnvironment = "sandbox"
+-                #else
+-                tokenEnvironment = "production"
+-                #endif
++                let tokenEnvironment = ChatModsPushProfile.current.sandbox ? "sandbox" : "production"
+                 
+                 let data = buildConfig.bundleData(withAppToken: token, tokenType: "apns", tokenEnvironment: tokenEnvironment, signatureDict: signatureDict)
+                 if let data = data, let _ = String(data: data, encoding: .utf8) {
+@@ -687,8 +695,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
              networkEngineFactory: RustNetworkEngineFactory()
          )
          
@@ -8775,7 +8978,7 @@ index 6444271d..bf44979a 100644
              return true
          }
          
-@@ -711,14 +724,25 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -711,14 +719,25 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
  
          let rootPath: String
          if isUITest {
@@ -8806,7 +9009,7 @@ index 6444271d..bf44979a 100644
          }
          
          let deviceSpecificEncryptionParameters = BuildConfig.deviceSpecificEncryptionParameters(rootPath, baseAppBundleId: baseAppBundleId)
-@@ -841,7 +865,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -841,7 +860,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
              |> distinctUntilChanged
          )
          
@@ -8815,7 +9018,7 @@ index 6444271d..bf44979a 100644
              var parsedUrl = URL(string: url)
              if let parsed = parsedUrl {
                  if parsed.scheme == nil || parsed.scheme!.isEmpty {
-@@ -995,8 +1019,11 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -995,8 +1014,11 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
              self.window?.rootViewController?.dismiss(animated: true, completion: nil)
          }, getAvailableAlternateIcons: {
              if #available(iOS 10.3, *) {
@@ -8829,7 +9032,7 @@ index 6444271d..bf44979a 100644
                      PresentationAppIcon(name: "New2", imageName: "New2"),
                      PresentationAppIcon(name: "New1", imageName: "New1"),
                      PresentationAppIcon(name: "BlackIcon", imageName: "BlackIcon"),
-@@ -1028,6 +1055,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -1028,6 +1050,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                  if let error = error {
                     Logger.shared.log("App \(self.episodeId)", "failed to set alternate icon with error \(error.localizedDescription)")
                  }
@@ -8839,7 +9042,7 @@ index 6444271d..bf44979a 100644
                  completion(error == nil)
              })
          }, forceOrientation: { orientation in
-@@ -1127,7 +1157,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -1127,7 +1152,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
          |> mapToSignal { [self] accountManager, initialPresentationDataAndSettings -> Signal<(SharedApplicationContext, LoggingSettings), NoError> in
              self.mainWindow?.hostView.containerView.backgroundColor =  initialPresentationDataAndSettings.presentationData.theme.chatList.backgroundColor
              
@@ -8848,6 +9051,83 @@ index 6444271d..bf44979a 100644
              
              let presentationDataPromise = Promise<PresentationData>()
              let appLockContext = AppLockContextImpl(rootPath: rootPath, window: self.mainWindow!, rootController: self.window?.rootViewController, applicationBindings: applicationBindings, accountManager: accountManager, presentationDataSignal: presentationDataPromise.get(), lockIconInitialFrame: {
+@@ -1776,6 +1801,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+             })
+         }
+         
++        NotificationCenter.default.addObserver(self, selector: #selector(self.modsRetryPush), name: ChatModsPushProfile.retry, object: nil)
+         if #available(iOS 12.0, *) {
+             UIApplication.shared.registerForRemoteNotifications()
+         }
+@@ -2276,13 +2302,28 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+         Logger.shared.log("App \(self.episodeId)", "terminating")
+     }
+     
++    private var modsRetryPending = false
++
++    @objc private func modsRetryPush() {
++        self.modsRetryPending = true
++        ChatModsPushProfile.update(registered: false)
++        UIApplication.shared.registerForRemoteNotifications()
++    }
++
+     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+-        Logger.shared.log("App \(self.episodeId)", "register for notifications: didRegisterForRemoteNotificationsWithDeviceToken (deviceToken: \(hexString(deviceToken)))")
++        ChatModsPushProfile.update(registered: true)
+         self.notificationTokenPromise.set(.single(deviceToken))
++        if self.modsRetryPending {
++            self.modsRetryPending = false
++            let _ = (self.sharedContextPromise.get() |> take(1) |> deliverOnMainQueue).start(next: { context in
++                context.sharedContext.updateNotificationTokensRegistration()
++            })
++        }
+     }
+     
+     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+-        Logger.shared.log("App \(self.episodeId)", "register for notifications: didFailToRegisterForRemoteNotificationsWithError (error: \(error))")
++        self.modsRetryPending = false
++        ChatModsPushProfile.update(registered: false, error: (error as NSError).code)
+     }
+     
+     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable : Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+@@ -3261,6 +3302,10 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+     }
+     
+     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
++        if response.notification.request.identifier == ChatModsPushProfile.testIdentifier {
++            completionHandler()
++            return
++        }
+         if response.notification.request.content.userInfo[CallUnlockVideoNotificationState.userInfoKey] != nil {
+             if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+                 let _ = (self.sharedContextPromise.get()
+@@ -3469,17 +3514,22 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+     
+     @available(iOS 10.0, *)
+     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
++        if notification.request.identifier == ChatModsPushProfile.testIdentifier {
++            completionHandler([.banner, .list, .sound])
++            return
++        }
+         if notification.request.content.userInfo[CallUnlockVideoNotificationState.userInfoKey] != nil {
+             completionHandler([])
+             return
+         }
+         
+         let _ = (accountIdFromNotification(notification, sharedContext: self.sharedContextPromise.get())
++        |> take(1)
+         |> deliverOnMainQueue).start(next: { accountId in
+-            if let context = self.contextValue {
+-                if let accountId = accountId, context.context.account.id != accountId || notification.request.content.userInfo["url"] != nil {
+-                    completionHandler([.banner, .list])
+-                }
++            if let context = self.contextValue, let accountId, context.context.account.id != accountId || notification.request.content.userInfo["url"] != nil {
++                completionHandler([.banner, .list])
++            } else {
++                completionHandler([])
+             }
+         })
+     }
 diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift b/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
 index bacb57f8..2f929290 100644
 --- a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
@@ -10190,6 +10470,46 @@ index eb248ff0..1c9b07e9 100644
  
                                      // The widened range eats the leading "@" as well as the query.
                                      let updatedRange = NSRange(location: range.location - 1, length: range.length + 1)
+diff --git a/submodules/TelegramUI/Sources/SharedAccountContext.swift b/submodules/TelegramUI/Sources/SharedAccountContext.swift
+index 6182073c..a1de3a7f 100644
+--- a/submodules/TelegramUI/Sources/SharedAccountContext.swift
++++ b/submodules/TelegramUI/Sources/SharedAccountContext.swift
+@@ -408,12 +408,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+             guard let data else {
+                 return nil
+             }
+-            let sandbox: Bool
+-            #if DEBUG
+-            sandbox = true
+-            #else
+-            sandbox = false
+-            #endif
++            let sandbox = ChatModsPushProfile.current.sandbox
+             return AuthorizationCodePushNotificationConfiguration(
+                 token: hexString(data),
+                 isSandbox: sandbox
+@@ -1939,12 +1934,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+     }
+     
+     public func updateNotificationTokensRegistration() {
+-        let sandbox: Bool
+-        #if DEBUG
+-        sandbox = true
+-        #else
+-        sandbox = false
+-        #endif
++        let sandbox = ChatModsPushProfile.current.sandbox
+         
+         let settings = self.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.inAppNotificationSettings])
+         |> map { sharedData -> (allAccounts: Bool, includeMuted: Bool) in
+@@ -1998,6 +1988,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+                 let appliedVoip: Signal<Never, NoError>
+                 
+                 if !activeProductionUserIds.contains(account.account.peerId.id) && !activeTestingUserIds.contains(account.account.peerId.id) {
++                    ChatModsPushRegistration.set(.inactive, for: account.account.id)
+                     if let apsNotificationToken {
+                         appliedAps = account.engine.accountData.unregisterNotificationToken(token: apsNotificationToken, type: .aps(encrypt: false), otherAccountUserIds: (account.account.testingEnvironment ? allTestingUserIds : allProductionUserIds).filter({ $0 != account.account.peerId.id }))
+                         |> map { _ -> Bool in
 diff --git a/submodules/TelegramUI/Sources/SharedMediaPlayer.swift b/submodules/TelegramUI/Sources/SharedMediaPlayer.swift
 index fcfa7ce1..654021ae 100644
 --- a/submodules/TelegramUI/Sources/SharedMediaPlayer.swift
@@ -12163,6 +12483,72 @@ index 00000000..b2db05e1
 +
 +    public func setEnabled(_ enabled: Bool) {
 +        UserDefaults.standard.set(enabled, forKey: self.preferenceKey)
++    }
++}
+diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsPushProfile.swift b/submodules/TelegramUIPreferences/Sources/ChatModsPushProfile.swift
+new file mode 100644
+index 00000000..b8711cf0
+--- /dev/null
++++ b/submodules/TelegramUIPreferences/Sources/ChatModsPushProfile.swift
+@@ -0,0 +1,60 @@
++import Foundation
++
++// A provisioning profile describes capabilities allowed by the signer. Only
++// didRegisterForRemoteNotifications confirms registration with APNs.
++public enum ChatModsPushProfile: Equatable {
++    case unavailable, otherApp, disabled, production, development
++
++    public static let current: ChatModsPushProfile = {
++        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
++              let data = try? Data(contentsOf: url), let id = Bundle.main.bundleIdentifier else { return .unavailable }
++        return read(data, bundleId: id)
++    }()
++
++    public static func read(_ data: Data, bundleId: String) -> ChatModsPushProfile {
++        guard !bundleId.isEmpty, data.count <= 4 * 1024 * 1024,
++              let start = data.range(of: Data("<plist".utf8)),
++              let end = data.range(of: Data("</plist>".utf8), in: start.upperBound..<data.endIndex),
++              let plist = try? PropertyListSerialization.propertyList(from: data.subdata(in: start.lowerBound..<end.upperBound), format: nil) as? [String: Any],
++              let entitlements = plist["Entitlements"] as? [String: Any],
++              let application = entitlements["application-identifier"] as? String,
++              let separator = application.firstIndex(of: ".") else { return .unavailable }
++        let pattern = String(application[application.index(after: separator)...])
++        if pattern.hasSuffix("*") {
++            guard bundleId.hasPrefix(pattern.dropLast()) else { return .otherApp }
++        } else if pattern != bundleId {
++            return .otherApp
++        }
++        switch entitlements["aps-environment"] as? String {
++        case "development": return .development
++        case "production": return .production
++        case nil: return .disabled
++        default: return .unavailable
++        }
++    }
++
++    public var sandbox: Bool {
++        switch self {
++        case .production: return false
++        case .development: return true
++        default:
++            #if DEBUG
++            return true
++            #else
++            return false
++            #endif
++        }
++    }
++
++    public static let testIdentifier = "exteraGram.local.notification.test"
++    public static let changed = Notification.Name("ChatMods.push.registration")
++    public static let retry = Notification.Name("ChatMods.push.retry")
++    public static private(set) var registered = false
++    public static private(set) var errorCode: Int?
++
++    public static func update(registered: Bool, error: Int? = nil) {
++        self.registered = registered
++        self.errorCode = error
++        NotificationCenter.default.post(name: changed, object: nil)
 +    }
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsPythonPlugin.swift b/submodules/TelegramUIPreferences/Sources/ChatModsPythonPlugin.swift
