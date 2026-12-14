@@ -95,3 +95,51 @@ private func checkVideoCamera() {
 }
 checkVideoCamera()
 print("Round video camera selection and ask mode checks passed")
+
+private func checkSettingsArchive() {
+    typealias Archive = ChatModsSettingsArchive
+    let name = "ChatMods.BackupTests." + UUID().uuidString
+    let d = UserDefaults(suiteName: name)!
+    defer { d.removePersistentDomain(forName: name) }
+    d.set("PRIVATE_VALUE", forKey: "ChatMods.ayu.history")
+    d.set("PRIVATE_VALUE", forKey: "ChatMods.push.token")
+    d.set("PRIVATE_VALUE", forKey: "ChatMods.pills.custom")
+    d.set(true, forKey: "ChatMods.round60fps")
+    d.set(false, forKey: "ChatMods.roundMirror")
+    d.set(2, forKey: "ChatMods.camera")
+    d.set(20, forKey: "ChatMods.seek")
+    d.set(24, forKey: "ChatMods.appearance.avatarRadius")
+    d.set(true, forKey: "ChatMods.seconds")
+    let data = try! Archive(sections: [.camera, .appearance], defaults: d).data()
+    let text = String(decoding: data, as: UTF8.self)
+    precondition(!text.contains("PRIVATE_VALUE") && !text.contains("seconds"))
+    let decoded = Archive(data: data)!
+    precondition(Set(decoded.sections) == [.camera, .appearance])
+    d.set(5, forKey: "ChatMods.appearance.avatarRadius")
+    d.set(true, forKey: "ChatMods.lastFront")
+    d.set(true, forKey: "ChatMods.roundWide")
+    d.set(0, forKey: "ChatMods.camera")
+    decoded.restore([.camera, .general], defaults: d)
+    precondition(d.integer(forKey: "ChatMods.camera") == 2)
+    precondition(d.object(forKey: "ChatMods.roundMirror") as? Bool == false)
+    precondition(d.object(forKey: "ChatMods.roundWide") == nil && d.object(forKey: "ChatMods.lastFront") == nil)
+    precondition(d.integer(forKey: "ChatMods.appearance.avatarRadius") == 5 && d.bool(forKey: "ChatMods.seconds"))
+    precondition(Archive(data: Data(repeating: 0, count: Archive.maxBytes + 1)) == nil)
+    for invalid in [
+        #"{"version":2,"sections":["camera"],"toggles":{},"numbers":{}}"#,
+        #"{"version":1,"sections":["camera"],"toggles":{"push.token":true},"numbers":{}}"#,
+        #"{"version":1,"sections":["camera"],"toggles":{"seconds":true},"numbers":{}}"#,
+        #"{"version":1,"sections":["camera"],"toggles":{},"numbers":{"seek":17}}"#,
+        #"{"version":1,"sections":["camera"],"toggles":{},"numbers":{"camera":7}}"#,
+        #"{"version":1,"sections":["camera","camera"],"toggles":{},"numbers":{}}"#,
+        #"{"version":1,"sections":["unknown"],"toggles":{},"numbers":{}}"#
+    ] {
+        precondition(Archive(data: Data(invalid.utf8)) == nil)
+    }
+    Archive.clear(Set(Archive.Section.allCases), defaults: d)
+    precondition(d.object(forKey: "ChatMods.camera") == nil && d.object(forKey: "ChatMods.seconds") == nil)
+    precondition(d.string(forKey: "ChatMods.ayu.history") == "PRIVATE_VALUE")
+    precondition(d.string(forKey: "ChatMods.push.token") == "PRIVATE_VALUE")
+}
+checkSettingsArchive()
+print("Selective settings archive, validation and reset checks passed")

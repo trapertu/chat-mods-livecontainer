@@ -374,6 +374,250 @@ index bb905819..0b67979b 100644
              } else {
                  self.webPage = nil
              }
+diff --git a/submodules/Camera/CameraNeo/Sources/CameraNeo.swift b/submodules/Camera/CameraNeo/Sources/CameraNeo.swift
+index b4cde3a3..c0db3d4a 100644
+--- a/submodules/Camera/CameraNeo/Sources/CameraNeo.swift
++++ b/submodules/Camera/CameraNeo/Sources/CameraNeo.swift
+@@ -18,6 +18,7 @@ private enum CaptureInitializationStatus {
+ 
+ final class CameraNeo: NSObject, CameraProtocol {
+     private let configuration: Camera.Configuration
++    private let roundOptions: ChatModsRoundCaptureOptions
+     private let useMultiCam: Bool
+     private let roundVideoMode: NeoCameraImpl.RoundVideoMode
+     private let log: ((String) -> Void)?
+@@ -85,6 +86,7 @@ final class CameraNeo: NSObject, CameraProtocol {
+         self.configuration = configuration
+         self.previewView = previewView
+         self.secondaryPreviewView = secondaryPreviewView
++        self.roundOptions = ChatModsRoundCaptureOptions(enabled: configuration.isRoundVideo)
+         self.useMultiCam = useMultiCam
+         self.roundVideoMode = roundVideoMode
+         self.log = log
+@@ -652,9 +654,18 @@ final class CameraNeo: NSObject, CameraProtocol {
+     }
+ 
+     private func configureSingleCameraVideo(position: Camera.Position, addOutput: Bool) -> Bool {
++        if position == .back, self.roundOptions.wide, #available(iOS 13.0, *),
++           let ultraWide = AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back),
++           self.addSingleCamera(ultraWide, position: position, addOutput: addOutput) {
++            return true
++        }
+         guard let device = self.makeVideoDevice(position: position) else {
+             return false
+         }
++        return self.addSingleCamera(device, position: position, addOutput: addOutput)
++    }
++
++    private func addSingleCamera(_ device: AVCaptureDevice, position: Camera.Position, addOutput: Bool) -> Bool {
+         guard self.configureCaptureFormat(device: device) else {
+             return false
+         }
+@@ -669,7 +680,8 @@ final class CameraNeo: NSObject, CameraProtocol {
+             return false
+         }
+         self.session.addInput(videoInput)
+-        self.configureFrameRate(roundVideoCaptureFrameRate, device: device, input: videoInput)
++        let rate = self.roundOptions.rate(for: device.activeFormat.videoSupportedFrameRateRanges.map { $0.minFrameRate ... $0.maxFrameRate })
++        self.configureFrameRate(rate, device: device, input: videoInput)
+ 
+         if addOutput {
+             guard let output = self.makeVideoOutput(), self.session.canAddOutput(output) else {
+@@ -768,7 +780,7 @@ final class CameraNeo: NSObject, CameraProtocol {
+             let previewConnection = AVCaptureConnection(inputPort: port, videoPreviewLayer: previewView.videoPreviewLayer)
+             previewConnection.automaticallyAdjustsVideoMirroring = false
+             if previewConnection.isVideoMirroringSupported {
+-                previewConnection.isVideoMirrored = mirrored
++                previewConnection.isVideoMirrored = mirrored && self.roundOptions.mirror
+             }
+             guard self.session.canAddConnection(previewConnection) else {
+                 return false
+@@ -860,7 +872,7 @@ final class CameraNeo: NSObject, CameraProtocol {
+     }
+ 
+     private func configureCaptureFormat(device: AVCaptureDevice) -> Bool {
+-        guard let selectedFormat = roundVideoCaptureFormat(for: device, requiresMultiCam: self.useMultiCam, mode: self.roundVideoMode) else {
++        guard let selectedFormat = roundVideoCaptureFormat(for: device, requiresMultiCam: self.useMultiCam, mode: self.roundVideoMode, options: self.roundOptions) else {
+             return false
+         }
+         return self.applyCaptureFormat(selectedFormat, device: device)
+@@ -894,8 +906,8 @@ final class CameraNeo: NSObject, CameraProtocol {
+         let initialProfile: RoundVideoCaptureProfile = self.roundVideoMode == .vga ? .vga : .high
+         for maximumProfile in RoundVideoCaptureProfile.allCases where maximumProfile.rawValue >= initialProfile.rawValue {
+             if maximumProfile != initialProfile {
+-                guard let backFormat = roundVideoCaptureFormat(for: backDevice, requiresMultiCam: true, mode: self.roundVideoMode, maximumProfile: maximumProfile),
+-                      let frontFormat = roundVideoCaptureFormat(for: frontDevice, requiresMultiCam: true, mode: self.roundVideoMode, maximumProfile: maximumProfile) else {
++                guard let backFormat = roundVideoCaptureFormat(for: backDevice, requiresMultiCam: true, mode: self.roundVideoMode, options: self.roundOptions, maximumProfile: maximumProfile),
++                      let frontFormat = roundVideoCaptureFormat(for: frontDevice, requiresMultiCam: true, mode: self.roundVideoMode, options: self.roundOptions, maximumProfile: maximumProfile) else {
+                     continue
+                 }
+                 session.beginConfiguration()
+@@ -938,6 +950,11 @@ final class CameraNeo: NSObject, CameraProtocol {
+ 
+     private func configureVideoStabilization() {
+         dispatchPrecondition(condition: .onQueue(self.sessionQueue))
++        if self.configuration.isRoundVideo, !self.useMultiCam,
++           let connection = self.previewView?.videoPreviewLayer.connection, connection.isVideoMirroringSupported {
++            connection.automaticallyAdjustsVideoMirroring = false
++            connection.isVideoMirrored = self.roundOptions.mirror && self.singleVideoInput?.device.position == .front
++        }
+         self.stabilizationObservers.removeAll()
+         for (output, device) in [
+             (self.primaryVideoOutput, self.useMultiCam ? self.backDevice : self.activeDevice),
+@@ -947,7 +964,7 @@ final class CameraNeo: NSObject, CameraProtocol {
+                 continue
+             }
+             let supportsStandard = connection.isVideoStabilizationSupported && device.activeFormat.isVideoStabilizationModeSupported(.standard)
+-            connection.preferredVideoStabilizationMode = supportsStandard ? .standard : .off
++            connection.preferredVideoStabilizationMode = self.roundOptions.stabilize && supportsStandard ? .standard : .off
+             self.stabilizationObservers.append(connection.observe(\.activeVideoStabilizationMode, options: [.new]) { [weak self, weak connection] _, _ in
+                 self?.sessionQueue.async { [weak self, weak connection] in
+                     guard let self, let connection,
+@@ -1173,12 +1190,12 @@ extension CameraNeo: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudi
+ 
+         if self.useMultiCam {
+             if position == .front {
+-                self.additionalVideoOutput?.push(sampleBuffer, mirror: true)
++                self.additionalVideoOutput?.push(sampleBuffer, mirror: self.roundOptions.mirror)
+             } else {
+                 self.mainVideoOutput?.push(sampleBuffer, mirror: false)
+             }
+         } else {
+-            self.mainVideoOutput?.push(sampleBuffer, mirror: position == .front)
++            self.mainVideoOutput?.push(sampleBuffer, mirror: position == .front && self.roundOptions.mirror)
+         }
+     }
+ 
+diff --git a/submodules/Camera/CameraNeo/Sources/NeoCameraImpl.swift b/submodules/Camera/CameraNeo/Sources/NeoCameraImpl.swift
+index 98bb4d29..61e25f76 100644
+--- a/submodules/Camera/CameraNeo/Sources/NeoCameraImpl.swift
++++ b/submodules/Camera/CameraNeo/Sources/NeoCameraImpl.swift
+@@ -8,6 +8,24 @@ import Camera
+ 
+ let roundVideoCaptureFrameRate: Double = 30.0
+ 
++struct ChatModsRoundCaptureOptions {
++    let highRate: Bool
++    let wide: Bool
++    let stabilize: Bool
++    let mirror: Bool
++
++    init(defaults: UserDefaults = .standard, enabled: Bool = true) {
++        self.highRate = enabled && defaults.bool(forKey: "ChatMods.round60fps")
++        self.wide = enabled && defaults.bool(forKey: "ChatMods.roundWide")
++        self.stabilize = !enabled || defaults.object(forKey: "ChatMods.roundStabilization") as? Bool != false
++        self.mirror = !enabled || defaults.object(forKey: "ChatMods.roundMirror") as? Bool != false
++    }
++
++    func rate(for ranges: [ClosedRange<Double>]) -> Double {
++        return self.highRate && ranges.contains(where: { $0.contains(60.0) }) ? 60.0 : roundVideoCaptureFrameRate
++    }
++}
++
+ enum RoundVideoCaptureProfile: Int, CaseIterable {
+     // Budget tiers: rear uses 16:9, front uses 4:3 to retain its field of view.
+     case high
+@@ -37,6 +55,7 @@ private func selectRoundVideoCaptureFormat(
+     requiresMultiCam: Bool,
+     preferStabilization: Bool,
+     preferMediumProfile: Bool,
++    preferHighRate: Bool,
+     maximumProfile: RoundVideoCaptureProfile = .high
+ ) -> Int? {
+     let eligible = candidates.indices.filter { index in
+@@ -51,6 +70,11 @@ private func selectRoundVideoCaptureFormat(
+     return eligible.min { lhsIndex, rhsIndex in
+         let lhs = candidates[lhsIndex]
+         let rhs = candidates[rhsIndex]
++        if preferHighRate {
++            let lhsFast = lhs.frameRateRanges.contains { $0.contains(60.0) }
++            let rhsFast = rhs.frameRateRanges.contains { $0.contains(60.0) }
++            if lhsFast != rhsFast { return lhsFast }
++        }
+         if preferStabilization, lhs.supportsStandardStabilization != rhs.supportsStandardStabilization {
+             return lhs.supportsStandardStabilization
+         }
+@@ -83,6 +107,7 @@ func roundVideoCaptureFormat(
+     for device: AVCaptureDevice,
+     requiresMultiCam: Bool,
+     mode: NeoCameraImpl.RoundVideoMode,
++    options: ChatModsRoundCaptureOptions = ChatModsRoundCaptureOptions(enabled: false),
+     maximumProfile: RoundVideoCaptureProfile = .high
+ ) -> AVCaptureDevice.Format? {
+     let formats = device.formats
+@@ -106,8 +131,9 @@ func roundVideoCaptureFormat(
+     guard let index = selectRoundVideoCaptureFormat(
+         candidates,
+         requiresMultiCam: requiresMultiCam,
+-        preferStabilization: mode != .vga && device.position == .back,
+-        preferMediumProfile: device.position == .front,
++        preferStabilization: options.stabilize && mode != .vga && device.position == .back,
++        preferMediumProfile: device.position == .front || options.highRate,
++        preferHighRate: options.highRate && !requiresMultiCam,
+         maximumProfile: mode == .vga ? .vga : maximumProfile
+     ) else {
+         return nil
+@@ -119,6 +145,15 @@ private func supportsDualCameraCapture(forRoundVideo: Bool, mode: NeoCameraImpl.
+     guard #available(iOS 13.0, *), AVCaptureMultiCamSession.isMultiCamSupported, !DeviceModel.current.isIpad else {
+         return false
+     }
++    if forRoundVideo {
++        // Keep the original dual pipeline unless a single-camera format is required.
++        let options = ChatModsRoundCaptureOptions()
++        if options.highRate { return false }
++        if options.wide, #available(iOS 13.0, *),
++           AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back) != nil {
++            return false
++        }
++    }
+     if forRoundVideo && DeviceModel.current == .iPhoneXR {
+         return false
+     }
+diff --git a/submodules/Camera/CameraNeo/Sources/RoundVideoFrameProcessor.swift b/submodules/Camera/CameraNeo/Sources/RoundVideoFrameProcessor.swift
+index 901bd950..0653627e 100644
+--- a/submodules/Camera/CameraNeo/Sources/RoundVideoFrameProcessor.swift
++++ b/submodules/Camera/CameraNeo/Sources/RoundVideoFrameProcessor.swift
+@@ -228,6 +228,7 @@ final class RoundVideoFrameProcessor {
+     private let device: MTLDevice
+     private let mediaQueue: DispatchQueue
+     private let commandQueue: MTLCommandQueue
++    private let mirrorFront = ChatModsRoundCaptureOptions().mirror
+     private let mode: NeoCameraImpl.RoundVideoMode
+     private let plainPipelineState: MTLComputePipelineState
+     private let decoration: RoundVideoMetalDecoration?
+@@ -403,12 +404,12 @@ final class RoundVideoFrameProcessor {
+             primaryRow1: primaryConversion.row1,
+             primaryRow2: primaryConversion.row2,
+             primaryOffset: primaryConversion.offset,
+-            primarySource: Self.sourceDescription(for: primary, texture: primaryY),
++            primarySource: self.sourceDescription(for: primary, texture: primaryY),
+             secondaryRow0: secondaryConversion.row0,
+             secondaryRow1: secondaryConversion.row1,
+             secondaryRow2: secondaryConversion.row2,
+             secondaryOffset: secondaryConversion.offset,
+-            secondarySource: Self.sourceDescription(for: effectiveSecondary, texture: secondaryY),
++            secondarySource: self.sourceDescription(for: effectiveSecondary, texture: secondaryY),
+             blend: SIMD4<Float>(max(0.0, min(1.0, mixFactor)), secondary == nil ? 0.0 : 1.0, 0.0, 0.0),
+             decoration: SIMD4<Float>(0.0, 0.0, 0.0, 0.0)
+         )
+@@ -638,7 +639,7 @@ final class RoundVideoFrameProcessor {
+         return texture
+     }
+ 
+-    private static func sourceDescription(for source: VideoFrameSource, texture: MTLTexture) -> SIMD4<Float> {
++    private func sourceDescription(for source: VideoFrameSource, texture: MTLTexture) -> SIMD4<Float> {
+         let width = Float(texture.width)
+         let height = Float(texture.height)
+         let rotation: Float
+@@ -662,7 +663,7 @@ final class RoundVideoFrameProcessor {
+         @unknown default:
+             rotation = 1.0
+         }
+-        return SIMD4<Float>(width, height, rotation, source.position == .front ? 1.0 : 0.0)
++        return SIMD4<Float>(width, height, rotation, self.mirrorFront && source.position == .front ? 1.0 : 0.0)
+     }
+ 
+     private static func colorConversion(for source: VideoFrameSource) -> ColorConversion {
 diff --git a/submodules/ChatListUI/Sources/ChatListController.swift b/submodules/ChatListUI/Sources/ChatListController.swift
 index 044aa755..309f18f6 100644
 --- a/submodules/ChatListUI/Sources/ChatListController.swift
@@ -2132,10 +2376,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..e9949d59
+index 00000000..b3efaa28
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,1995 @@
+@@ -0,0 +1,2348 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -2241,6 +2485,7 @@ index 00000000..e9949d59
 +    case appearance = "Внешний вид"
 +    case chats = "Чаты"
 +    case other = "Другое"
++    case backup = "Резервная копия"
 +    case navigation = "Навигация в приложении"
 +    case calculator = "Результаты вычислений"
 +    case swipe = "Действия свайпом"
@@ -2438,6 +2683,8 @@ index 00000000..e9949d59
 +    private let content = stack(.vertical, 12)
 +    private let chrome = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
 +    private let back = UIButton(type: .system)
++    private let searchField = UISearchTextField()
++    private var searchTarget: String?
 +    private let heading = UILabel()
 +    private var expanded = Set<String>()
 +    private var translation = TranslationSettings.defaultSettings
@@ -2499,6 +2746,20 @@ index 00000000..e9949d59
 +        heading.font = .systemFont(ofSize: 20, weight: .semibold)
 +        heading.adjustsFontSizeToFitWidth = true
 +        root.addSubview(heading)
++        if page == .home {
++            searchField.placeholder = "Поиск настроек exteraGram"
++            searchField.clearButtonMode = .whileEditing
++            searchField.returnKeyType = .search
++            searchField.autocorrectionType = .no
++            searchField.addAction(UIAction { [weak self] _ in
++                guard let self else { return }
++                self.scroll.setContentOffset(CGPoint(x: 0, y: -self.scroll.contentInset.top), animated: false)
++                self.rebuild()
++            }, for: .editingChanged)
++            searchField.addAction(UIAction { [weak self] _ in self?.searchField.resignFirstResponder() }, for: .editingDidEndOnExit)
++            root.addSubview(searchField)
++            scroll.keyboardDismissMode = .onDrag
++        }
 +        rebuild()
 +        if page == .push {
 +            for event in [ChatModsPushProfile.changed, ChatModsPushRegistration.changed, UIApplication.didBecomeActiveNotification] {
@@ -2549,10 +2810,11 @@ index 00000000..e9949d59
 +        scroll.frame = CGRect(x: x, y: 0, width: width, height: layout.size.height)
 +        let top = y + 56
 +        let start = scroll.contentInset.top == 0
-+        scroll.contentInset = UIEdgeInsets(top: top, left: 0, bottom: page == .widget ? max(layout.inputHeight ?? 0, layout.intrinsicInsets.bottom) : layout.intrinsicInsets.bottom, right: 0)
++        scroll.contentInset = UIEdgeInsets(top: top, left: 0, bottom: (page == .widget || page == .home) ? max(layout.inputHeight ?? 0, layout.intrinsicInsets.bottom) : layout.intrinsicInsets.bottom, right: 0)
 +        if start { scroll.contentOffset.y = -top }
 +        chrome.frame = CGRect(x: 0, y: 0, width: layout.size.width, height: top - 4)
 +        back.frame = CGRect(x: x + 10, y: y, width: 44, height: 44)
++        searchField.frame = CGRect(x: x + 64, y: y + 3, width: max(0, width - 78), height: 38)
 +        heading.frame = CGRect(x: x + 68, y: y, width: width - 80, height: 44)
 +        scrollViewDidScroll(scroll)
 +    }
@@ -2785,13 +3047,116 @@ index 00000000..e9949d59
 +        case .icons: iconPacks()
 +        case .launcher: launcherIcons()
 +        case .push: pushDiagnostics()
++        case .backup: backupSettings()
 +        case .navigation:
 +            section("Нижняя панель", [option("Скрыть подписи вкладок", .hideTabBarLabels), option("Отключить свайп по вкладкам", .disableTabSwipe)])
 +        case .other:
++            section("Настройки", [link(.backup, "externaldrive", "Экспорт, выборочный импорт и сброс")])
 +            section("Оформление", [row("Темы, акценты и обои", icon: "paintbrush") { $0.show(themeSettingsController(context: $0.context)) }, row("Взять акцент из обоев чата", icon: "eyedropper") { chatModsApplyWallpaperAccent(context: $0.context, controller: $0) }])
 +            section("История", [row("Ayu", icon: "clock.arrow.circlepath") { $0.show(chatModsAyuSettingsController(context: $0.context)) }])
 +        }
 +    }
++
++    private typealias BackupSection = ChatModsSettingsArchive.Section
++    private var backupSelection = Set(BackupSection.allCases)
++    private var pendingBackup: ChatModsSettingsArchive?
++
++    private func backupTitle(_ section: BackupSection) -> String {
++        switch section {
++        case .general: return "Основные"
++        case .appearance: return "Внешний вид"
++        case .chats: return "Чаты и меню сообщений"
++        case .camera: return "Камера, фото и видео"
++        case .calculation: return "Результаты вычислений"
++        }
++    }
++
++    private func backupSettings() {
++        let sections = pendingBackup?.sections ?? BackupSection.allCases
++        let rows: [UIView] = sections.map { item in
++            let title = backupTitle(item)
++            let selected = backupSelection.contains(item)
++            let toggle = control(title, selected) { screen, value in
++                if value { screen.backupSelection.insert(item) } else { screen.backupSelection.remove(item) }
++                screen.rebuild()
++            }
++            return row(title, accessory: toggle)
++        }
++        section(pendingBackup == nil ? "Разделы" : "Разделы из файла", rows, "Только локальные настройки exteraGram для iOS. Аккаунты, история Ayu, жесты, виджеты и системные настройки Telegram в файл не входят.")
++        if pendingBackup != nil {
++            section("Восстановление", [
++                row("Применить выбранные разделы", icon: "checkmark.circle") { $0.confirmBackupChange() },
++                row("Отменить импорт", icon: "xmark.circle") { $0.endBackupImport() }
++            ], "В выбранных разделах значения из копии заменят текущие. Параметры, оставленные по умолчанию в копии, вернутся к исходным значениям.")
++        } else {
++            section("Резервная копия", [
++                row("Экспорт настроек", icon: "square.and.arrow.up") { $0.exportBackup() },
++                row("Импорт настроек", icon: "square.and.arrow.down") { screen in
++                    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.json], asCopy: false)
++                    picker.delegate = screen
++                    screen.widgetPresenter?.present(picker, animated: true)
++                }
++            ], "После выбора JSON-файла можно проверить список разделов и выбрать нужные.")
++            section("Сброс", [row("Сбросить выбранные разделы", icon: "arrow.counterclockwise") { $0.confirmBackupChange() }])
++        }
++    }
++
++    private func exportBackup() {
++        guard !backupSelection.isEmpty else { choose("Выберите хотя бы один раздел.", []); return }
++        guard let presenter = widgetPresenter else { return }
++        let url = FileManager.default.temporaryDirectory.appendingPathComponent("exteraGram-iOS-" + UUID().uuidString + ".json")
++        do {
++            try ChatModsSettingsArchive(sections: backupSelection).data().write(to: url, options: [.atomic, .completeFileProtection])
++        } catch {
++            choose("Не удалось сохранить копию.", [])
++            return
++        }
++        let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
++        share.popoverPresentationController?.sourceView = heading
++        share.popoverPresentationController?.sourceRect = heading.bounds
++        share.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: url) }
++        presenter.present(share, animated: true)
++    }
++
++    private func previewBackup(_ data: Data) {
++        guard let archive = ChatModsSettingsArchive(data: data) else {
++            choose("Не удалось прочитать копию exteraGram для iOS. Проверьте версию файла и размер до 64 КБ.", [])
++            return
++        }
++        pendingBackup = archive
++        backupSelection = Set(archive.sections)
++        rebuild()
++    }
++
++    private func endBackupImport() {
++        pendingBackup = nil
++        backupSelection = Set(BackupSection.allCases)
++        rebuild()
++    }
++
++    private func confirmBackupChange() {
++        let selection = backupSelection
++        guard !selection.isEmpty else { choose("Выберите хотя бы один раздел.", []); return }
++        let archive = pendingBackup
++        let names = BackupSection.allCases.filter { selection.contains($0) }.map { backupTitle($0) }.joined(separator: ", ")
++        let action = archive == nil ? "Сбросить" : "Восстановить"
++        choose(action + " выбранные разделы?\n\n" + names + "\n\nТекущие значения будут заменены.", [
++            TextAlertAction(type: .genericAction, title: action, action: { [weak self] in
++                guard let self else { return }
++                if let archive {
++                    archive.restore(selection)
++                } else {
++                    ChatModsSettingsArchive.clear(selection)
++                }
++                NotificationCenter.default.post(name: ChatModsAppearanceOption.chatListDidChange, object: nil)
++                NotificationCenter.default.post(name: ChatModsAppearanceOption.navigationDidChange, object: nil)
++                NotificationCenter.default.post(name: ChatModsFolderBadgeMode.didChange, object: nil)
++                self.endBackupImport()
++                self.choose("Готово. Для применения всех изменений перезапустите приложение.", [])
++            })
++        ])
++    }
++
 +
 +    private var pushSettings: UNNotificationSettings?
 +    private var pushTestNote = "Локальное уведомление через 5 секунд. Можно заблокировать экран."
@@ -3026,7 +3391,225 @@ index 00000000..e9949d59
 +        section("Иконки exteraGram", [grid], "Monet использует фиксированную палитру. Зимняя иконка доступна круглый год.")
 +    }
 +
++    private static let searchIndex: [(ModsPage, [String])] = [
++        (.general, [
++            "Сервис перевода",
++            "Перевод сообщений",
++            "Показывать кнопку «Перевести»",
++            "Переводить чаты целиком",
++            "Целевой язык",
++            "Не переводить",
++            "Отключить округление чисел",
++            "Форматировать время с секундами",
++            "Вибрация в приложении",
++            "Фильтр «Zalgo»",
++            "Уведомления",
++            "Уведомления и звуки",
++            "Ускорение загрузки",
++            "Ускорение отправки",
++            "Хранилище",
++            "Папка для сохранения",
++            "Профиль",
++            "Относительное время онлайна",
++            "Скрыть номер телефона",
++            "Вкладка по умолчанию",
++            "Показывать ID и DC",
++            "Архив чатов",
++            "Скрыть архив из списка чатов",
++            "Открывать архив при вытягивании",
++            "Отключить жест «Вернуть»",
++            "Настройки архива"
++        ]),
++        (.appearance, [
++            "Закругление аватарок",
++            "Единое закругление",
++            "Список чатов",
++            "Принудительный снег",
++            "Скрыть статус",
++            "Заголовок по центру",
++            "Скрыть истории",
++            "Скрыть плавающую кнопку",
++            "Скрыть строку поиска",
++            "Мини-аватарки отправителей",
++            "Скрыть разделители",
++            "Текст в заголовке",
++            "Папки с чатами",
++            "Заголовки папок",
++            "Счётчик уведомлений",
++            "Скрыть вкладку «Все чаты»",
++            "Системные шрифты",
++            "Системные эмодзи",
++            "Material Design 3",
++            "«Липкая» анимация аватарок",
++            "Различные темы в чатах",
++            "Внешний вид",
++            "Секции",
++            "Закругление секций",
++            "Отделить заголовки",
++            "Тип разделителей",
++            "Настройки размытия",
++            "Размытие заголовка",
++            "Обводка стекла",
++            "Стеклянное меню сообщения"
++        ]),
++        (.chats, [
++            "Размер стикеров",
++            "Время на стикерах",
++            "Ответы",
++            "Форма стикеров",
++            "Настройки чатов",
++            "Стикеры и эмодзи",
++            "Расширенные недавние стикеры",
++            "Скрыть реакции",
++            "Жесты",
++            "Нижняя кнопка",
++            "Широкие посты",
++            "ИИ-функции",
++            "Быстрые админ-действия",
++            "Быстрый переход свайпом",
++            "Скрыть приветственный стикер",
++            "Автозапуск виджетов",
++            "Скрывать клавиатуру при прокрутке",
++            "Запятая после упоминания",
++            "Скрыть кнопку «Отправить как…»",
++            "Убрать хвост у сообщений",
++            "Заменять «изменено» иконкой",
++            "Показывать индикатор онлайна",
++            "Показывать число пересылок",
++            "Скрыть боковую кнопку «Поделиться»",
++            "Итоги до голосования",
++            "Меню сообщения",
++            "Группировать меню сообщения",
++            "Сообщения",
++            "Распознавание голоса",
++            "Язык распознавания",
++            "Тип камеры для фото",
++            "Камера в видеосообщениях",
++            "Запоминать последнюю камеру",
++            "Повышенная частота кадров",
++            "Стабилизация камеры",
++            "Зеркальный режим",
++            "Начинать с широкоугольной камеры",
++            "Слайдер зума",
++            "Статичный зум",
++            "Камера",
++            "Фото",
++            "Всегда отправлять в HD",
++            "Скрыть плитку камеры",
++            "Перемотка двойным нажатием",
++            "Предпочитать исходное качество",
++            "Картинка-в-картинке по свайпу",
++            "Включение звука кнопками громкости",
++            "Автопауза",
++            "Видео"
++        ]),
++        (.calculator, [
++            "Разделять разряды",
++            "Углы в sin, cos, tan",
++            "Валюта по умолчанию",
++            "Система мер",
++            "Калькулятор",
++            "Единицы измерения",
++            "Валюты",
++            "Часовые пояса"
++        ]),
++        (.navigation, [
++            "Скрыть подписи вкладок",
++            "Отключить свайп по вкладкам"
++        ]),
++        (.pills, [
++            "Создать виджет",
++            "Импорт виджета",
++            "Бесконечная прокрутка"
++        ]),
++        (.backup, [
++            "Экспорт настроек",
++            "Импорт настроек",
++            "Сбросить выбранные разделы"
++        ]),
++        (.other, [
++            "Ayu",
++            "Темы, акценты и обои"
++        ]),
++        (.icons, []),
++        (.launcher, []),
++        (.incoming, []),
++        (.outgoing, []),
++        (.swipe, []),
++        (.push, [])
++    ]
++
++    private var usesModernRoundCamera: Bool {
++        let experimental = context.sharedContext.immediateExperimentalUISettings
++        let modernCamera = experimental.useModernVideoMessagePipeline ?? (context.getAppConfigValue("ios_killswitch_disable_neo_round_camera_v2") == nil)
++        return modernCamera && experimental.videoMessageCameraMode != .legacy
++    }
++
++    private func searchSettings(_ query: String) {
++        let terms = query.lowercased().replacingOccurrences(of: "ё", with: "е").split(whereSeparator: { $0.isWhitespace }).map { String($0) }
++        let menu = "Меню сообщения"
++        let details = ["Копировать фото", "Сохранить в Избранное", "Сохранить в галерею", "Повторить отправку", "Очистить", "История сообщений автора", "История правок", "Пожаловаться", "Детали"]
++        var count = 0
++        for (page, keywords) in Self.searchIndex {
++            var results: [UIView] = []
++            let entries = [page.rawValue] + keywords + (page == .chats ? details : [])
++            for item in entries {
++                if item == "Запоминать последнюю камеру" && ChatModsVideoCamera.selected() == .ask { continue }
++                if ["Повышенная частота кадров", "Стабилизация камеры", "Зеркальный режим", "Начинать с широкоугольной камеры"].contains(item) && !usesModernRoundCamera { continue }
++                var haystack = page.rawValue + " " + item
++                if item == "Камера в видеосообщениях" { haystack += " кружки спрашивать каждый раз" }
++                if item == "Повышенная частота кадров" { haystack += " 60 fps" }
++                if page == .push { haystack += " push apns" }
++                if item == "Ayu" { haystack += " аю удаленные правки призрак" }
++                if page == .pills { haystack += " пилл" }
++                if page == .backup { haystack += " восстановление бэкап" }
++                let normalized = haystack.lowercased().replacingOccurrences(of: "ё", with: "е")
++                guard terms.allSatisfy({ normalized.contains($0) }) else { continue }
++                results.append(row(item, icon: "magnifyingglass") { screen in
++                    screen.searchField.resignFirstResponder()
++                    let child = ModsScreen(screen.context, page)
++                    if page == .chats && details.contains(item) { child.expanded.insert(menu) }
++                    if item != page.rawValue { child.searchTarget = item }
++                    screen.show(child)
++                })
++            }
++            if !results.isEmpty {
++                section(page.rawValue, results)
++                count += results.count
++            }
++        }
++        if count == 0 { section("", [row("Ничего не найдено", note: "Попробуйте другое название")]) }
++    }
++
++    override func viewDidAppear(_ animated: Bool) {
++        super.viewDidAppear(animated)
++        guard let target = searchTarget else { return }
++        searchTarget = nil
++        self.view.layoutIfNeeded()
++        func find(_ view: UIView) -> UILabel? {
++            if let label = view as? UILabel, let title = label.text, title == target || title.hasPrefix(target + "   ") { return label }
++            for child in view.subviews {
++                if let result = find(child) { return result }
++            }
++            return nil
++        }
++        guard let label = find(content) else { return }
++        let position = label.convert(label.bounds, to: scroll).minY
++        let minY = -scroll.contentInset.top
++        let maxY = max(minY, scroll.contentSize.height + scroll.contentInset.bottom - scroll.bounds.height)
++        scroll.setContentOffset(CGPoint(x: 0, y: min(maxY, max(minY, position + minY - 44))), animated: false)
++        let color = label.backgroundColor
++        label.backgroundColor = modsBlue.withAlphaComponent(0.23)
++        UIView.animate(withDuration: 1.4) { label.backgroundColor = color }
++        UIAccessibility.post(notification: .layoutChanged, argument: label)
++    }
++
 +    private func home() {
++        let query = (searchField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
++        if !query.isEmpty {
++            searchSettings(query)
++            return
++        }
 +        let hero = stack(.vertical, 6)
 +        hero.alignment = .center
 +        inset(hero, 20)
@@ -3440,9 +4023,9 @@ index 00000000..e9949d59
 +           option("Показывать число пересылок", .showMessageForwardCount),
 +           option("Скрыть боковую кнопку «Поделиться»", .hideMessageShareButton)]
 +        messages.append(pref("Итоги до голосования", "pollCounts", note: "Показывать доступное число голосов рядом с вариантами ответа."))
-+        messages += group("Меню сообщения", [("Копировать фото", "menu.copy", true), ("Сохранить", "menu.save", true), ("Повторить", "menu.repeat", false), ("Очистить", "menu.clear", false), ("История правок", "menu.history", true), ("Пожаловаться", "menu.report", true), ("Детали", "appearance.1", false)])
++        messages += group("Меню сообщения", [("Копировать фото", "menu.copy", true), ("Сохранить в Избранное", "menu.savedMessages", true), ("Сохранить в галерею", "menu.save", true), ("Повторить отправку", "menu.resend", false), ("Очистить", "menu.clear", false), ("История сообщений автора", "menu.author", true), ("История правок", "menu.history", true), ("Пожаловаться", "menu.report", true), ("Детали", "appearance.1", false)])
 +        messages.append(pref("Группировать меню сообщения", "groupMenu"))
-+        section("Сообщения", messages, "Группировка собирает доступные кнопки ответа, копирования, пересылки и редактирования внизу меню. У фото с подписью можно отдельно скопировать снимок и текст.")
++        section("Сообщения", messages, "Группировка собирает доступные кнопки ответа, копирования, пересылки и редактирования внизу меню. «Повторить отправку» сразу отправляет сообщение или весь альбом в этот же чат. Жест повтора по-прежнему вставляет текст в черновик.")
 +        section("Распознавание голоса", [row("Язык распознавания", "Telegram") { $0.show(SpeechToTextSettingsScreen(context: $0.context)) }], "Выберите языки и загрузите модели для распознавания на устройстве.")
 +        let videoCamera = ChatModsVideoCamera.selected()
 +        var cameraRows = [
@@ -3453,6 +4036,12 @@ index 00000000..e9949d59
 +        ]
 +        if videoCamera != .ask {
 +            cameraRows.append(pref("Запоминать последнюю камеру", "rememberCamera", note: "При записи видеосообщений будет выбрана последняя использованная камера."))
++        }
++        if usesModernRoundCamera {
++            cameraRows.append(pref("Повышенная частота кадров", "round60fps", note: "До 60 кадров/с при поддержке камерой. Переключение камер может занять больше времени."))
++            cameraRows.append(pref("Стабилизация камеры", "roundStabilization", true, note: "Если выбранный формат записи поддерживает стабилизацию."))
++            cameraRows.append(pref("Зеркальный режим", "roundMirror", true, note: "Отражать изображение фронтальной камеры в предпросмотре и готовом кружке."))
++            cameraRows.append(pref("Начинать с широкоугольной камеры", "roundWide", note: "Для задней камеры используется объектив 0,5×, если он доступен. Переключение камер может занять больше времени."))
 +        }
 +        cameraRows.append(pref("Слайдер зума", "zoomSlider", true))
 +        cameraRows.append(pref("Статичный зум", "staticZoom"))
@@ -3945,6 +4534,12 @@ index 00000000..e9949d59
 +    }
 +
 +    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
++        let isBackup = page == .backup
++        let limit = isBackup ? ChatModsSettingsArchive.maxBytes : ChatModsPills.fileLimit
++        if isBackup && urls.first?.pathExtension.lowercased() != "json" {
++            choose("Выберите JSON-файл настроек exteraGram для iOS.", [])
++            return
++        }
 +        guard let url = urls.first, url.isFileURL, ["pill", "json"].contains(url.pathExtension.lowercased()) else {
 +            choose("Выберите файл .pill или .json.", [])
 +            return
@@ -3958,10 +4553,12 @@ index 00000000..e9949d59
 +                guard (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
 +                      let handle = try? FileHandle(forReadingFrom: file) else { return }
 +                defer { try? handle.close() }
-+                content = (try? handle.read(upToCount: ChatModsPills.fileLimit + 1)) ?? Data()
++                content = (try? handle.read(upToCount: limit + 1)) ?? Data()
 +            }
 +            let data = error == nil ? content : Data()
-+            DispatchQueue.main.async { [weak self] in self?.importWidgetData(data) }
++            DispatchQueue.main.async { [weak self] in
++                if isBackup { self?.previewBackup(data) } else { self?.importWidgetData(data) }
++            }
 +        }
 +    }
 +
@@ -10073,7 +10670,7 @@ index 8ca5944c..fb9a9f39 100644
                  if case let .customChatContents(customChatContents) = strongSelf.subject, let messageLimit = customChatContents.messageLimit {
                      hasReachedLimits = transition.historyView.originalView.entries.count >= messageLimit
 diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
-index 43adb0dd..06748657 100644
+index 43adb0dd..0cdec4b6 100644
 --- a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
 +++ b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
 @@ -419,7 +419,7 @@ private func ephemeralReplacementContextMenuItems(chatPresentationInterfaceState
@@ -10085,16 +10682,95 @@ index 43adb0dd..06748657 100644
          if hasCopyableContent && !isCopyProtected && !isExpired && !isPoll {
              actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopy, icon: { theme in
                  return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor)
-@@ -491,7 +491,7 @@ private func ephemeralReplacementContextMenuItems(chatPresentationInterfaceState
+@@ -491,7 +491,86 @@ private func ephemeralReplacementContextMenuItems(chatPresentationInterfaceState
      }
  }
  
 -func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState: ChatPresentationInterfaceState, context: AccountContext, messages: [EngineRawMessage], controllerInteraction: ChatControllerInteraction?, selectAll: Bool, interfaceInteraction: ChatPanelInterfaceInteraction?, readStats: MessageReadStats? = nil, messageNode: ChatMessageItemView? = nil) -> Signal<ContextController.Items, NoError> {
++private func chatModsConversationActions(
++    state: ChatPresentationInterfaceState, context: AccountContext, messages: [EngineRawMessage],
++    canForward: Bool, interaction: ChatPanelInterfaceInteraction,
++    controllerInteraction: ChatControllerInteraction, gesture: ChatModsMessageGestureAction?
++) -> [ContextMenuItem] {
++    guard let first = messages.first, first.id.namespace == Namespaces.Message.Cloud,
++          first.id.peerId == state.chatLocation.peerId, first.id.peerId.namespace != Namespaces.Peer.SecretChat else {
++        return []
++    }
++    let defaults = UserDefaults.standard
++    let ru = state.strings.baseLanguageCode == "ru"
++    var items: [ContextMenuItem] = []
++    let peer = state.renderedPeer?.peer
++    let isGroup: Bool
++    if let channel = peer as? TelegramChannel, case .group = channel.info {
++        isGroup = true
++    } else {
++        isGroup = peer is TelegramGroup
++    }
++    if gesture == nil, isGroup, let author = first.author,
++       defaults.object(forKey: "ChatMods.menu.author") as? Bool != false {
++        items.append(.action(ContextMenuActionItem(text: ru ? "История сообщений автора" : "Messages from Author", icon: { theme in
++            generateTintedImage(image: UIImage(systemName: "person.crop.circle.badge.magnifyingglass") ?? UIImage(systemName: "magnifyingglass"), color: theme.contextMenu.primaryColor)
++        }, action: { controller, _ in
++            controller?.dismiss(completion: {
++                interaction.beginMessageSearch(.member(author), "")
++            })
++        })))
++    }
++
++    // The tapped item comes first, even when it is in the middle of an album.
++    guard canForward, !state.copyProtectionEnabled,
++          messages.count == 1 || first.groupingKey != nil,
++          messages.allSatisfy({ part in
++              part.id.peerId == first.id.peerId && part.id.namespace == Namespaces.Message.Cloud
++              && part.groupingKey == first.groupingKey && !part.isCopyProtected() && !part.containsSecretMedia
++              && !part.attributes.contains(where: { $0 is RestrictedContentMessageAttribute })
++              && !part.effectiveMedia.contains(where: { $0 is TelegramMediaExpiredContent || $0 is TelegramMediaAction })
++          }) else { return items }
++    let ids = messages.map { $0.id }.sorted()
++    if first.id.peerId != context.account.peerId,
++       gesture == .saveMessage || (gesture == nil && defaults.object(forKey: "ChatMods.menu.savedMessages") as? Bool != false) {
++        let title = ru ? (ids.count > 1 ? "Альбом в Избранное" : "В Избранное") : "Save to Saved Messages"
++        items.append(.action(ContextMenuActionItem(id: ChatModsMessageGestureAction.saveMessage, text: title, icon: { theme in
++            generateTintedImage(image: UIImage(systemName: "bookmark"), color: theme.contextMenu.primaryColor)
++        }, action: { _, finish in
++            finish(.default)
++            if let chat = interaction.chatController() as? ChatControllerImpl, chat.presentAccountFrozenInfoIfNeeded(delay: true) { return }
++            let forwards: [EnqueueMessage] = ids.map { .forward(source: $0, threadId: nil, grouping: .auto, attributes: [], correlationId: nil) }
++            let _ = (enqueueMessages(account: context.account, peerId: context.account.peerId, messages: forwards)
++            |> deliverOnMainQueue).startStandalone(next: { results in
++                guard results.count == ids.count, results.allSatisfy({ $0 != nil }) else { return }
++                let presentation = context.sharedContext.currentPresentationData.with { $0 }
++                let text = ids.count == 1 ? presentation.strings.Conversation_ForwardTooltip_SavedMessages_One : presentation.strings.Conversation_ForwardTooltip_SavedMessages_Many
++                controllerInteraction.presentControllerInCurrent(UndoOverlayController(presentationData: presentation, content: .forward(savedMessages: true, text: text), action: { _ in true }), nil)
++            })
++        })))
++    }
++    if gesture == nil, defaults.bool(forKey: "ChatMods.menu.resend"),
++       state.interfaceState.editMessage == nil, state.slowmodeState == nil, canSendMessagesToChat(state),
++       let chat = interaction.chatController() as? ChatControllerImpl {
++        let title = ru ? (ids.count > 1 ? "Повторить отправку альбома" : "Повторить отправку") : "Send Again"
++        items.append(.action(ContextMenuActionItem(text: title, icon: { theme in
++            generateTintedImage(image: UIImage(systemName: "arrow.clockwise"), color: theme.contextMenu.primaryColor)
++        }, action: { [weak chat] controller, _ in
++            controller?.dismiss(completion: { [weak chat] in
++                guard let chat, !chat.presentAccountFrozenInfoIfNeeded(), chat.presentationInterfaceState.interfaceState.editMessage == nil else { return }
++                chat.presentPaidMessageAlertIfNeeded(count: Int32(ids.count), alwaysAsk: true, completion: { [weak chat] postpone in
++                    guard let chat, chat.chatLocation == state.chatLocation, chat.presentationInterfaceState.slowmodeState == nil,
++                          !chat.presentationInterfaceState.copyProtectionEnabled, canSendMessagesToChat(chat.presentationInterfaceState) else { return }
++                    let forwards: [EnqueueMessage] = ids.map { .forward(source: $0, threadId: chat.chatLocation.threadId, grouping: .auto, attributes: [], correlationId: nil) }
++                    chat.sendMessages(forwards, postpone: postpone)
++                })
++            })
++        })))
++    }
++    return items
++}
++
 +func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState: ChatPresentationInterfaceState, context: AccountContext, messages: [EngineRawMessage], controllerInteraction: ChatControllerInteraction?, selectAll: Bool, interfaceInteraction: ChatPanelInterfaceInteraction?, readStats: MessageReadStats? = nil, messageNode: ChatMessageItemView? = nil, modsGesture: ChatModsMessageGestureAction? = nil) -> Signal<ContextController.Items, NoError> {
      guard let interfaceInteraction = interfaceInteraction, let controllerInteraction = controllerInteraction else {
          return .single(ContextController.Items(content: .list([])))
      }
-@@ -960,9 +960,17 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -960,9 +1039,17 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          return (data, updatingMessageMedia, infoSummaryData, appConfig, isMessageRead, messageViewsPrivacyTips, availableReactions, translationSettings, loggingSettings, notificationSoundList, accountPeer)
      }
      
@@ -10114,7 +10790,7 @@ index 43adb0dd..06748657 100644
          let isPremium = accountPeer?.isPremium ?? false
  
          var actions: [ContextMenuItem] = []
-@@ -1193,7 +1201,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1193,7 +1280,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          }
          
          if !isPinnedMessages, !isReplyThreadHead, data.canReply {
@@ -10123,7 +10799,7 @@ index 43adb0dd..06748657 100644
                  return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Reply"), color: theme.actionSheet.primaryTextColor)
              }, action: { c, _ in
                  interfaceInteraction.setupReplyMessage(messages[0].id, nil, { transition, completed in
-@@ -1368,11 +1376,187 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1368,11 +1455,181 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          }
          
          let isCopyProtected = chatPresentationInterfaceState.copyProtectionEnabled || message.isCopyProtected()
@@ -10134,6 +10810,13 @@ index 43adb0dd..06748657 100644
 +            && message.id.peerId.namespace != Namespaces.Peer.SecretChat
 +            && !message.containsSecretMedia
 +            && !message.attributes.contains(where: { $0 is RestrictedContentMessageAttribute })
++        if !isEmbeddedMode && !isReplyThreadHead {
++            actions.append(contentsOf: chatModsConversationActions(
++                state: chatPresentationInterfaceState, context: context, messages: messages,
++                canForward: data.messageActions.options.contains(.forward),
++                interaction: interfaceInteraction, controllerInteraction: controllerInteraction, gesture: modsGesture
++            ))
++        }
 +        if allowsChatModsMessageActions && message.id.namespace == Namespaces.Message.Cloud {
 +            if resourceAvailable, !messageText.isEmpty, richMessageInstantPage == nil, !isPoll,
 +               UserDefaults.standard.object(forKey: "ChatMods.menu.copy") as? Bool != false,
@@ -10153,20 +10836,7 @@ index 43adb0dd..06748657 100644
 +                    })
 +                })))
 +            }
-+            if modsGesture == .saveMessage, data.messageActions.options.contains(.forward), message.id.peerId != context.account.peerId {
-+                actions.append(.action(ContextMenuActionItem(id: ChatModsMessageGestureAction.saveMessage, text: "В Избранное", icon: { _ in
-+                    UIImage(systemName: "bookmark")
-+                }, action: { _, _ in
-+                    let forward = EnqueueMessage.forward(source: message.id, threadId: nil, grouping: .auto, attributes: [], correlationId: nil)
-+                    let _ = (enqueueMessages(account: context.account, peerId: context.account.peerId, messages: [forward])
-+                    |> deliverOnMainQueue).startStandalone(next: { ids in
-+                        guard ids.contains(where: { $0 != nil }) else { return }
-+                        let presentation = context.sharedContext.currentPresentationData.with { $0 }
-+                        controllerInteraction.presentControllerInCurrent(UndoOverlayController(presentationData: presentation, content: .forward(savedMessages: true, text: presentation.strings.Conversation_ForwardTooltip_SavedMessages_One), action: { _ in true }), nil)
-+                    })
-+                })))
-+            }
-+            if !message.text.isEmpty, (modsGesture == .repeatText || UserDefaults.standard.bool(forKey: "ChatMods.menu.repeat")), chatPresentationInterfaceState.interfaceState.editMessage == nil {
++            if !message.text.isEmpty, modsGesture == .repeatText, chatPresentationInterfaceState.interfaceState.editMessage == nil {
 +                actions.append(.action(ContextMenuActionItem(id: ChatModsMessageGestureAction.repeatText, text: "Повторить в черновике", icon: { theme in
 +                    generateTintedImage(image: UIImage(systemName: "arrow.clockwise"), color: theme.contextMenu.primaryColor)
 +                }, action: { controller, _ in
@@ -10313,7 +10983,7 @@ index 43adb0dd..06748657 100644
                              return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor)
                          }, action: { _, f in
                              if let diceEmoji = diceEmoji {
-@@ -1426,7 +1610,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1426,7 +1683,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                                          controllerInteraction.displayUndo(content)
                                      })
                                  }
@@ -10322,7 +10992,7 @@ index 43adb0dd..06748657 100644
                                      for media in message.effectiveMedia {
                                          if let image = media as? TelegramMediaImage, let largest = largestImageRepresentation(image.representations) {
                                              let _ = (context.engine.resources.data(resource: EngineMediaResource(largest.resource), incremental: true)
-@@ -1434,23 +1618,11 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1434,23 +1691,11 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                                              |> deliverOnMainQueue).startStandalone(next: { data in
                                                  if data.isComplete, let imageData = try? Data(contentsOf: URL(fileURLWithPath: data.path)) {
                                                      if let image = UIImage(data: imageData) {
@@ -10351,7 +11021,7 @@ index 43adb0dd..06748657 100644
                                                      } else {
                                                          copyTextWithEntities()
                                                      }
-@@ -1473,6 +1645,27 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1473,6 +1718,27 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      }
                  }
                  
@@ -10379,7 +11049,7 @@ index 43adb0dd..06748657 100644
                  var showTranslateIfTopical = false
                  if let peer = chatPresentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramChannel, !(peer.addressName ?? "").isEmpty {
                      showTranslateIfTopical = true
-@@ -1494,7 +1687,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1494,7 +1760,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      canTranslate = false
                  }
                  if canTranslate {
@@ -10388,7 +11058,7 @@ index 43adb0dd..06748657 100644
                          return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.actionSheet.primaryTextColor)
                      }, action: { _, f in
                          if let richTranslationPage {
-@@ -1551,7 +1744,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1551,7 +1817,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      break
                  }
              }
@@ -10397,7 +11067,7 @@ index 43adb0dd..06748657 100644
                  actions.append(.action(ContextMenuActionItem(text: isVideo ? chatPresentationInterfaceState.strings.Gallery_SaveVideo : chatPresentationInterfaceState.strings.Gallery_SaveImage, icon: { theme in
                      return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Save"), color: theme.actionSheet.primaryTextColor)
                  }, action: { _, f in
-@@ -1670,7 +1863,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1670,7 +1936,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          }
          
          if data.canEdit && !isPinnedMessages && !isMigrated {
@@ -10406,7 +11076,7 @@ index 43adb0dd..06748657 100644
                  return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Edit"), color: theme.actionSheet.primaryTextColor)
              }, action: { c, f in
                  if let _ = activeTodo {
-@@ -1991,7 +2184,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1991,7 +2257,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
  
          if data.messageActions.options.contains(.forward) {
              if !isCopyProtected {
@@ -10415,7 +11085,7 @@ index 43adb0dd..06748657 100644
                      return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.actionSheet.primaryTextColor)
                  }, action: { _, f in
                      interfaceInteraction.forwardMessages(selectAll || isImage ? messages : [message])
-@@ -2000,7 +2193,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -2000,7 +2266,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
              }
          }
          
@@ -10424,7 +11094,7 @@ index 43adb0dd..06748657 100644
              actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuReport, icon: { theme in
                  return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Report"), color: theme.actionSheet.primaryTextColor)
              }, action: { controller, f in
-@@ -2143,7 +2336,10 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -2143,7 +2409,10 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      iconName = "Chat/Context Menu/DeletePaid"
                  }
                  
@@ -10436,7 +11106,7 @@ index 43adb0dd..06748657 100644
                      return generateTintedImage(image: UIImage(bundleImageName: iconName), color: theme.actionSheet.destructiveActionTextColor)
                  }, action: { controller, f in
                      if isEditing {
-@@ -2425,7 +2621,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -2425,7 +2694,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                          f(.dismissWithoutContent)
                      })))
                  }
@@ -10445,7 +11115,7 @@ index 43adb0dd..06748657 100644
                      actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopy, icon: { theme in
                          return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor)
                      }, action: { _, f in
-@@ -4041,6 +4237,97 @@ private func stringForRemainingTime(_ duration: Int32, strings: PresentationStri
+@@ -4041,6 +4310,97 @@ private func stringForRemainingTime(_ duration: Int32, strings: PresentationStri
      return strings.Conversation_AutoremoveRemainingTime(durationString).string
  }
  
@@ -10707,10 +11377,10 @@ index 66e74ffe..e1c842fc 100644
          if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..f3ba685e
+index 00000000..2eb65c22
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
-@@ -0,0 +1,518 @@
+@@ -0,0 +1,624 @@
 +import Foundation
 +#if canImport(CoreGraphics)
 +import CoreGraphics
@@ -11227,6 +11897,112 @@ index 00000000..f3ba685e
 +        case .titlesAndIcons: return isRussian ? "Текст и значки" : "Text and Icons"
 +        case .icons: return isRussian ? "Только значки" : "Icons Only"
 +        }
++    }
++}
++
++// Only explicit, typed preferences can cross the file boundary. Never enumerate
++// the defaults domain, which also contains account and device-specific values.
++public struct ChatModsSettingsArchive {
++    public enum Section: String, CaseIterable {
++        case general, appearance, chats, camera, calculation
++
++        fileprivate var toggles: [String] {
++            switch self {
++            case .general:
++                return ["exactCounts", "seconds", "haptics", "zalgo", "upload", "relativePresence", "hidePhone", "archiveOnPull", "noUnarchive"]
++            case .appearance:
++                return ["centerTitle", "stickyAvatar", "chatThemes", "systemEmoji", "separateTitles", "md.progress", "md.sliders", "md.switches", "md.title", "md.tabs", "md.compose", "md.profile", "md.player"]
++                    + [2, 3, 6, 10, 11, 12, 14, 16, 17, 18, 19, 20, 21].map { "appearance.\($0)" }
++            case .chats:
++                return ["reply.colors", "reply.emoji", "reply.background", "recentStickers", "hideReactions.private", "hideReactions.groups", "hideReactions.channels", "wideFeed", "wideChannels", "ai.editor", "ai.summaries", "ai.instantView", "adminShortcuts", "nextChannel", "nextTopic", "pollCounts", "menu.copy", "menu.save", "menu.savedMessages", "menu.resend", "menu.clear", "menu.history", "menu.author", "menu.report", "groupMenu"]
++                    + [0, 1, 4, 5, 7, 8, 9, 13, 15, 22].map { "appearance.\($0)" }
++            case .camera:
++                return ["rememberCamera", "round60fps", "roundWide", "roundStabilization", "roundMirror", "zoomSlider", "staticZoom", "alwaysHD", "hideCameraTile", "videoQuality", "swipePiP", "volumeUnmute", "pause.video", "pause.voice", "pause.round"]
++            case .calculation:
++                return ["calc", "calc.math", "calc.money", "calc.units", "calc.time", "calc.groups"]
++            }
++        }
++
++        fileprivate var numbers: [String: ClosedRange<Int>] {
++            switch self {
++            case .general: return ["download": 0...2, "album": 0...1, "profileTab": 0...2, "peerId": 0...2, "translationProvider": 0...1]
++            case .appearance: return ["appearance.avatarRadius": 0...ChatModsAppearanceOption.defaultAvatarRadius, "appearance.sectionRadius": 0...ChatModsAppearanceOption.maxSectionRadius, "appearance.headerBlurStyle": 0...2, "appearance.chatListTitleMode": 0...4, "appearance.folderBadgeMode": 0...2, "appearance.sectionDividerStyle": 0...2, "appearance.folderTabStyle": 0...2, "glassOutline": 0...2, "iconStyle": 0...2]
++            case .chats: return ["stickerSize": ChatModsStickerLayout.sizeRange, "stickerTime": 0...2, "stickerShape": 0...2, "channelButton": 0...2]
++            case .camera: return ["camera": 0...2, "photoCamera": 0...1, "seek": 5...60]
++            case .calculation: return ["calc.angle": 0...1, "calc.currency": 0...7, "calc.system": 0...2]
++            }
++        }
++    }
++
++    private struct Contents: Codable {
++        let version: Int
++        let sections: [String]
++        var toggles: [String: Bool]
++        var numbers: [String: Int]
++    }
++    private let contents: Contents
++    public var sections: [Section] { contents.sections.compactMap(Section.init(rawValue:)) }
++    public static let maxBytes = 65536
++
++    public init(sections: Set<Section>, defaults: UserDefaults = .standard) {
++        let selected = Section.allCases.filter { sections.contains($0) }
++        var copy = Contents(version: 1, sections: selected.map { $0.rawValue }, toggles: [:], numbers: [:])
++        for section in selected {
++            for key in section.toggles {
++                copy.toggles[key] = defaults.object(forKey: "ChatMods." + key) as? Bool
++            }
++            for (key, range) in section.numbers {
++                if let value = defaults.object(forKey: "ChatMods." + key) as? Int, Self.valid(key, value, range) {
++                    copy.numbers[key] = value
++                }
++            }
++        }
++        self.contents = copy
++    }
++
++    private static func valid(_ key: String, _ value: Int, _ range: ClosedRange<Int>) -> Bool {
++        return range.contains(value) && (key != "seek" || [5, 10, 15, 20, 30, 60].contains(value))
++    }
++
++    public func data() throws -> Data {
++        let encoder = JSONEncoder()
++        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
++        return try encoder.encode(contents)
++    }
++
++    public init?(data: Data) {
++        guard data.count <= Self.maxBytes, let copy = try? JSONDecoder().decode(Contents.self, from: data),
++              copy.version == 1, !copy.sections.isEmpty, Set(copy.sections).count == copy.sections.count else { return nil }
++        let selected = copy.sections.compactMap(Section.init(rawValue:))
++        guard selected.count == copy.sections.count else { return nil }
++        let allowed = Set(selected.flatMap { $0.toggles })
++        guard copy.toggles.keys.allSatisfy({ allowed.contains($0) }) else { return nil }
++        for (key, value) in copy.numbers {
++            guard let range = selected.compactMap({ $0.numbers[key] }).first, Self.valid(key, value, range) else { return nil }
++        }
++        self.contents = copy
++    }
++
++    public func restore(_ selection: Set<Section>, defaults: UserDefaults = .standard) {
++        let targets = selection.intersection(sections)
++        Self.clear(targets, defaults: defaults)
++        for section in targets {
++            for key in section.toggles {
++                if let value = contents.toggles[key] { defaults.set(value, forKey: "ChatMods." + key) }
++            }
++            for key in section.numbers.keys {
++                if let value = contents.numbers[key] { defaults.set(value, forKey: "ChatMods." + key) }
++            }
++        }
++    }
++
++    public static func clear(_ selection: Set<Section>, defaults: UserDefaults = .standard) {
++        for section in selection {
++            for key in section.toggles + Array(section.numbers.keys) {
++                defaults.removeObject(forKey: "ChatMods." + key)
++            }
++        }
++        if selection.contains(.camera) { defaults.removeObject(forKey: "ChatMods.lastFront") }
 +    }
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsCalculation.swift b/submodules/TelegramUIPreferences/Sources/ChatModsCalculation.swift
