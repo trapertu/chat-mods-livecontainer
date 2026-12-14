@@ -2073,10 +2073,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..f767650a
+index 00000000..fd9b0943
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,1683 @@
+@@ -0,0 +1,1718 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import SpeechToTextSettingsScreen
@@ -2250,6 +2250,7 @@ index 00000000..f767650a
 +    let kind: Kind
 +    var value: Int { didSet { setNeedsDisplay() } }
 +    var hideTail = false
++    var messageRadius: CGFloat = 16
 +
 +    init(_ kind: Kind, _ value: Int, height: CGFloat) {
 +        self.kind = kind
@@ -2294,8 +2295,8 @@ index 00000000..f767650a
 +        if kind == .shape {
 +            let shape = CGRect(x: 8, y: 8, width: w - 16, height: h - 16)
 +            UIColor.systemGray4.setFill()
-+            let corners: UIRectCorner = value == 2 ? [.topLeft, .topRight, .bottomRight] : .allCorners
-+            let radius: CGFloat = value == 2 ? 17 : (value == 1 ? 6 : 0)
++            let corners = ChatModsStickerLayout.corners(shape: value, incoming: true, hasTail: !hideTail)
++            let radius = ChatModsStickerLayout.radius(shape: value, messageRadius: messageRadius)
 +            UIBezierPath(roundedRect: shape, byRoundingCorners: corners, cornerRadii: CGSize(width: radius, height: radius)).fill()
 +            return
 +        }
@@ -2332,7 +2333,7 @@ index 00000000..f767650a
 +            write("C", 23, h - 43, 17, .white, true)
 +            if showStatus { online(40, h - 24) }
 +            let width = min(w - 70, 298)
-+            fill(58, 12, width, h - 24, 16, card)
++            fill(58, 12, width, h - 24, messageRadius, card)
 +            if !hideTail { fill(54, h - 23, 21, 11, 3, card) }
 +            write("Chat Mods", 69, 19, 13, .systemPurple, true)
 +            write(width > 255 ? "Я могу есть стекло, оно мне не вредит." : "Привет! Как дела?", 69, 37, 13, .label)
@@ -2340,16 +2341,21 @@ index 00000000..f767650a
 +            write(stamp, 69, 56, 11, .secondaryLabel)
 +            return
 +        }
-+        let side = min(w * 0.48, 36 + CGFloat(value) * 5)
++        let side = ChatModsStickerLayout.side(width: min(w, 230), maximum: h - 97, setting: value)
 +        let x = w - side - 12
-+        let shape = number("stickerShape", 0)
-+        fill(x, 12, side, side, shape == 1 ? 9 : (shape == 2 ? 22 : 0), UIColor.white.withAlphaComponent(0.46))
++        let shape = number("stickerShape", 1)
++        let corners = ChatModsStickerLayout.corners(shape: shape, incoming: false, hasTail: !hideTail)
++        let radius = ChatModsStickerLayout.radius(shape: shape, messageRadius: messageRadius)
++        UIColor.white.withAlphaComponent(0.46).setFill()
++        UIBezierPath(roundedRect: CGRect(x: x, y: 12, width: side, height: side), byRoundingCorners: corners, cornerRadii: CGSize(width: radius, height: radius)).fill()
 +        write("🐈‍⬛", x + side * 0.06, 12 + side * 0.09, side * 0.72, .label)
 +        let timing = number("stickerTime", 0)
 +        if timing != 2 {
-+            let left = timing == 1 ? x - 61 : w - 71
-+            fill(left, side - 8, 57, 17, 8, UIColor.black.withAlphaComponent(0.35))
-+            write("09:50 ✓", left + 6, side - 6, 11, .white)
++            let seconds = flag("seconds")
++            let width: CGFloat = seconds ? 73 : 57
++            let left = timing == 1 && x >= width + 8 ? x - width - 4 : w - width - 14
++            fill(left, side - 8, width, 17, 8, UIColor.black.withAlphaComponent(0.35))
++            write(seconds ? "09:50:12 ✓" : "09:50 ✓", left + 6, side - 6, 11, .white)
 +        }
 +        let y = h - 83
 +        fill(10, y, 175, 72, 15, card)
@@ -2811,9 +2817,16 @@ index 00000000..f767650a
 +        ], "Если жест отключён, свайп влево не будет убирать чаты из архива.")
 +    }
 +
++    private func configureBubble(_ preview: ModsPreview) {
++        let corners = context.sharedContext.currentPresentationData.with { $0 }.chatBubbleCorners
++        preview.messageRadius = corners.mainRadius
++        preview.hideTail = tails || !corners.hasTails
++    }
++
 +    private func slider(_ title: String, _ key: String, _ range: ClosedRange<Int>, _ value: Int, _ left: String, _ right: String) -> UIView {
 +        let box = stack(.vertical, 9)
 +        inset(box, 16)
++        let reset = key == "stickerSize" ? UIButton(type: .system) : nil
 +        let badge = label("", 13, modsBlue, .semibold)
 +        if key != "sections" && key != "download" {
 +            let head = stack(.horizontal, 8)
@@ -2824,6 +2837,13 @@ index 00000000..f767650a
 +            badge.setContentHuggingPriority(.required, for: .horizontal)
 +            head.addArrangedSubview(badge)
 +            head.addArrangedSubview(UIView())
++            if let reset {
++                reset.setImage(UIImage(systemName: "arrow.counterclockwise"), for: .normal)
++                reset.accessibilityLabel = "Сбросить размер стикеров"
++                reset.widthAnchor.constraint(equalToConstant: 44).isActive = true
++                reset.heightAnchor.constraint(equalToConstant: 36).isActive = true
++                head.addArrangedSubview(reset)
++            }
 +            box.addArrangedSubview(head)
 +        }
 +        let legend = stack(.horizontal)
@@ -2856,11 +2876,17 @@ index 00000000..f767650a
 +        if key == "avatar" {
 +            preview = ModsPreview(.avatar, value, height: 82)
 +        } else if key == "stickerSize" {
-+            preview = ModsPreview(.sticker, value, height: 232)
++            let sticker = ModsPreview(.sticker, value, height: 260)
++            configureBubble(sticker)
++            preview = sticker
 +        } else {
 +            preview = nil
 +        }
-+        if let preview { box.addArrangedSubview(preview) }
++        if let preview, key != "stickerSize" { box.addArrangedSubview(preview) }
++        reset?.addAction(UIAction { [weak bar] _ in
++            bar?.setValue(Float(ChatModsStickerLayout.defaultSize), animated: true)
++            bar?.sendActions(for: .valueChanged)
++        }, for: .touchUpInside)
 +        let refresh: (Int) -> Void = { [weak bar] n in
 +            let titles = ["Откл.", "Быстро", "Ультра"]
 +            low.textColor = n == range.lowerBound ? modsBlue : .secondaryLabel
@@ -2874,6 +2900,8 @@ index 00000000..f767650a
 +            } else {
 +                badge.text = key == "avatar" && n == 30 ? "  КРУГ  " : "  \(n)  "
 +            }
++            reset?.alpha = n == ChatModsStickerLayout.defaultSize ? 0 : 1
++            reset?.isEnabled = n != ChatModsStickerLayout.defaultSize
 +            preview?.value = n
 +        }
 +        refresh(value)
@@ -2891,6 +2919,12 @@ index 00000000..f767650a
 +            }
 +        }, for: .valueChanged)
 +        bar.addAction(UIAction { [weak self] _ in self?.rebuild() }, for: [.touchUpInside, .touchUpOutside, .touchCancel])
++        if key == "stickerSize", let preview {
++            let container = stack()
++            container.addArrangedSubview(box)
++            container.addArrangedSubview(preview)
++            return container
++        }
 +        return box
 +    }
 +
@@ -2906,6 +2940,7 @@ index 00000000..f767650a
 +            b.layer.borderColor = modsBlue.cgColor
 +            let compose = names.count == 2
 +            let preview = ModsPreview(compose ? .compose : .shape, index, height: compose ? 70 : 64)
++            if !compose { configureBubble(preview) }
 +            fit(preview, to: b)
 +            b.accessibilityLabel = title
 +            if index == selected { b.accessibilityTraits.insert(.selected) }
@@ -3043,11 +3078,11 @@ index 00000000..f767650a
 +    }
 +
 +    private func chats() {
-+        var stickers = [slider("Размер стикеров", "stickerSize", 4...20, number("stickerSize", 12), "Маленький", "Большой"),
++        var stickers = [slider("Размер стикеров", "stickerSize", ChatModsStickerLayout.sizeRange, number("stickerSize", ChatModsStickerLayout.defaultSize), "Маленький", "Большой"),
 +                        picker("Время на стикерах", "stickerTime", ["По умолчанию", "Сбоку", "Скрыть"])]
 +        stickers += group("Ответы", [("Цвета", "reply.colors", true), ("Эмодзи", "reply.emoji", true), ("Фон", "reply.background", true)])
 +        section("", stickers)
-+        section("Форма стикеров", [shapes(["По умолчанию", "Закруглённая", "Сообщение"], number("stickerShape", 0)) { save("stickerShape", $0) }])
++        section("Форма стикеров", [shapes(["По умолчанию", "Закруглённая", "Сообщение"], number("stickerShape", 1)) { save("stickerShape", $0) }])
 +        section("", [link(.calculator, "plus.forwardslash.minus", "Калькулятор, валюты, единицы и часовые пояса"),
 +                     row("Настройки чатов", icon: "bubble.left", note: "Оформление, обои и другие настройки Telegram") { $0.show(themeSettingsController(context: $0.context)) }])
 +        section("Стикеры и эмодзи", [pref("Расширенные недавние стикеры", "recentStickers", note: "Хранить до 1 000 записей локально")] + group("Скрыть реакции", [("Каналы", "hideReactions.channels", false), ("Группы", "hideReactions.groups", false), ("Личные чаты", "hideReactions.private", false)]), "Настройка применяется при открытии чата.")
@@ -3094,7 +3129,7 @@ index 00000000..f767650a
 +        ]
 +        section("Чаты", chatRows)
 +        let preview = ModsPreview(.bubble, 0, height: 88)
-+        preview.hideTail = tails
++        configureBubble(preview)
 +        var messages = [preview as UIView, toggle("Убрать хвост у сообщений", tails) { screen, value in
 +            let _ = updatePresentationThemeSettingsInteractively(accountManager: screen.context.sharedContext.accountManager, { current in
 +                var current = current
@@ -3509,9 +3544,9 @@ index 00000000..f767650a
 +        preview.lineBreakMode = .byTruncatingTail
 +        preview.clipsToBounds = true
 +        preview.layer.cornerRadius = 16
++        sample.addArrangedSubview(preview)
 +        preview.heightAnchor.constraint(equalToConstant: 32).isActive = true
 +        preview.widthAnchor.constraint(lessThanOrEqualTo: sample.widthAnchor, constant: -36).isActive = true
-+        sample.addArrangedSubview(preview)
 +        widgetPreview = preview
 +        updateWidgetPreview()
 +        section("Предпросмотр", [sample])
@@ -5197,7 +5232,7 @@ index 22010ec1..0d40e113 100644
          "//submodules/AccountContext",
          "//submodules/MediaResources",
 diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageAnimatedStickerItemNode/Sources/ChatMessageAnimatedStickerItemNode.swift b/submodules/TelegramUI/Components/Chat/ChatMessageAnimatedStickerItemNode/Sources/ChatMessageAnimatedStickerItemNode.swift
-index 6b2da6e4..b74da8e0 100644
+index 6b2da6e4..bed20c5a 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatMessageAnimatedStickerItemNode/Sources/ChatMessageAnimatedStickerItemNode.swift
 +++ b/submodules/TelegramUI/Components/Chat/ChatMessageAnimatedStickerItemNode/Sources/ChatMessageAnimatedStickerItemNode.swift
 @@ -7,6 +7,7 @@ import SwiftSignalKit
@@ -5242,30 +5277,57 @@ index 6b2da6e4..b74da8e0 100644
              if let _ = telegramDice {
                  imageSize = displaySize
              } else if let telegramFile = telegramFile {
-+                let setting = UserDefaults.standard.object(forKey: "ChatMods.stickerSize") as? Int ?? 12
-+                let side = min(params.width * 0.62, displaySize.width * CGFloat(max(4, min(20, setting))) / 12)
++                let setting = UserDefaults.standard.object(forKey: "ChatMods.stickerSize") as? Int ?? ChatModsStickerLayout.defaultSize
++                let side = ChatModsStickerLayout.side(width: params.width - params.leftInset - params.rightInset, maximum: displaySize.width * 20 / 12, setting: setting)
 +                let displaySize = CGSize(width: side, height: side)
                  if let dimensions = telegramFile.dimensions {
                      imageSize = dimensions.cgSize.aspectFitted(displaySize)
                  } else if let thumbnailSize = telegramFile.previewRepresentations.first?.dimensions {
-@@ -1857,11 +1862,25 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
+@@ -1592,6 +1597,7 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
+                 
+                 replyBackgroundFrame = CGRect(origin: CGPoint(x: replyInfoFrame.minX - 4.0, y: headersOffset + replyInfoFrame.minY - viaBotSize.height - 2.0), size: CGSize(width: max(replyInfoFrame.size.width, viaBotSize.width) + 8.0, height: replyInfoFrame.size.height + viaBotSize.height + 5.0))
+             }
++            let modsReplyFrame = replyBackgroundFrame
+             let _ = replyBackgroundFrame
+             
+             /*if let replyBackgroundFrameValue = replyBackgroundFrame {
+@@ -1835,6 +1841,9 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
+                     imageApply()
+                     strongSelf.enableSynchronousImageApply = false
+                                         
++
++                    let dateAndStatusFrame = CGRect(origin: CGPoint(x: max(displayLeftInset, updatedImageFrame.maxX - dateAndStatusSize.width - 4.0), y: updatedImageFrame.maxY - dateAndStatusSize.height - 4.0 + imageBottomPadding), size: dateAndStatusSize)
++                    var modsShareFrame: CGRect?
+                     if let updatedShareButtonNode = updatedShareButtonNode {
+                         if updatedShareButtonNode !== strongSelf.shareButtonNode {
+                             if let shareButtonNode = strongSelf.shareButtonNode {
+@@ -1850,18 +1859,31 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
+                             }
+                         }
+                         let buttonSize = updatedShareButtonNode.update(presentationData: item.presentationData, controllerInteraction: item.controllerInteraction, chatLocation: item.chatLocation, subject: item.associatedData.subject, message: EngineMessage(item.message), accountPeerId: item.context.account.peerId)
+-                        animation.animator.updateFrame(layer: updatedShareButtonNode.layer, frame: CGRect(origin: CGPoint(x: !incoming ? updatedImageFrame.minX - buttonSize.width - 6.0 : updatedImageFrame.maxX + 8.0, y: updatedImageFrame.maxY - buttonSize.height - 4.0 + imageBottomPadding), size: buttonSize), completion: nil)
++                        let shareButtonFrame = CGRect(origin: CGPoint(x: !incoming ? updatedImageFrame.minX - buttonSize.width - 6.0 : updatedImageFrame.maxX + 8.0, y: updatedImageFrame.maxY - buttonSize.height - 4.0 + imageBottomPadding), size: buttonSize)
++                        modsShareFrame = shareButtonFrame
++                        animation.animator.updateFrame(layer: updatedShareButtonNode.layer, frame: shareButtonFrame, completion: nil)
+                     } else if let shareButtonNode = strongSelf.shareButtonNode {
+                         shareButtonNode.removeFromSupernode()
+                         strongSelf.shareButtonNode = nil
                      }
-                     
-                     let dateAndStatusFrame = CGRect(origin: CGPoint(x: max(displayLeftInset, updatedImageFrame.maxX - dateAndStatusSize.width - 4.0), y: updatedImageFrame.maxY - dateAndStatusSize.height - 4.0 + imageBottomPadding), size: dateAndStatusSize)
+-                    
+-                    let dateAndStatusFrame = CGRect(origin: CGPoint(x: max(displayLeftInset, updatedImageFrame.maxX - dateAndStatusSize.width - 4.0), y: updatedImageFrame.maxY - dateAndStatusSize.height - 4.0 + imageBottomPadding), size: dateAndStatusSize)
 -                    animation.animator.updateFrame(layer: strongSelf.dateAndStatusNode.layer, frame: dateAndStatusFrame, completion: nil)
-+                    let style = isEmoji ? 0 : UserDefaults.standard.integer(forKey: "ChatMods.stickerShape")
-+                    let radius: CGFloat = style == 1 ? 9 : (style == 2 ? 22 : 0)
-+                    strongSelf.imageNode.layer.cornerRadius = radius
-+                    strongSelf.imageNode.layer.masksToBounds = style != 0
-+                    strongSelf.animationNode?.layer.cornerRadius = radius
-+                    strongSelf.animationNode?.layer.masksToBounds = style != 0
-+                    let time = isEmoji ? 0 : UserDefaults.standard.integer(forKey: "ChatMods.stickerTime")
++                    let isStickerMedia = !isEmoji && telegramFile != nil && telegramDice == nil
++                    let shape = isStickerMedia ? (UserDefaults.standard.object(forKey: "ChatMods.stickerShape") as? Int ?? 1) : 0
++                    let corners = item.presentationData.chatBubbleCorners
++                    let hasTail = corners.hasTails && !corners.hideBubbleTails && !mergedBottom.merged
++                    ChatModsStickerLayout.clip(strongSelf.imageNode.layer, size: updatedContentFrame.size, padding: imageInset, shape: shape, messageRadius: corners.mainRadius, incoming: incoming, hasTail: hasTail)
++                    if let animationNode = strongSelf.animationNode {
++                        ChatModsStickerLayout.clip(animationNode.layer, size: animationNodeFrame.size, padding: 0, shape: shape, messageRadius: corners.mainRadius, incoming: incoming, hasTail: hasTail)
++                    }
++                    let time = isStickerMedia ? UserDefaults.standard.integer(forKey: "ChatMods.stickerTime") : 0
 +                    var statusFrame = dateAndStatusFrame
 +                    if time == 1 {
-+                        let x = incoming ? updatedImageFrame.maxX + 4 : updatedImageFrame.minX - statusFrame.width - 4
-+                        if x >= params.leftInset && x + statusFrame.width <= params.width - params.rightInset {
-+                            statusFrame.origin.x = x
-+                        }
++                        statusFrame = ChatModsStickerLayout.statusFrame(original: dateAndStatusFrame, image: updatedImageFrame, incoming: incoming, left: params.leftInset, right: params.width - params.rightInset, share: modsShareFrame, reply: modsReplyFrame)
 +                    }
 +                    animation.animator.updateFrame(layer: strongSelf.dateAndStatusNode.layer, frame: statusFrame, completion: nil)
                      dateAndStatusApply(animation)
@@ -5276,7 +5338,7 @@ index 6b2da6e4..b74da8e0 100644
                          strongSelf.hidesStatusWithoutBubbles = true
                          strongSelf.dateAndStatusNode.isHidden = true
                      } else if strongSelf.hidesStatusWithoutBubbles {
-@@ -2208,6 +2227,9 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
+@@ -2208,6 +2230,9 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                      case let .optionalAction(f):
                          f()
                      case let .openContextMenu(openContextMenu):
@@ -5286,7 +5348,7 @@ index 6b2da6e4..b74da8e0 100644
                          if canAddMessageReactions(message: EngineMessage(item.message)) {
                              item.controllerInteraction.updateMessageReaction(item.message, .default, false, nil)
                          } else {
-@@ -2217,6 +2239,9 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
+@@ -2217,6 +2242,9 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                  } else if case .tap = gesture {
                      item.controllerInteraction.clickThroughMessage(self.view, location)
                  } else if case .doubleTap = gesture {
@@ -5296,7 +5358,7 @@ index 6b2da6e4..b74da8e0 100644
                      if canAddMessageReactions(message: EngineMessage(item.message)) {
                          item.controllerInteraction.updateMessageReaction(item.message, .default, false, nil)
                      }
-@@ -2851,7 +2876,7 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
+@@ -2851,7 +2879,7 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                  }
              
                  if let item = self.item, self.swipeToReplyNode == nil {
@@ -5305,7 +5367,7 @@ index 6b2da6e4..b74da8e0 100644
                      self.swipeToReplyNode = swipeToReplyNode
                      self.insertSubnode(swipeToReplyNode, at: 0)
                  }
-@@ -2879,6 +2904,10 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
+@@ -2879,6 +2907,10 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                      }
                      
                      let progress = abs(translation.x) / swipeOffset
@@ -5316,7 +5378,7 @@ index 6b2da6e4..b74da8e0 100644
                      swipeToReplyNode.updateProgress(progress)
                      
                      if progress > 1.0 - .ulpOfOne && !self.playedSwipeToReplyHaptic {
-@@ -2900,12 +2929,14 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
+@@ -2900,12 +2932,14 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
              
                  if case .ended = recognizer.state, gestureRecognized {
                      if let item = self.item {
@@ -5914,7 +5976,7 @@ index 9498ab74..27d24ced 100644
          "//submodules/AccountContext",
          "//submodules/StickerResources",
 diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageStickerItemNode/Sources/ChatMessageStickerItemNode.swift b/submodules/TelegramUI/Components/Chat/ChatMessageStickerItemNode/Sources/ChatMessageStickerItemNode.swift
-index 069165a2..6593f9bb 100644
+index 069165a2..d8c549fd 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatMessageStickerItemNode/Sources/ChatMessageStickerItemNode.swift
 +++ b/submodules/TelegramUI/Components/Chat/ChatMessageStickerItemNode/Sources/ChatMessageStickerItemNode.swift
 @@ -5,6 +5,7 @@ import Display
@@ -5950,8 +6012,8 @@ index 069165a2..6593f9bb 100644
              let incoming = item.content.effectivelyIncoming(item.context.account.peerId, associatedData: item.associatedData)
              var imageSize: CGSize = CGSize(width: 100.0, height: 100.0)
              if let telegramFile = telegramFile {
-+                let setting = UserDefaults.standard.object(forKey: "ChatMods.stickerSize") as? Int ?? 12
-+                let side = min(params.width * 0.62, displaySize.width * CGFloat(max(4, min(20, setting))) / 12)
++                let setting = UserDefaults.standard.object(forKey: "ChatMods.stickerSize") as? Int ?? ChatModsStickerLayout.defaultSize
++                let side = ChatModsStickerLayout.side(width: params.width - params.leftInset - params.rightInset, maximum: displaySize.width * 20 / 12, setting: setting)
 +                let displaySize = CGSize(width: side, height: side)
                  if let dimensions = telegramFile.dimensions {
                      imageSize = dimensions.cgSize.aspectFitted(displaySize)
@@ -5965,33 +6027,70 @@ index 069165a2..6593f9bb 100644
                  needsShareButton = false
              }
              if let subject = item.associatedData.subject, case .messageOptions = subject {
-@@ -1218,11 +1223,23 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
+@@ -1083,6 +1088,7 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
+                 
+                 replyBackgroundFrame = CGRect(origin: CGPoint(x: replyInfoFrame.minX - 4.0, y: headersOffset + replyInfoFrame.minY - viaBotSize.height - 2.0), size: CGSize(width: max(replyInfoFrame.size.width, viaBotSize.width) + 8.0, height: replyInfoFrame.size.height + viaBotSize.height + 5.0))
+             }
++            let modsReplyFrame = replyBackgroundFrame
+             
+             if let replyBackgroundFrameValue = replyBackgroundFrame {
+                 if replyBackgroundFrameValue.insetBy(dx: -2.0, dy: -2.0).intersects(baseShareButtonFrame) {
+@@ -1218,18 +1224,7 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
                      strongSelf.contextSourceNode.contentRect = strongSelf.imageNode.frame
                      strongSelf.containerNode.targetNodeForActivationProgressContentRect = strongSelf.contextSourceNode.contentRect
                      
 -                    animation.animator.updateFrame(layer: strongSelf.dateAndStatusNode.layer, frame: dateAndStatusFrame, completion: nil)
-+                    let style = isEmoji ? 0 : UserDefaults.standard.integer(forKey: "ChatMods.stickerShape")
-+                    let radius: CGFloat = style == 1 ? 9 : (style == 2 ? 22 : 0)
-+                    strongSelf.imageNode.layer.cornerRadius = radius
-+                    strongSelf.imageNode.layer.masksToBounds = style != 0
-+                    let time = isEmoji ? 0 : UserDefaults.standard.integer(forKey: "ChatMods.stickerTime")
+-                    dateAndStatusApply(animation)
+-                    if case .customChatContents = item.associatedData.subject {
+-                        strongSelf.dateAndStatusNode.isHidden = true
+-                    } else if hidesStatusForBubbleless {
+-                        strongSelf.hidesStatusWithoutBubbles = true
+-                        strongSelf.dateAndStatusNode.isHidden = true
+-                    } else if strongSelf.hidesStatusWithoutBubbles {
+-                        strongSelf.hidesStatusWithoutBubbles = false
+-                        strongSelf.dateAndStatusNode.isHidden = false
+-                    }
+-                    
++                    var modsShareFrame: CGRect?
+                     if let updatedShareButtonNode = updatedShareButtonNode {
+                         if updatedShareButtonNode !== strongSelf.shareButtonNode {
+                             if let shareButtonNode = strongSelf.shareButtonNode {
+@@ -1246,11 +1241,34 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
+                         }
+                         let buttonSize = updatedShareButtonNode.update(presentationData: item.presentationData, controllerInteraction: item.controllerInteraction, chatLocation: item.chatLocation, subject: item.associatedData.subject, message: EngineMessage(item.message), accountPeerId: item.context.account.peerId)
+                         let shareButtonFrame = CGRect(origin: CGPoint(x: baseShareButtonFrame.minX, y: baseShareButtonFrame.maxY - buttonSize.height), size: buttonSize)
++                        modsShareFrame = shareButtonFrame
+                         transition.updateFrame(node: updatedShareButtonNode, frame: shareButtonFrame)
+                     } else if let shareButtonNode = strongSelf.shareButtonNode {
+                         shareButtonNode.removeFromSupernode()
+                         strongSelf.shareButtonNode = nil
+                     }
++                    let isStickerMedia = !isEmoji && telegramFile != nil
++                    let shape = isStickerMedia ? (UserDefaults.standard.object(forKey: "ChatMods.stickerShape") as? Int ?? 1) : 0
++                    let corners = item.presentationData.chatBubbleCorners
++                    let hasTail = corners.hasTails && !corners.hideBubbleTails && !mergedBottom.merged
++                    ChatModsStickerLayout.clip(strongSelf.imageNode.layer, size: updatedImageFrame.size, padding: innerImageInset, shape: shape, messageRadius: corners.mainRadius, incoming: incoming, hasTail: hasTail)
++                    let time = isStickerMedia ? UserDefaults.standard.integer(forKey: "ChatMods.stickerTime") : 0
 +                    var statusFrame = dateAndStatusFrame
 +                    if time == 1 {
-+                        let x = incoming ? updatedImageFrame.maxX + 4 : updatedImageFrame.minX - statusFrame.width - 4
-+                        if x >= params.leftInset && x + statusFrame.width <= params.width - params.rightInset {
-+                            statusFrame.origin.x = x
-+                        }
++                        statusFrame = ChatModsStickerLayout.statusFrame(original: dateAndStatusFrame, image: updatedImageFrame, incoming: incoming, left: params.leftInset, right: params.width - params.rightInset, share: modsShareFrame, reply: modsReplyFrame)
 +                    }
 +                    animation.animator.updateFrame(layer: strongSelf.dateAndStatusNode.layer, frame: statusFrame, completion: nil)
-                     dateAndStatusApply(animation)
-                     if case .customChatContents = item.associatedData.subject {
-                         strongSelf.dateAndStatusNode.isHidden = true
--                    } else if hidesStatusForBubbleless {
++                    dateAndStatusApply(animation)
++                    if case .customChatContents = item.associatedData.subject {
++                        strongSelf.dateAndStatusNode.isHidden = true
 +                    } else if hidesStatusForBubbleless || time == 2 {
-                         strongSelf.hidesStatusWithoutBubbles = true
-                         strongSelf.dateAndStatusNode.isHidden = true
-                     } else if strongSelf.hidesStatusWithoutBubbles {
-@@ -1626,6 +1643,9 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
++                        strongSelf.hidesStatusWithoutBubbles = true
++                        strongSelf.dateAndStatusNode.isHidden = true
++                    } else if strongSelf.hidesStatusWithoutBubbles {
++                        strongSelf.hidesStatusWithoutBubbles = false
++                        strongSelf.dateAndStatusNode.isHidden = false
++                    }
++
+                     
+                     if needsReplyBackground {
+                         if strongSelf.replyBackgroundContent == nil, let backgroundContent = item.controllerInteraction.presentationContext.backgroundNode?.makeBubbleBackground(for: .free) {
+@@ -1626,6 +1644,9 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
                      case let .optionalAction(f):
                          f()
                      case let .openContextMenu(openContextMenu):
@@ -6001,7 +6100,7 @@ index 069165a2..6593f9bb 100644
                          if canAddMessageReactions(message: EngineMessage(item.message)) {
                              item.controllerInteraction.updateMessageReaction(openContextMenu.tapMessage, .default, false, nil)
                          } else {
-@@ -1634,6 +1654,8 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
+@@ -1634,6 +1655,8 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
                      }
                  } else if case .tap = gesture {
                      self.item?.controllerInteraction.clickThroughMessage(self.view, location)
@@ -6010,7 +6109,7 @@ index 069165a2..6593f9bb 100644
                  }
              }
          default:
-@@ -1821,7 +1843,7 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
+@@ -1821,7 +1844,7 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
                  }
              
                  if let item = self.item, self.swipeToReplyNode == nil {
@@ -6019,7 +6118,7 @@ index 069165a2..6593f9bb 100644
                      self.swipeToReplyNode = swipeToReplyNode
                      self.insertSubnode(swipeToReplyNode, at: 0)
                  }
-@@ -1849,6 +1871,10 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
+@@ -1849,6 +1872,10 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
                      }
                      
                      let progress = abs(translation.x) / swipeOffset
@@ -6030,7 +6129,7 @@ index 069165a2..6593f9bb 100644
                      swipeToReplyNode.updateProgress(progress)
                      
                      if progress > 1.0 - .ulpOfOne && !self.playedSwipeToReplyHaptic {
-@@ -1868,12 +1894,14 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
+@@ -1868,12 +1895,14 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
                  }
                  if case .ended = recognizer.state, gestureRecognized {
                      if let item = self.item {
@@ -9922,11 +10021,79 @@ index 66e74ffe..e1c842fc 100644
          if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..cbbe1540
+index 00000000..0e4d2184
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
-@@ -0,0 +1,418 @@
+@@ -0,0 +1,486 @@
 +import Foundation
++
++// Same scale and shape for the preview, static stickers and animation frames.
++// The phone and tablet curves follow exteraGram's ChatMessageCell.
++public enum ChatModsStickerLayout {
++    public static let defaultSize = 12
++    public static let sizeRange = 4...20
++
++    public static func side(width: CGFloat, maximum: CGFloat, setting: Int) -> CGFloat {
++        let n = CGFloat(min(sizeRange.upperBound, max(sizeRange.lowerBound, setting)))
++        let scale = width >= 600 ? 0.4 + (n - 14) / 40 : 0.5 + (n - 14) / 30
++        return max(1, min(maximum, floor(width * scale)))
++    }
++
++    public static func radius(shape: Int, messageRadius: CGFloat) -> CGFloat {
++        switch shape {
++        case 1: return 6
++        case 2: return max(0, messageRadius)
++        default: return 0
++        }
++    }
++
++    public static func statusFrame(original: CGRect, image: CGRect, incoming: Bool, left: CGFloat, right: CGFloat, share: CGRect?, reply: CGRect?) -> CGRect {
++        var candidate = original
++        candidate.origin.x = incoming ? image.maxX + 4 : image.minX - original.width - 4
++        if let share, candidate.intersects(share.insetBy(dx: -3, dy: -3)) {
++            candidate.origin.x = incoming ? share.maxX + 4 : share.minX - original.width - 4
++        }
++        guard candidate.minX >= left, candidate.maxX <= right else { return original }
++        if let reply, candidate.intersects(reply.insetBy(dx: -3, dy: -3)) { return original }
++        return candidate
++    }
++}
++
++#if os(iOS)
++import UIKit
++
++private final class ChatModsStickerMask: CAShapeLayer {}
++
++extension ChatModsStickerLayout {
++    public static func corners(shape: Int, incoming: Bool, hasTail: Bool) -> UIRectCorner {
++        var corners = UIRectCorner.allCorners
++        if shape == 2 && hasTail {
++            corners.remove(incoming ? .bottomLeft : .bottomRight)
++        }
++        return corners
++    }
++
++    public static func clip(_ layer: CALayer, size: CGSize, padding: CGFloat, shape: Int, messageRadius: CGFloat, incoming: Bool, hasTail: Bool) {
++        let radius = self.radius(shape: shape, messageRadius: messageRadius)
++        let bounds = CGRect(origin: .zero, size: size)
++        let image = bounds.insetBy(dx: padding, dy: padding)
++        guard radius > 0, image.width > 0, image.height > 0 else {
++            if layer.mask is ChatModsStickerMask { layer.mask = nil }
++            return
++        }
++        guard layer.mask == nil || layer.mask is ChatModsStickerMask else { return }
++        let mask = (layer.mask as? ChatModsStickerMask) ?? ChatModsStickerMask()
++        let corners = self.corners(shape: shape, incoming: incoming, hasTail: hasTail)
++        let r = min(radius, min(image.width, image.height) / 2)
++        CATransaction.begin()
++        CATransaction.setDisableActions(true)
++        mask.frame = bounds
++        mask.path = UIBezierPath(roundedRect: image, byRoundingCorners: corners, cornerRadii: CGSize(width: r, height: r)).cgPath
++        if layer.mask !== mask { layer.mask = mask }
++        CATransaction.commit()
++    }
++}
++#endif
 +
 +public enum ChatModsAppearanceOption: Int32, CaseIterable {
 +    case hideGreetingSticker = 0

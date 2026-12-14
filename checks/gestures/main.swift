@@ -38,3 +38,26 @@ precondition(loop.update(count: 3, progress: 1.1, y: 8) == 0)
 precondition(loop.update(count: 1, progress: 1.1, y: 120) == 0)
 precondition(loop.update(count: 0, progress: 1.1, y: 200) == 0)
 print("Message gesture configuration and cursor checks passed")
+
+typealias Sticker = ChatModsStickerLayout
+for width: CGFloat in [320, 390, 430, 768] {
+    let sizes = Sticker.sizeRange.map { Sticker.side(width: width, maximum: 310, setting: $0) }
+    precondition(sizes == sizes.sorted() && sizes.first! > 0 && sizes.last! <= 310)
+}
+precondition(Sticker.side(width: 390, maximum: 310, setting: 12) == 169)
+precondition(Sticker.side(width: 390, maximum: 310, setting: -1) == 65)
+precondition(Sticker.side(width: 390, maximum: 310, setting: 70) == 273)
+precondition(Sticker.radius(shape: 0, messageRadius: 16) == 0)
+precondition(Sticker.radius(shape: 1, messageRadius: 16) == 6)
+precondition(Sticker.radius(shape: 2, messageRadius: 13) == 13)
+let original = CGRect(x: 130, y: 120, width: 52, height: 18)
+let image = CGRect(x: 90, y: 0, width: 100, height: 150)
+let share = CGRect(x: 198, y: 108, width: 34, height: 34)
+func status(_ incoming: Bool, shareButton: CGRect? = nil, reply: CGRect? = nil, right: CGFloat = 320) -> CGRect {
+    Sticker.statusFrame(original: original, image: image, incoming: incoming, left: 8, right: right, share: shareButton, reply: reply)
+}
+precondition(status(true).minX == 194 && status(false).maxX == 86)
+precondition(status(true, shareButton: share).minX == 236)
+precondition(status(true, shareButton: share, right: 280) == original)
+precondition(status(true, reply: share) == original)
+print("Sticker sizing, shape and timestamp checks passed")
