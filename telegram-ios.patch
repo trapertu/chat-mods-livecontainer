@@ -1,5 +1,5 @@
 diff --git a/Telegram/BUILD b/Telegram/BUILD
-index 50927814..13788b13 100644
+index 50927814..4ab1e690 100644
 --- a/Telegram/BUILD
 +++ b/Telegram/BUILD
 @@ -105,6 +105,11 @@ config_setting(
@@ -14,12 +14,56 @@ index 50927814..13788b13 100644
  bool_flag(
      name = "embedWatchApp",
      build_setting_default = False,
-@@ -643,10 +648,19 @@ plist_fragment(
+@@ -328,7 +333,43 @@ filegroup(
+     ]),
+ )
+ 
++filegroup(
++    name = "ExteraPrimary",
++    srcs = glob(["Telegram-iOS/Extera.xcassets/**/*"]),
++)
++
+ alternate_icon_folders = [
++    "ExteraWinter",
++    "ExteraMonet",
++    "ExteraOrbit",
++    "ExteraEditor",
++    "ExteraMole",
++    "ExteraEchpochmak",
++    "ExteraAvatar",
++    "ExteraCandy",
++    "ExteraGuitar",
++    "ExteraSus",
++    "ExteraFrog",
++    "ExteraHamster",
++    "ExteraSponge",
++    "ExteraInvincible",
++    "ExteraFlappy",
++    "ExteraNyanCat",
++    "ExteraIceAge",
++    "ExteraFish",
++    "ExteraPsychosis",
++    "ExteraXp",
++    "ExteraNasa",
++    "ExteraCyberpunk",
++    "ExteraSpace",
++    "ExteraJellyfish",
++    "ExteraHuman",
++    "ExteraSunset",
++    "ExteraAmethyst",
++    "ExteraAurora",
++    "ExteraOsu",
++    "ExteraGoogle",
++    "ExteraGoogle26",
+     "BlackIcon",
+     "BlackClassicIcon",
+     "BlackFilledIcon",
+@@ -643,10 +684,19 @@ plist_fragment(
      template =
      """
      <key>CFBundleDisplayName</key>
 -    <string>Telegram</string>
-+    <string>Chat Mods</string>
++    <string>exteraGram</string>
      """
  )
  
@@ -35,46 +79,61 @@ index 50927814..13788b13 100644
  plist_fragment(
      name = "MtProtoKitInfoPlist",
      extension = "plist",
-@@ -1803,7 +1817,7 @@ plist_fragment(
+@@ -1803,11 +1853,11 @@ plist_fragment(
      <key>CFBundleDevelopmentRegion</key>
      <string>en</string>
      <key>CFBundleDisplayName</key>
 -    <string>Telegram</string>
-+    <string>Chat Mods</string>
++    <string>exteraGram</string>
      <key>CFBundleIdentifier</key>
      <string>{telegram_bundle_id}</string>
      <key>CFBundleName</key>
-@@ -2048,7 +2062,10 @@ ios_application(
+-    <string>Telegram</string>
++    <string>exteraGram</string>
+     <key>CFBundlePackageType</key>
+     <string>APPL</string>
+     <key>CFBundleSignature</key>
+@@ -2048,14 +2098,18 @@ ios_application(
          ":VersionInfoPlist",
          ":RequiredDeviceCapabilitiesPlist",
          ":UrlTypesInfoPlist",
 -    ],
+-    app_icons = [ ":{}_icon".format(name) for name in composer_icon_folders ],
 +    ] + select({
 +        ":chatModsLocalAppData": [":ChatModsLocalAppDataInfoPlist"],
 +        "//conditions:default": [],
 +    }),
-     app_icons = [ ":{}_icon".format(name) for name in composer_icon_folders ],
++    app_icons = [":ExteraPrimary"],
      alternate_icons = [
          ":{}".format(name) for name in alternate_icon_folders
+     ],
+     resources = [
+         ":LaunchScreen",
+-        #":DefaultAppIcon",
++        "Telegram-iOS/ExteraPreview.png",
++        "Telegram-iOS/ExteraIcons.json",
+     ] + ([":WidgetRuntimeExtension_ExtensionPoint"] if telegram_has_widget_runtime_extension else []),
+     frameworks = [
+         ":MtProtoKitFramework",
 diff --git a/Telegram/Telegram-iOS/ar.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/ar.lproj/InfoPlist.strings
-index 174276a9..3c6f6cdd 100644
+index 174276a9..fdce5f6a 100644
 --- a/Telegram/Telegram-iOS/ar.lproj/InfoPlist.strings
 +++ b/Telegram/Telegram-iOS/ar.lproj/InfoPlist.strings
 @@ -1,5 +1,5 @@
  /* Localized versions of Info.plist keys */
 -"CFBundleDisplayName" = "تيليجرام";
-+"CFBundleDisplayName" = "Chat Mods";
++"CFBundleDisplayName" = "exteraGram";
  "NSContactsUsageDescription" = "سيقوم تيليجرام برفع جهات الاتصال الخاصة بك باستمرار إلى خوادم التخزين السحابية ذات التشفير العالي لتتمكن من التواصل مع أصدقائك من خلال جميع أجهزتك.";
  "NSLocationWhenInUseUsageDescription" = "عندما ترغب في مشاركة مكانك مع أصدقائك، تيليجرام يحتاج لصلاحيات لعرض الخريطة لهم.";
  "NSLocationAlwaysAndWhenInUseUsageDescription" = "عندما تختار أن تشارك مكانك بشكل حي مع أصدقائك في المحادثة، يحتاج تيليجرام إلى الوصول لموقعك في الخلفية حتى بعد إغلاق تيليجرام خلال فترة المشاركة.";
 diff --git a/Telegram/Telegram-iOS/ko.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/ko.lproj/InfoPlist.strings
-index b692e0af..a848b4a2 100644
+index b692e0af..1d22bf49 100644
 --- a/Telegram/Telegram-iOS/ko.lproj/InfoPlist.strings
 +++ b/Telegram/Telegram-iOS/ko.lproj/InfoPlist.strings
 @@ -1,5 +1,5 @@
  /* Localized versions of Info.plist keys */
 -"CFBundleDisplayName" = "텔레그램";
-+"CFBundleDisplayName" = "Chat Mods";
++"CFBundleDisplayName" = "exteraGram";
  "NSContactsUsageDescription" = "Telegram will continuously upload your contacts to its heavily encrypted cloud servers to let you connect with your friends across all your devices.";
  "NSLocationWhenInUseUsageDescription" = "친구에게 회원님의 위치를 전송할 경우 위치를 지도에 표시하기 위해 텔레그램이 위치 정보에 접근할 수 있어야 합니다.";
  "NSLocationAlwaysUsageDescription" = "친구에게 회원님의 위치를 전송할 경우 위치를 지도에 표시하기 위해 텔레그램이 위치 정보에 접근할 수 있어야 합니다. 애플워치에 위치 전송을 위해서도 필요합니다.";
@@ -2073,10 +2132,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..fd9b0943
+index 00000000..8e6d6326
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,1718 @@
+@@ -0,0 +1,1814 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import SpeechToTextSettingsScreen
@@ -2176,7 +2235,7 @@ index 00000000..fd9b0943
 +}
 +
 +private enum ModsPage: String {
-+    case home = "Chat Mods"
++    case home = "exteraGram"
 +    case general = "Основные"
 +    case appearance = "Внешний вид"
 +    case chats = "Чаты"
@@ -2189,6 +2248,7 @@ index 00000000..fd9b0943
 +    case pills = "Pill Stack"
 +    case widget = "Редактор виджета"
 +    case icons = "Наборы иконок"
++    case launcher = "Иконка приложения"
 +}
 +
 +private let modsBlue = UIColor(red: 0.13, green: 0.61, blue: 0.95, alpha: 1)
@@ -2335,7 +2395,7 @@ index 00000000..fd9b0943
 +            let width = min(w - 70, 298)
 +            fill(58, 12, width, h - 24, messageRadius, card)
 +            if !hideTail { fill(54, h - 23, 21, 11, 3, card) }
-+            write("Chat Mods", 69, 19, 13, .systemPurple, true)
++            write("exteraGram", 69, 19, 13, .systemPurple, true)
 +            write(width > 255 ? "Я могу есть стекло, оно мне не вредит." : "Привет! Как дела?", 69, 37, 13, .label)
 +            let stamp = (edited ? "✎" : "изменено") + (flag("seconds") ? "  09:50:12" : "  09:50")
 +            write(stamp, 69, 56, 11, .secondaryLabel)
@@ -2362,7 +2422,7 @@ index 00000000..fd9b0943
 +        let accent = flag("reply.colors", true) ? UIColor.systemPurple : modsBlue
 +        if flag("reply.background", true) { fill(19, y + 7, 157, 36, 6, accent.withAlphaComponent(0.10)) }
 +        fill(19, y + 7, 3, 36, 1, accent)
-+        write("Chat Mods", 29, y + 9, 12, accent, true)
++        write("exteraGram", 29, y + 9, 12, accent, true)
 +        write(flag("reply.emoji", true) ? "🐈‍⬛ Стикер" : "Стикер", 29, y + 24, 12, .secondaryLabel)
 +        write("Ого, какой милый!", 20, y + 48, 13, .label)
 +        write("09:51", 150, y + 51, 10, .secondaryLabel)
@@ -2715,6 +2775,7 @@ index 00000000..fd9b0943
 +        case .pills: pills()
 +        case .widget: widgetSettings()
 +        case .icons: iconPacks()
++        case .launcher: launcherIcons()
 +        case .navigation:
 +            section("Нижняя панель", [option("Скрыть подписи вкладок", .hideTabBarLabels), option("Отключить свайп по вкладкам", .disableTabSwipe)])
 +        case .other:
@@ -2723,24 +2784,118 @@ index 00000000..fd9b0943
 +        }
 +    }
 +
++    private func launcherImage(_ icon: ExteraLauncherIcon?, side: CGFloat) -> UIImageView {
++        let view = UIImageView(image: icon?.image ?? UIImage(systemName: "paperplane.fill"))
++        view.contentMode = .scaleAspectFit
++        view.backgroundColor = .systemRed
++        view.tintColor = .white
++        view.clipsToBounds = true
++        view.layer.cornerRadius = side * 0.225
++        view.widthAnchor.constraint(equalToConstant: side).isActive = true
++        view.heightAnchor.constraint(equalToConstant: side).isActive = true
++        return view
++    }
++
++    private func launcherRow() -> UIView {
++        let current = ExteraLauncherIcon.current
++        return row("Иконка приложения", icon: "paintpalette", note: current?.title ?? "Основная", accessory: launcherImage(current, side: 34)) {
++            $0.show(ModsScreen($0.context, .launcher))
++        }
++    }
++
++    private func shareLauncherIcon(_ icon: ExteraLauncherIcon) {
++        guard let presenter = widgetPresenter, let data = icon.image?.pngData() else { return }
++        let url = FileManager.default.temporaryDirectory.appendingPathComponent(icon.name + "-" + UUID().uuidString + ".png")
++        do {
++            try data.write(to: url, options: .atomic)
++        } catch {
++            choose("Не удалось сохранить иконку.", [])
++            return
++        }
++        let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
++        share.popoverPresentationController?.sourceView = heading
++        share.popoverPresentationController?.sourceRect = heading.bounds
++        share.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: url) }
++        presenter.present(share, animated: true)
++    }
++
++    private func launcherIcons() {
++        let icons = ExteraLauncherIcon.catalog
++        guard let current = ExteraLauncherIcon.current else {
++            section("", [row("Каталог иконок недоступен")])
++            return
++        }
++        let hero = stack(.vertical, 7)
++        hero.alignment = .center
++        inset(hero, 16)
++        hero.addArrangedSubview(launcherImage(current, side: 90))
++        hero.addArrangedSubview(label(current.title, 19, .label, .semibold))
++        hero.addArrangedSubview(label("@" + current.author, 14, .secondaryLabel))
++        let bindings = context.sharedContext.applicationBindings
++        let target: String? = current.isDefault ? nil : current.name
++        let applied = bindings.getAlternateIconName() == target
++        section("", [hero, row(applied ? "Выбрана в iOS" : "Применить в iOS", icon: applied ? "checkmark.circle.fill" : "app") { screen in
++            guard !applied else { return }
++            bindings.requestSetAlternateIconName(target, { [weak screen] success in
++                DispatchQueue.main.async {
++                    guard let screen else { return }
++                    screen.rebuild()
++                    if !success {
++                        screen.choose("iOS не применила иконку. В меню выбор сохранён. Для ярлыка можно сохранить PNG.", [])
++                    }
++                }
++            })
++        }, row("Поделиться иконкой PNG", icon: "square.and.arrow.up") { $0.shareLauncherIcon(current) }],
++        "Нажмите на иконку ниже, чтобы сменить её в меню. В LiveContainer значок установленного приложения может остаться прежним.")
++        let grid = stack(.vertical, 15)
++        inset(grid, 16, 8)
++        for start in stride(from: 0, to: icons.count, by: 3) {
++            let line = stack(.horizontal, 4)
++            line.distribution = .fillEqually
++            for index in start..<(start + 3) {
++                guard icons.indices.contains(index) else { line.addArrangedSubview(UIView()); continue }
++                let icon = icons[index]
++                let selected = current.name == icon.name
++                let tile = stack(.vertical, 5)
++                tile.alignment = .center
++                tile.isUserInteractionEnabled = false
++                let image = launcherImage(icon, side: 62)
++                image.layer.borderWidth = selected ? 3 : 0
++                image.layer.borderColor = modsBlue.cgColor
++                tile.addArrangedSubview(image)
++                let title = label(icon.title, 13, selected ? modsBlue : .label, selected ? .semibold : .regular)
++                title.numberOfLines = 1
++                title.adjustsFontSizeToFitWidth = true
++                tile.addArrangedSubview(title)
++                let button = UIButton(type: .custom)
++                button.accessibilityLabel = icon.title + ", " + icon.author
++                if selected { button.accessibilityTraits.insert(.selected) }
++                fit(tile, to: button)
++                button.addAction(UIAction { [weak self] _ in
++                    UserDefaults.standard.set(icon.name, forKey: "ChatMods.launcherIcon")
++                    self?.rebuild()
++                    if let self { self.scroll.setContentOffset(CGPoint(x: 0, y: -self.scroll.contentInset.top), animated: true) }
++                }, for: .touchUpInside)
++                line.addArrangedSubview(button)
++            }
++            grid.addArrangedSubview(line)
++        }
++        section("Иконки exteraGram", [grid], "Monet использует фиксированную палитру. Зимняя иконка доступна круглый год.")
++    }
++
 +    private func home() {
 +        let hero = stack(.vertical, 6)
 +        hero.alignment = .center
 +        inset(hero, 20)
-+        let logo = UIImageView(image: UIImage(systemName: "paperplane.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 34)))
-+        logo.contentMode = .center
-+        logo.backgroundColor = .systemRed
-+        logo.tintColor = .white
-+        logo.layer.cornerRadius = 17
-+        logo.widthAnchor.constraint(equalToConstant: 76).isActive = true
-+        logo.heightAnchor.constraint(equalToConstant: 76).isActive = true
++        let logo = launcherImage(ExteraLauncherIcon.current, side: 76)
 +        hero.addArrangedSubview(logo)
 +        hero.setCustomSpacing(16, after: logo)
-+        hero.addArrangedSubview(label("Chat Mods", 20, .label, .semibold))
++        hero.addArrangedSubview(label("exteraGram", 20, .label, .semibold))
 +        let info = Bundle.main.infoDictionary
 +        let version = info?["CFBundleShortVersionString"] as? String ?? ""
 +        let build = info?["CFBundleVersion"] as? String ?? ""
 +        hero.addArrangedSubview(label("\(version) (\(build))", 15, .secondaryLabel))
++        hero.addArrangedSubview(label("Неофициальный порт для iOS", 13, .secondaryLabel))
 +        content.addArrangedSubview(hero)
 +        section("Категории", [
 +            link(.general, "square.grid.2x2"), link(.appearance, "paintpalette"), link(.chats, "bubble.left"),
@@ -2789,7 +2944,7 @@ index 00000000..fd9b0943
 +            row("Уведомления и звуки", icon: "bell", note: "Настройки Telegram для этого аккаунта") { screen in
 +                screen.show(notificationsAndSoundsController(context: screen.context, exceptionsList: nil))
 +            }
-+        ], "LiveContainer не получает удалённые push-уведомления для Chat Mods. Для фоновых уведомлений используйте официальный Telegram с тем же аккаунтом.")
++        ], "LiveContainer не получает удалённые push-уведомления для exteraGram. Для фоновых уведомлений используйте официальный Telegram с тем же аккаунтом.")
 +        section("Ускорение загрузки", [
 +            slider("Ускорение загрузки", "download", 0...2, number("download", 0), "Откл.", "Ультра"),
 +            pref("Ускорение отправки", "upload")
@@ -2966,7 +3121,7 @@ index 00000000..fd9b0943
 +        for name in ["square.grid.2x2", "paintpalette", "bubble.left", "puzzlepiece.extension", "star"] {
 +            menuPreview.addArrangedSubview(symbol(name))
 +        }
-+        section("Меню Chat Mods", [menuPreview, picker("Набор", "iconStyle", ["Контурные", "Заливка", "Цветные"])])
++        section("Меню exteraGram", [menuPreview, picker("Набор", "iconStyle", ["Контурные", "Заливка", "Цветные"])])
 +        let options = ["Telegram", "Контурные", "Заливка", "Скруглённые"]
 +        let current = min(3, max(0, number("tabIcons", 0)))
 +        var rows: [UIView] = []
@@ -3037,8 +3192,8 @@ index 00000000..fd9b0943
 +        section("Папки с чатами", [tabs, menu("Заголовки папок", .folderTabs), menu("Счётчик уведомлений", .folderCounters), option("Скрыть вкладку «Все чаты»", .hideAllChatsFolderTab)])
 +        section("", [
 +            link(.navigation, "rectangle.portrait.and.arrow.right", "Настройки нижней панели"),
-+            row("Иконка приложения", icon: "paintpalette", note: "Оформление Telegram") { $0.show(themeSettingsController(context: $0.context)) },
-+            link(.icons, "square.grid.2x2", "Меню Chat Mods и нижняя панель"),
++            launcherRow(),
++            link(.icons, "square.grid.2x2", "Меню exteraGram и нижняя панель"),
 +            link(.pills, "magnifyingglass", "Интерактивные виджеты в поле поиска")
 +        ])
 +        var styles = [shapes(["◉  Круглая", "▣  Квадратная"], snapshot.enabled.contains(.squareChatListCompose) ? 1 : 0) { ChatModsAppearanceOption.squareChatListCompose.setEnabled($0 == 1) }]
@@ -3062,7 +3217,7 @@ index 00000000..fd9b0943
 +        ])
 +        styles.append(pref("«Липкая» анимация аватарок", "stickyAvatar", true, note: "При прокрутке профиля аватар сливается с верхней частью экрана"))
 +        styles.append(pref("Различные темы в чатах", "chatThemes", true))
-+        section("Внешний вид", styles, "Слайдеры и переключатели меняются в Chat Mods. Для обновления остальных элементов откройте нужный экран заново.")
++        section("Внешний вид", styles, "Слайдеры и переключатели меняются в exteraGram. Для обновления остальных элементов откройте нужный экран заново.")
 +        section("Секции", [slider("Закругление секций", "sections", 0...ChatModsAppearanceOption.maxSectionRadius, Int(radius), "Откл.", "Макс."), pref("Отделить заголовки", "separateTitles", true), menu("Тип разделителей", .sectionDividers)])
 +        section("Настройки размытия", [
 +            menu("Размытие заголовка", .headerBlur),
@@ -4155,6 +4310,19 @@ index 00000000..413ce7f0
 +    }
 +    return controller
 +}
+diff --git a/submodules/SettingsUI/Sources/Themes/ThemeSettingsAppIconItem.swift b/submodules/SettingsUI/Sources/Themes/ThemeSettingsAppIconItem.swift
+index c7d79fbf..ef7b236f 100644
+--- a/submodules/SettingsUI/Sources/Themes/ThemeSettingsAppIconItem.swift
++++ b/submodules/SettingsUI/Sources/Themes/ThemeSettingsAppIconItem.swift
+@@ -414,7 +414,7 @@ class ThemeSettingsAppIconItemNode: ListViewItemNode, ItemListItemNode {
+                                 case "PremiumTurbo":
+                                     name = item.strings.Appearance_AppIconTurbo
+                                 default:
+-                                    name = icon.name
++                                    name = ExteraLauncherIcon.catalog.first(where: { $0.name == icon.name })?.title ?? icon.name
+                             }
+                         
+                             imageNode.setup(theme: item.theme, icon: image, title: NSAttributedString(string: name, font: selected ? selectedTextFont : textFont, textColor: selected  ? item.theme.list.itemAccentColor : item.theme.list.itemPrimaryTextColor, paragraphAlignment: .center), locked: !item.isPremium && icon.isPremium, color: item.theme.list.itemPrimaryTextColor, bordered: bordered, selected: selected, action: {
 diff --git a/submodules/TabBarUI/BUILD b/submodules/TabBarUI/BUILD
 index 950db811..5f36e449 100644
 --- a/submodules/TabBarUI/BUILD
@@ -4733,10 +4901,40 @@ index 702bf96d..4b0e8bd5 100644
          let remainder = (count % (1000 * 1000)) / (1000 * 100)
          if remainder != 0 && showDecimalPart {
 diff --git a/submodules/TelegramPresentationData/Sources/PresentationData.swift b/submodules/TelegramPresentationData/Sources/PresentationData.swift
-index 48fb69ed..17164480 100644
+index 48fb69ed..7a1dfca0 100644
 --- a/submodules/TelegramPresentationData/Sources/PresentationData.swift
 +++ b/submodules/TelegramPresentationData/Sources/PresentationData.swift
-@@ -69,24 +69,26 @@ public struct PresentationChatBubbleCorners: Equatable, Hashable {
+@@ -40,6 +40,29 @@ public struct PresentationDateTimeFormat: Equatable {
+     }
+ }
+ 
++public struct ExteraLauncherIcon: Decodable {
++    public let name: String
++    public let title: String
++    public let author: String
++    public var isDefault: Bool { name == "ExteraPreview" }
++    public static let catalog: [ExteraLauncherIcon] = {
++        guard let url = Bundle.main.url(forResource: "ExteraIcons", withExtension: "json"),
++              let data = try? Data(contentsOf: url),
++              let icons = try? JSONDecoder().decode([ExteraLauncherIcon].self, from: data),
++              icons.first?.isDefault == true else { return [] }
++        return icons
++    }()
++
++    public var image: UIImage? {
++        UIImage(named: name, in: Bundle.main, compatibleWith: nil)
++    }
++
++    public static var current: ExteraLauncherIcon? {
++        let saved = UserDefaults.standard.string(forKey: "ChatMods.launcherIcon")
++        return catalog.first { $0.name == saved } ?? catalog.first
++    }
++}
++
+ public struct PresentationAppIcon: Equatable {
+     public let name: String
+     public let imageName: String
+@@ -69,24 +92,26 @@ public struct PresentationChatBubbleCorners: Equatable, Hashable {
      public var auxiliaryRadius: CGFloat
      public var mergeBubbleCorners: Bool
      public var hasTails: Bool
@@ -5036,14 +5234,24 @@ index fac4f1a8..83c9321d 100644
      
      public static func uploadToneIcon(_ theme: PresentationTheme) -> UIImage? {
 diff --git a/submodules/TelegramPresentationData/Sources/Resources/PresentationResourcesSettings.swift b/submodules/TelegramPresentationData/Sources/Resources/PresentationResourcesSettings.swift
-index fb94ff06..025269ea 100644
+index fb94ff06..2756cd2b 100644
 --- a/submodules/TelegramPresentationData/Sources/Resources/PresentationResourcesSettings.swift
 +++ b/submodules/TelegramPresentationData/Sources/Resources/PresentationResourcesSettings.swift
-@@ -128,6 +128,8 @@ public struct PresentationResourcesSettings {
+@@ -128,6 +128,18 @@ public struct PresentationResourcesSettings {
      public static let security = renderSettingsIcon(name: "Item List/Icons/Privacy", backgroundColors: [colorGray])
      public static let dataAndStorage = renderSettingsIcon(name: "Item List/Icons/Data", backgroundColors: [colorGreen])
      public static let appearance = renderSettingsIcon(name: "Item List/Icons/Appearance", backgroundColors: [colorLightBlue])
-+    public static let chatMods = renderSettingsIcon(name: "Item List/Icons/Brush", backgroundColors: [colorViolet])
++    public static var chatMods: UIImage? {
++        guard let image = ExteraLauncherIcon.current?.image else {
++            return renderSettingsIcon(name: "Item List/Icons/Brush", backgroundColors: [colorViolet])
++        }
++        let size = CGSize(width: 30, height: 30)
++        return UIGraphicsImageRenderer(size: size).image { _ in
++            let rect = CGRect(origin: .zero, size: size)
++            UIBezierPath(roundedRect: rect, cornerRadius: 7).addClip()
++            image.draw(in: rect)
++        }
++    }
 +    public static let chatModsAyu = renderSettingsIcon(name: "Item List/Icons/Data", backgroundColors: [colorPurple])
      public static let language = renderSettingsIcon(name: "Item List/Icons/Language", backgroundColors: [colorPurple])
      public static let powerSaving = renderSettingsIcon(name: "Item List/Icons/PowerSaving", backgroundColors: [colorOrange])
@@ -7872,7 +8080,7 @@ index fc2a50f5..35483d22 100644
              push(LocalizationListController(context: self.context))
          case .premium:
 diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
-index db6637da..9ed19e1c 100644
+index db6637da..6b2eb2e5 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
 +++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
 @@ -17,6 +17,7 @@ import NewsFeedSupport
@@ -7887,7 +8095,7 @@ index db6637da..9ed19e1c 100644
      items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 3, text: presentationData.strings.Settings_Appearance, icon: PresentationResourcesSettings.appearance, action: {
          interaction.openSettings(.appearance)
      }))
-+    items[.mods]!.append(PeerInfoScreenDisclosureItem(id: 7, text: presentationData.strings.baseLanguageCode == "ru" ? "Настройки Chat Mods" : "Chat Mods", icon: PresentationResourcesSettings.chatMods, action: {
++    items[.mods]!.append(PeerInfoScreenDisclosureItem(id: 7, text: presentationData.strings.baseLanguageCode == "ru" ? "Настройки exteraGram" : "exteraGram", icon: PresentationResourcesSettings.chatMods, action: {
 +        interaction.openSettings(.chatMods)
 +    }))
 +    items[.mods]!.append(PeerInfoScreenDisclosureItem(id: 8, text: "Ayu", icon: PresentationResourcesSettings.chatModsAyu, action: {
@@ -8095,7 +8303,7 @@ index c1d9806f..b30a9ec3 100644
                  guard let self else {
                      return
 diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsRowViews.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsRowViews.swift
-index d1f97fdc..25373335 100644
+index d1f97fdc..cf0e068b 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsRowViews.swift
 +++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsRowViews.swift
 @@ -215,6 +215,10 @@ enum SettingsRowBuilder {
@@ -8103,7 +8311,7 @@ index d1f97fdc..25373335 100644
                  case .appearance:
                      cardRows.append(disclosure("appearance", icon: PresentationResourcesSettings.appearance, title: strings.Settings_Appearance, destination: .appearance))
 +                case .chatMods:
-+                    cardRows.append(disclosure("chatMods", icon: PresentationResourcesSettings.chatMods, title: presentationData.strings.baseLanguageCode == "ru" ? "Настройки Chat Mods" : "Chat Mods", destination: .chatMods))
++                    cardRows.append(disclosure("chatMods", icon: PresentationResourcesSettings.chatMods, title: presentationData.strings.baseLanguageCode == "ru" ? "Настройки exteraGram" : "exteraGram", destination: .chatMods))
 +                case .chatModsAyu:
 +                    cardRows.append(disclosure("chatModsAyu", icon: PresentationResourcesSettings.chatModsAyu, title: "Ayu", destination: .chatModsAyu))
                  case let .powerSaving(isOn):
@@ -8480,7 +8688,7 @@ index d4effd3c..9471fed2 100644
              environment: {},
              containerSize: size
 diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
-index 6444271d..743d593e 100644
+index 6444271d..bf44979a 100644
 --- a/submodules/TelegramUI/Sources/AppDelegate.swift
 +++ b/submodules/TelegramUI/Sources/AppDelegate.swift
 @@ -298,6 +298,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
@@ -8572,7 +8780,31 @@ index 6444271d..743d593e 100644
              var parsedUrl = URL(string: url)
              if let parsed = parsedUrl {
                  if parsed.scheme == nil || parsed.scheme!.isEmpty {
-@@ -1127,7 +1151,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -995,8 +1019,11 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+             self.window?.rootViewController?.dismiss(animated: true, completion: nil)
+         }, getAvailableAlternateIcons: {
+             if #available(iOS 10.3, *) {
+-                var icons = [
+-                    PresentationAppIcon(name: "BlueIcon", imageName: "BlueIcon", isDefault: buildConfig.isAppStoreBuild),
++                var icons = ExteraLauncherIcon.catalog.map {
++                    PresentationAppIcon(name: $0.name, imageName: $0.name, isDefault: $0.isDefault)
++                }
++                icons += [
++                    PresentationAppIcon(name: "BlueIcon", imageName: "BlueIcon"),
+                     PresentationAppIcon(name: "New2", imageName: "New2"),
+                     PresentationAppIcon(name: "New1", imageName: "New1"),
+                     PresentationAppIcon(name: "BlackIcon", imageName: "BlackIcon"),
+@@ -1028,6 +1055,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+                 if let error = error {
+                    Logger.shared.log("App \(self.episodeId)", "failed to set alternate icon with error \(error.localizedDescription)")
+                 }
++                if error == nil {
++                    UserDefaults.standard.set(name, forKey: "ChatMods.launcherIcon")
++                }
+                 completion(error == nil)
+             })
+         }, forceOrientation: { orientation in
+@@ -1127,7 +1157,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
          |> mapToSignal { [self] accountManager, initialPresentationDataAndSettings -> Signal<(SharedApplicationContext, LoggingSettings), NoError> in
              self.mainWindow?.hostView.containerView.backgroundColor =  initialPresentationDataAndSettings.presentationData.theme.chatList.backgroundColor
              
@@ -10021,7 +10253,7 @@ index 66e74ffe..e1c842fc 100644
          if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..0e4d2184
+index 00000000..273116e2
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 @@ -0,0 +1,486 @@
@@ -10388,7 +10620,7 @@ index 00000000..0e4d2184
 +        case .standard:
 +            return isRussian ? "По умолчанию" : "Default"
 +        case .appName:
-+            return "Chat Mods"
++            return "exteraGram"
 +        case .username:
 +            return isRussian ? "Юзернейм" : "Username"
 +        case .accountName:
@@ -10404,7 +10636,7 @@ index 00000000..0e4d2184
 +        case .standard:
 +            return standard
 +        case .appName:
-+            return "Chat Mods"
++            return "exteraGram"
 +        case .username:
 +            value = username.flatMap { $0.isEmpty ? nil : "@" + $0 }
 +        case .accountName:

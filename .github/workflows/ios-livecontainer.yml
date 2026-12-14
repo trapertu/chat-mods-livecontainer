@@ -83,13 +83,13 @@ jobs:
           if [[ -n "$CHAT_MODS_BAZEL_CACHE_DIR" ]]; then
             printf '\n%s\n' 'build --experimental_disk_cache_gc_max_size=7G --experimental_disk_cache_gc_idle_delay=0s' >> Telegram-iOS/.bazelrc
           fi
-          bash scripts/build-ipa.sh Telegram-iOS "Chat-Mods-LiveContainer.ipa"
+          bash scripts/build-ipa.sh Telegram-iOS "exteraGram-LiveContainer.ipa"
 
       - name: Upload the iPhone IPA
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: Chat-Mods-LiveContainer
-          path: Chat-Mods-LiveContainer.ipa
+          name: exteraGram-LiveContainer
+          path: exteraGram-LiveContainer.ipa
           if-no-files-found: error
           compression-level: 0
 
@@ -137,17 +137,18 @@ jobs:
       - name: Download the IPA from the selected run
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: Chat-Mods-LiveContainer
+          pattern: "*-LiveContainer"
+          merge-multiple: true
           path: original
           github-token: ${{ github.token }}
           run-id: ${{ inputs.repack_run }}
 
       - name: Compress and verify the IPA
-        run: python3 scripts/compress-ipa.py original/Chat-Mods-LiveContainer.ipa Chat-Mods-LiveContainer.ipa
+        run: python3 scripts/compress-ipa.py original/*-LiveContainer.ipa exteraGram-LiveContainer.ipa
 
       - name: Upload the compressed IPA
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: Chat-Mods-LiveContainer.ipa
+          path: exteraGram-LiveContainer.ipa
           archive: false
           if-no-files-found: error

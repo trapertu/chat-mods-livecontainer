@@ -83,6 +83,25 @@ if [[ "$local_data" != true || -d "${extensions[0]}" ]]; then
     echo "Expected local app data and no bundled extensions in the IPA." >&2
     exit 1
 fi
+python3 - "$app" <<'PY'
+import json
+import plistlib
+import sys
+from pathlib import Path
+
+app = Path(sys.argv[1])
+info = plistlib.loads((app / "Info.plist").read_bytes())
+catalog = json.loads((app / "ExteraIcons.json").read_text(encoding="utf-8"))
+assert info["CFBundleDisplayName"] == "exteraGram" and (app / "ExteraPreview.png").is_file()
+for device in ("CFBundleIcons", "CFBundleIcons~ipad"):
+    group = info[device]
+    assert group["CFBundlePrimaryIcon"].get("CFBundleIconFiles"), device
+    for icon in catalog[1:]:
+        assert icon["name"] in group["CFBundleAlternateIcons"], icon["name"]
+        assert (app / (icon["name"] + "@3x.png")).is_file(), icon["name"]
+print("Verified exteraGram name and", len(catalog), "icons for iPhone and iPad")
+PY
+
 xcrun lipo -verify_arch arm64 "$app/$executable"
 xcrun vtool -show-build "$app/$executable" | tee "$temp_dir/build-version.txt"
 grep -Eq '^[[:space:]]*platform[[:space:]]+IOS[[:space:]]*$' "$temp_dir/build-version.txt"

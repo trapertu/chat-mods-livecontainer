@@ -23,6 +23,7 @@ git -C "$source_dir" fetch --no-tags --depth=1 origin "$revision"
 git -C "$source_dir" checkout --quiet --detach FETCH_HEAD
 git -C "$source_dir" apply --check "$port_dir/telegram-ios.patch"
 git -C "$source_dir" apply "$port_dir/telegram-ios.patch"
+cp -R "$port_dir/branding/." "$source_dir/Telegram/Telegram-iOS/"
 git -c core.longpaths=true -c core.autocrlf=false -C "$source_dir" submodule update --init --recursive --depth=1 --jobs=4
 git -C "$source_dir/build-system/bazel-rules/rules_apple" apply "$port_dir/rules-apple.patch"
 
