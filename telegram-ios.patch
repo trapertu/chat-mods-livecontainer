@@ -2376,10 +2376,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..48237a62
+index 00000000..c11fd13e
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2422 @@
+@@ -0,0 +1,2423 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -3074,7 +3074,8 @@ index 00000000..48237a62
 +                pref("Искать текст в сети", "player.lyrics", note: "Добавить кнопку текста слева под шкалой трека."),
 +                pref("LRCLIB", "player.LRCLIB", true),
 +                pref("LrcMux", "player.LrcMux", true),
-+                pref("Прокручивать за музыкой", "player.follow", true)
++                pref("Прокручивать за музыкой", "player.follow", true),
++                picker("Подсветка строки", "player.progress", ["Целиком", "По горизонтали", "По вертикали"], 1)
 +            ], "При нажатии на кнопку текста выбранным сервисам передаются название, исполнитель и длительность. Сначала проверяется LRCLIB. Для перехода по треку нажмите на строку синхронизированного текста. После изменения настроек заново откройте плеер.")
 +        case .navigation:
 +            section("Лента каналов", [
@@ -11670,7 +11671,7 @@ index 14821932..da913f2e 100644
          
          self.historyBackgroundNode = ASDisplayNode()
 diff --git a/submodules/TelegramUI/Sources/OverlayAudioPlayerControlsNode.swift b/submodules/TelegramUI/Sources/OverlayAudioPlayerControlsNode.swift
-index 65615fd4..20e4d507 100644
+index 65615fd4..31b48948 100644
 --- a/submodules/TelegramUI/Sources/OverlayAudioPlayerControlsNode.swift
 +++ b/submodules/TelegramUI/Sources/OverlayAudioPlayerControlsNode.swift
 @@ -145,6 +145,128 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
@@ -11898,7 +11899,7 @@ index 65615fd4..20e4d507 100644
          
          let buttonSize = CGSize(width: 64.0, height: 64.0)
          let buttonsWidth = min(width - leftInset - rightInset - sideButtonsInset * 2.0, 320.0)
-@@ -1404,3 +1552,152 @@ private final class HeaderContextReferenceContentSource: ContextReferenceContent
+@@ -1404,3 +1552,218 @@ private final class HeaderContextReferenceContentSource: ContextReferenceContent
          return ContextControllerReferenceViewInfo(referenceView: self.sourceNode.view, contentAreaInScreenSpace: mainWindowScreenBounds)
      }
  }
@@ -11906,7 +11907,67 @@ index 65615fd4..20e4d507 100644
 +
 +// Opened only from the player, with a separate opt-in for each network source.
 +// The request contains track metadata only. Keep the result in memory for this sheet.
++private final class ChatModsLyricCell: UITableViewCell {
++    private let overlay = UILabel()
++    private let clip = CALayer()
++    private var fraction: CGFloat = 0
++    private var vertical = false
++
++    func updateFill(_ value: Double?, vertical: Bool) {
++        guard let value else {
++            self.overlay.isHidden = true
++            return
++        }
++        if self.overlay.superview == nil {
++            self.overlay.isUserInteractionEnabled = false
++            self.overlay.isAccessibilityElement = false
++            self.overlay.numberOfLines = 0
++            self.overlay.layer.mask = self.clip
++            self.clip.backgroundColor = UIColor.black.cgColor
++            self.contentView.addSubview(self.overlay)
++        }
++        self.overlay.isHidden = false
++        self.fraction = CGFloat(value)
++        self.vertical = vertical
++        self.setNeedsLayout()
++    }
++
++    override func layoutSubviews() {
++        super.layoutSubviews()
++        guard !self.overlay.isHidden, self.overlay.superview != nil, let label = self.textLabel else { return }
++        self.overlay.frame = label.convert(label.bounds, to: self.contentView)
++        self.overlay.text = label.text
++        self.overlay.font = label.font
++        self.overlay.textAlignment = label.textAlignment
++        self.overlay.lineBreakMode = label.lineBreakMode
++        self.overlay.textColor = self.tintColor
++        let bounds = self.overlay.bounds
++        var rect = self.overlay.textRect(forBounds: bounds, limitedToNumberOfLines: 0)
++        if self.vertical {
++            rect.size.height *= self.fraction
++        } else {
++            let width = rect.width * self.fraction
++            if label.effectiveUserInterfaceLayoutDirection == .rightToLeft { rect.origin.x += rect.width - width }
++            rect.size.width = width
++        }
++        CATransaction.begin()
++        CATransaction.setDisableActions(true)
++        self.clip.frame = rect
++        CATransaction.commit()
++    }
++}
++
 +private final class ChatModsLyricsSheet: UITableViewController {
++    private let progressMode = UIAccessibility.isReduceMotionEnabled ? 0 : (UserDefaults.standard.object(forKey: "ChatMods.player.progress") as? Int ?? 1)
++    private func fill(_ cell: ChatModsLyricCell, index: Int, position: Double?) {
++        guard self.progressMode > 0, index == self.active, let position else {
++            cell.updateFill(nil, vertical: false)
++            return
++        }
++        let value = ChatModsLyrics.progress(at: position, index: index, in: self.lines, duration: self.duration)
++        cell.updateFill(value, vertical: self.progressMode == 2)
++    }
++
 +    private let song: String
 +    private let artist: String
 +    private let duration: Double
@@ -12016,7 +12077,12 @@ index 65615fd4..20e4d507 100644
 +    private func refresh() {
 +        guard let position = self.position() else { self.clock?.invalidate(); self.closeSheet(); return }
 +        let index = ChatModsLyrics.activeIndex(at: position, in: self.lines)
-+        guard self.active != index else { return }
++        guard self.active != index else {
++            if self.progressMode > 0, let index, let cell = self.tableView.cellForRow(at: IndexPath(row: index, section: 0)) as? ChatModsLyricCell {
++                self.fill(cell, index: index, position: position)
++            }
++            return
++        }
 +        let previous = self.active
 +        self.active = index
 +        let paths = [previous, index].compactMap { $0 }.map { IndexPath(row: $0, section: 0) }
@@ -12033,12 +12099,13 @@ index 65615fd4..20e4d507 100644
 +    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { self.lines.count }
 +
 +    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-+        let cell = tableView.dequeueReusableCell(withIdentifier: "line") ?? UITableViewCell(style: .default, reuseIdentifier: "line")
++        let cell = (tableView.dequeueReusableCell(withIdentifier: "line") as? ChatModsLyricCell) ?? ChatModsLyricCell(style: .default, reuseIdentifier: "line")
 +        let line = self.lines[indexPath.row]
 +        cell.textLabel?.numberOfLines = 0
 +        cell.textLabel?.font = UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 22, weight: .semibold))
 +        cell.textLabel?.text = line.text
-+        cell.textLabel?.textColor = self.active == indexPath.row ? self.view.tintColor : (line.time == nil ? .label : .secondaryLabel)
++        cell.textLabel?.textColor = self.active == indexPath.row ? (self.progressMode == 0 ? self.view.tintColor : UIColor.label) : (line.time == nil ? .label : .secondaryLabel)
++        self.fill(cell, index: indexPath.row, position: self.active == indexPath.row ? self.position() : nil)
 +        cell.selectionStyle = line.time == nil ? .none : .default
 +        cell.accessibilityTraits = line.time == nil ? .staticText : .button
 +        return cell
@@ -12566,10 +12633,10 @@ index 66e74ffe..2b7f948b 100644
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..4fc949a0
+index 00000000..6c29f1ea
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
-@@ -0,0 +1,805 @@
+@@ -0,0 +1,812 @@
 +import Foundation
 +#if canImport(CoreGraphics)
 +import CoreGraphics
@@ -13115,7 +13182,7 @@ index 00000000..4fc949a0
 +        fileprivate var numbers: [String: ClosedRange<Int>] {
 +            switch self {
 +            case .general: return ["download": 0...2, "album": 0...1, "profileTab": 0...2, "peerId": 0...2, "translationProvider": 0...1]
-+            case .appearance: return ["appearance.avatarRadius": 0...ChatModsAppearanceOption.defaultAvatarRadius, "appearance.sectionRadius": 0...ChatModsAppearanceOption.maxSectionRadius, "appearance.headerBlurStyle": 0...2, "appearance.chatListTitleMode": 0...4, "appearance.folderBadgeMode": 0...2, "appearance.sectionDividerStyle": 0...2, "appearance.folderTabStyle": 0...2, "glassOutline": 0...2, "iconStyle": 0...2]
++            case .appearance: return ["player.progress": 0...2, "appearance.avatarRadius": 0...ChatModsAppearanceOption.defaultAvatarRadius, "appearance.sectionRadius": 0...ChatModsAppearanceOption.maxSectionRadius, "appearance.headerBlurStyle": 0...2, "appearance.chatListTitleMode": 0...4, "appearance.folderBadgeMode": 0...2, "appearance.sectionDividerStyle": 0...2, "appearance.folderTabStyle": 0...2, "glassOutline": 0...2, "iconStyle": 0...2]
 +            case .chats: return ["stickerSize": ChatModsStickerLayout.sizeRange, "stickerTime": 0...2, "stickerShape": 0...2, "channelButton": 0...2]
 +            case .camera: return ["camera": 0...2, "photoCamera": 0...1, "seek": 5...60, "roundFlashWarmth": 0...100, "roundFlashIntensity": 0...100]
 +            case .calculation: return ["calc.angle": 0...1, "calc.currency": 0...7, "calc.system": 0...2]
@@ -13288,6 +13355,13 @@ index 00000000..4fc949a0
 +        }
 +        if timed.isEmpty { return plain }
 +        return timed.map { Line(time: max(0, ($0.time ?? 0) - offset), text: $0.text) }.sorted { ($0.time ?? 0) < ($1.time ?? 0) }
++    }
++
++    public static func progress(at position: Double, index: Int, in lines: [Line], duration: Double) -> Double {
++        guard position.isFinite, lines.indices.contains(index), let start = lines[index].time, start.isFinite else { return 0 }
++        let end = index + 1 < lines.count ? (lines[index + 1].time ?? duration) : duration
++        guard end.isFinite, end > start else { return position < start ? 0 : 1 }
++        return max(0, min(1, (position - start) / (end - start)))
 +    }
 +
 +    public static func activeIndex(at position: Double, in lines: [Line]) -> Int? {
