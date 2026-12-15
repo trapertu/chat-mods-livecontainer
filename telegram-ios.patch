@@ -1412,8 +1412,368 @@ index dabc5a19..c75e4714 100644
          self.scrubberNode.layer.allowsGroupOpacity = true
          self.shimmerEffectNode = ShimmerEffectForegroundNode()
          
+diff --git a/submodules/GalleryUI/Sources/Items/ChatModsVideoSubtitles.swift b/submodules/GalleryUI/Sources/Items/ChatModsVideoSubtitles.swift
+new file mode 100644
+index 00000000..9c102938
+--- /dev/null
++++ b/submodules/GalleryUI/Sources/Items/ChatModsVideoSubtitles.swift
+@@ -0,0 +1,354 @@
++import Foundation
++import UIKit
++import UniformTypeIdentifiers
++import TelegramUIPreferences
++
++/// Owned by one gallery page. A different page or movie invalidates outstanding picker and disk callbacks.
++final class ChatModsVideoSubtitles: NSObject, UIDocumentPickerDelegate {
++    typealias Attachment = ChatModsSubtitleAttachment
++    typealias Track = ChatModsSubtitleTrack
++
++    private struct Playback {
++        let timestamp: Double
++        let generation: Double
++        let rate: Double
++        let duration: Double
++        let playing: Bool
++    }
++
++    private static let io = DispatchQueue(label: "exteraGram.externalSubtitles", qos: .userInitiated)
++    private var currentKey: Attachment.Key?
++    private var location: URL?
++    private var generation = 0
++    private var pickerGeneration: Int?
++    private weak var currentPicker: UIDocumentPickerViewController?
++    private var attachment: Attachment?
++    private var track: Track?
++    private var playback: Playback?
++    private var clock: Foundation.Timer?
++    private weak var host: UIView?
++    private var viewport = CGSize.zero
++    private var safeInsets = UIEdgeInsets.zero
++    private var controlsVisible = false
++    private var hidden = false
++    private var busy = false
++    private var russian = false
++    private let background = UIView()
++    private let label = UILabel()
++
++    override init() {
++        super.init()
++        background.backgroundColor = UIColor.black.withAlphaComponent(0.73)
++        background.layer.cornerRadius = 8
++        background.isUserInteractionEnabled = false
++        background.isHidden = true
++        label.textColor = .white
++        label.numberOfLines = 6
++        label.textAlignment = .center
++        label.adjustsFontForContentSizeCategory = true
++        label.lineBreakMode = .byTruncatingTail
++        background.addSubview(label)
++    }
++
++    deinit { clock?.invalidate() }
++
++    private func tr(_ ru: String, _ en: String) -> String { russian ? ru : en }
++
++    func bind(_ key: Attachment.Key?, host: UIView?, russian: Bool) {
++        self.russian = russian
++        if key == currentKey, self.host === host { return }
++        generation += 1
++        busy = false
++        pickerGeneration = nil
++        currentPicker = nil
++        attachment = nil
++        track = nil
++        hidden = false
++        self.host = host
++        currentKey = key
++        location = nil
++        background.removeFromSuperview()
++        label.text = nil
++        background.isHidden = true
++        invalidateClock()
++        guard let key, host != nil, let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
++        let url = key.url(in: root)
++        location = url
++        let version = generation
++        Self.io.async { [weak self] in
++            guard let saved = try? Attachment.read(from: url), let parsed = try? saved.track() else { return }
++            DispatchQueue.main.async { [weak self] in
++                guard let self, self.generation == version else { return }
++                self.apply(saved, parsed)
++            }
++        }
++    }
++
++    func updateLayout(size: CGSize, safeInsets: UIEdgeInsets, controlsVisible: Bool) {
++        viewport = size
++        self.safeInsets = safeInsets
++        self.controlsVisible = controlsVisible
++        layoutCaption()
++    }
++
++    func setStatus(timestamp: Double, generation: Double, rate: Double, duration: Double, playing: Bool) {
++        playback = Playback(timestamp: timestamp, generation: generation, rate: rate, duration: duration, playing: playing)
++        updateClock()
++    }
++
++    func clearStatus() {
++        playback = nil
++        updateClock()
++    }
++
++    private func invalidateClock() {
++        clock?.invalidate()
++        clock = nil
++    }
++
++    private func updateClock() {
++        if playback?.playing == true, track != nil, !hidden, host != nil {
++            if clock == nil {
++                let timer = Foundation.Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in self?.tick() }
++                RunLoop.main.add(timer, forMode: .common)
++                clock = timer
++            }
++        } else {
++            invalidateClock()
++        }
++        tick()
++    }
++
++    private func tick() {
++        guard let track, let playback, let attachment, !hidden, host != nil else {
++            background.isHidden = true
++            return
++        }
++        let position = Track.position(timestamp: playback.timestamp, generation: playback.generation, now: CACurrentMediaTime(), rate: playback.rate, playing: playback.playing, duration: playback.duration)
++        let text = track.text(at: position, delayMilliseconds: attachment.delayMilliseconds)
++        if label.text != text {
++            label.text = text
++            layoutCaption()
++        }
++        background.isHidden = text == nil
++    }
++
++    private func layoutCaption() {
++        guard let host, !(label.text ?? "").isEmpty else { return }
++        let size = viewport.width > 0 ? viewport : host.bounds.size
++        let landscape = size.width > size.height
++        let margin = max(safeInsets.left, safeInsets.right) + 14
++        let available = max(1, min(size.width - 2 * margin, 800))
++        let base = UIFont.systemFont(ofSize: landscape ? 19 : 17, weight: .semibold)
++        label.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: base, maximumPointSize: 28)
++        let bottom = safeInsets.bottom + (controlsVisible ? (landscape ? 84 : 117) : 18)
++        let measured = label.sizeThatFits(CGSize(width: max(1, available - 22), height: .greatestFiniteMagnitude))
++        let width = min(available, ceil(measured.width) + 22)
++        let height = min(ceil(measured.height) + 12, max(40, size.height - bottom - safeInsets.top - 14))
++        background.frame = CGRect(x: floor((size.width - width) / 2), y: max(safeInsets.top, size.height - bottom - height), width: width, height: height)
++        label.frame = background.bounds.insetBy(dx: 10, dy: 6)
++        host.bringSubviewToFront(background)
++    }
++
++    private func apply(_ attachment: Attachment, _ track: Track) {
++        self.attachment = attachment
++        self.track = track
++        hidden = false
++        if background.superview == nil { host?.addSubview(background) }
++        updateClock()
++    }
++
++    private var presenter: UIViewController? {
++        guard var controller = host?.window?.rootViewController else { return nil }
++        while let child = controller.presentedViewController, !child.isBeingDismissed { controller = child }
++        return controller
++    }
++
++    private func report(_ message: String) {
++        let alert = UIAlertController(title: tr("Субтитры", "Subtitles"), message: message, preferredStyle: .alert)
++        alert.addAction(UIAlertAction(title: "OK", style: .default))
++        presenter?.present(alert, animated: true)
++    }
++
++    func open() {
++        guard location != nil, !busy, currentPicker == nil, let presenter else { return }
++        guard let attachment else { chooseFile(); return }
++        let version = generation
++        let offset = String(format: "%+.2f", Double(attachment.delayMilliseconds) / 1000)
++        let dialog = UIAlertController(title: tr("Субтитры", "Subtitles"), message: attachment.name + "\n" + tr("Задержка", "Delay") + " " + offset + tr(" с", " s"), preferredStyle: .alert)
++        func action(_ title: String, style: UIAlertAction.Style = .default, _ body: @escaping (ChatModsVideoSubtitles) -> Void) {
++            dialog.addAction(UIAlertAction(title: title, style: style) { [weak self] _ in
++                guard let self, self.generation == version else { return }
++                body(self)
++            })
++        }
++        action(hidden ? tr("Показать", "Show") : tr("Скрыть", "Hide")) { owner in
++            owner.hidden.toggle()
++            owner.updateClock()
++        }
++        action(tr("Заменить файл", "Replace File")) { owner in
++            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak owner] in
++                guard let owner, owner.generation == version else { return }
++                owner.chooseFile()
++            }
++        }
++        action(tr("Настроить задержку", "Adjust Delay")) { owner in
++            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak owner] in
++                guard let owner, owner.generation == version else { return }
++                owner.editDelay()
++            }
++        }
++        action(tr("Удалить субтитры", "Remove Subtitles"), style: .destructive) { $0.clear() }
++        dialog.addAction(UIAlertAction(title: tr("Отмена", "Cancel"), style: .cancel))
++        presenter.present(dialog, animated: true)
++    }
++
++    private func editDelay() {
++        guard let attachment, let presenter else { return }
++        let version = generation
++        let dialog = UIAlertController(title: tr("Задержка в секундах", "Delay in Seconds"), message: tr("От −60 до 60. Отрицательное значение покажет текст раньше.", "From −60 to 60. Negative values show text earlier."), preferredStyle: .alert)
++        dialog.addTextField { field in
++            field.keyboardType = .numbersAndPunctuation
++            field.text = String(format: "%.2f", Double(attachment.delayMilliseconds) / 1000)
++            field.clearButtonMode = .whileEditing
++        }
++        let save = UIAlertAction(title: tr("Применить", "Apply"), style: .default) { [weak self, weak dialog] _ in
++            guard let self, self.generation == version else { return }
++            let raw = dialog?.textFields?.first?.text ?? ""
++            if let seconds = Self.seconds(raw) { self.setDelay(Int((seconds * 1000).rounded())) }
++        }
++        dialog.textFields?.first?.addAction(UIAction { [weak save] action in
++            save?.isEnabled = Self.seconds((action.sender as? UITextField)?.text ?? "") != nil
++        }, for: .editingChanged)
++        dialog.addAction(save)
++        dialog.addAction(UIAlertAction(title: tr("Сбросить", "Reset"), style: .default) { [weak self] _ in
++            guard let self, self.generation == version else { return }
++            self.setDelay(0)
++        })
++        dialog.addAction(UIAlertAction(title: tr("Отмена", "Cancel"), style: .cancel))
++        presenter.present(dialog, animated: true)
++    }
++
++    private static func seconds(_ text: String) -> Double? {
++        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".").replacingOccurrences(of: "−", with: "-")
++        guard let value = Double(raw), value.isFinite, abs(value) <= 60 else { return nil }
++        return value
++    }
++
++    private func setDelay(_ value: Int) {
++        guard var attachment, let url = location else { return }
++        attachment.delayMilliseconds = value
++        self.attachment = attachment
++        tick()
++        let edited = attachment
++        let version = generation
++        Self.io.async { [weak self] in
++            do { try edited.write(to: url) } catch {
++                DispatchQueue.main.async { [weak self] in
++                    guard let self, self.generation == version else { return }
++                    self.report(self.tr("Не удалось сохранить задержку.", "Couldn't save the delay."))
++                }
++            }
++        }
++    }
++
++    private func clear() {
++        guard let url = location else { return }
++        generation += 1
++        let version = generation
++        Self.io.async { [weak self] in
++            let removed: Bool
++            do {
++                if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
++                removed = true
++            } catch {
++                removed = false
++            }
++            DispatchQueue.main.async { [weak self] in
++                guard let self, self.generation == version else { return }
++                if removed {
++                    self.attachment = nil
++                    self.track = nil
++                    self.label.text = nil
++                    self.updateClock()
++                } else {
++                    self.report(self.tr("Не удалось удалить субтитры.", "Couldn't remove subtitles."))
++                }
++            }
++        }
++    }
++
++    private func chooseFile() {
++        guard let presenter, !busy, currentPicker == nil, location != nil else { return }
++        // Some providers expose .srt only as public.data. Check both the extension and structure after picking.
++        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: false)
++        picker.allowsMultipleSelection = false
++        picker.delegate = self
++        currentPicker = picker
++        pickerGeneration = generation
++        presenter.present(picker, animated: true)
++    }
++
++    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
++        if controller === currentPicker {
++            currentPicker = nil
++            pickerGeneration = nil
++        }
++    }
++
++    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
++        guard controller === currentPicker, generation == pickerGeneration, let selected = urls.first, let url = location else { return }
++        currentPicker = nil
++        pickerGeneration = nil
++        generation += 1
++        let version = generation
++        busy = true
++        Self.io.async { [weak self] in
++            do {
++                let imported = try Self.load(selected)
++                let parsed = try imported.track()
++                try imported.write(to: url)
++                DispatchQueue.main.async { [weak self] in
++                    guard let self, self.generation == version else { return }
++                    self.busy = false
++                    self.apply(imported, parsed)
++                }
++            } catch {
++                let failure = error as? Track.Failure
++                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
++                    guard let self, self.generation == version else { return }
++                    self.busy = false
++                    switch failure {
++                    case .unsupported: self.report(self.tr("Выберите файл .srt или .vtt.", "Choose an .srt or .vtt file."))
++                    case .tooLarge: self.report(self.tr("Предел — 4 МБ и 30 000 реплик.", "Limit of 4 MB and 30,000 cues."))
++                    case .invalid: self.report(self.tr("В файле нет реплик с корректным временем.", "No captions with valid timestamps were found."))
++                    case .unreadable: self.report(self.tr("Сохраните текст в UTF-8 или UTF-16 с BOM.", "Save text as UTF-8 or UTF-16 with a BOM."))
++                    case nil: self.report(self.tr("Не удалось открыть или сохранить файл.", "Couldn't open or save the file."))
++                    }
++                }
++            }
++        }
++    }
++
++    private static func load(_ selected: URL) throws -> Attachment {
++        guard selected.isFileURL, ["srt", "vtt"].contains(selected.pathExtension.lowercased()) else { throw Track.Failure.unsupported }
++        let access = selected.startAccessingSecurityScopedResource()
++        defer { if access { selected.stopAccessingSecurityScopedResource() } }
++        var result: Result<Attachment, Error> = .failure(Track.Failure.unreadable)
++        var coordinationError: NSError?
++        NSFileCoordinator().coordinate(readingItemAt: selected, options: [], error: &coordinationError) { url in
++            result = Result {
++                let file = try FileHandle(forReadingFrom: url)
++                defer { try? file.close() }
++                var data = Data()
++                while let part = try file.read(upToCount: 65536), !part.isEmpty {
++                    guard data.count <= Track.maxBytes - part.count else { throw Track.Failure.tooLarge }
++                    data.append(part)
++                }
++                return Attachment(name: selected.lastPathComponent, data: data)
++            }
++        }
++        if let coordinationError { throw coordinationError }
++        return try result.get()
++    }
++}
 diff --git a/submodules/GalleryUI/Sources/Items/UniversalVideoGalleryItem.swift b/submodules/GalleryUI/Sources/Items/UniversalVideoGalleryItem.swift
-index 57ba58cb..ed6120ae 100644
+index 57ba58cb..73317177 100644
 --- a/submodules/GalleryUI/Sources/Items/UniversalVideoGalleryItem.swift
 +++ b/submodules/GalleryUI/Sources/Items/UniversalVideoGalleryItem.swift
 @@ -826,13 +826,21 @@ private final class NativePictureInPictureContentImpl: NSObject, AVPictureInPict
@@ -1439,7 +1799,7 @@ index 57ba58cb..ed6120ae 100644
      func beginPictureInPicture() {
          guard let pictureInPictureController = self.pictureInPictureController else {
              return
-@@ -962,6 +970,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -962,11 +970,34 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
      
      private(set) var item: UniversalVideoGalleryItem?
      private var playbackRate: Double?
@@ -1447,7 +1807,34 @@ index 57ba58cb..ed6120ae 100644
      private var videoQuality: UniversalVideoContentVideoQuality = .auto
      private let playbackRatePromise = ValuePromise<Double>()
      private let videoQualityPromise = ValuePromise<UniversalVideoContentVideoQuality>()
-@@ -1037,6 +1046,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+     
+     private var playerStatusValue: MediaPlayerStatus?
++    private let modsSubtitles = ChatModsVideoSubtitles()
++
++    private func subtitleKey(for item: UniversalVideoGalleryItem) -> ChatModsSubtitleAttachment.Key? {
++        guard !item.isSecret, case let .message(message, _) = item.contentInfo,
++              message.id.peerId.namespace != Namespaces.Peer.SecretChat, !message.hasMediaViewTimer,
++              message.adAttribute == nil else { return nil }
++        let file: TelegramMediaFile
++        if let native = item.content as? NativeVideoContent {
++            file = native.fileReference.media
++        } else if let stream = item.content as? HLSVideoContent {
++            file = stream.fileReference.media
++        } else {
++            return nil
++        }
++        guard !file.isAnimated, !file.isInstantVideo, file.fileId.id != 0 else { return nil }
++        return ChatModsSubtitleAttachment.Key(account: self.context.account.id.int64, namespace: file.fileId.namespace, file: file.fileId.id)
++    }
++
++    private func updateSubtitleBinding() {
++        let key = self.isCentral == true ? self.item.flatMap { self.subtitleKey(for: $0) } : nil
++        self.modsSubtitles.bind(key, host: key == nil ? nil : self.view, russian: self.presentationData.strings.baseLanguageCode == "ru")
++    }
+     private let statusDisposable = MetaDisposable()
+     
+     private let moreButtonStateDisposable = MetaDisposable()
+@@ -1037,6 +1068,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
          
          super.init()
  
@@ -1455,7 +1842,7 @@ index 57ba58cb..ed6120ae 100644
          self.clipsToBounds = true
          
          self.footerContentNode.shareMediaParameters = { [weak self] in
-@@ -1093,13 +1103,9 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -1093,13 +1125,9 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
              if let strongSelf = self, let videoNode = strongSelf.videoNode {
                  let _ = (videoNode.status |> take(1)).start(next: { [weak videoNode] status in
                      if let strongVideoNode = videoNode, let timestamp = status?.timestamp, let duration = status?.duration {
@@ -1472,7 +1859,7 @@ index 57ba58cb..ed6120ae 100644
                      }
                  })
              }
-@@ -1200,6 +1206,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -1200,6 +1228,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
      }
      
      deinit {
@@ -1480,7 +1867,7 @@ index 57ba58cb..ed6120ae 100644
          self.statusDisposable.dispose()
          self.moreButtonStateDisposable.dispose()
          self.mediaPlaybackStateDisposable.dispose()
-@@ -1228,10 +1235,12 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -1228,10 +1257,12 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
          }
          
          if case let .playback(_, seekable) = self.footerContentNode.content, seekable {
@@ -1496,7 +1883,15 @@ index 57ba58cb..ed6120ae 100644
              }
              return true
          }
-@@ -1303,9 +1312,9 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -1257,6 +1288,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+         }
+         let hadLayout = self.validLayout != nil
+         self.validLayout = (layout, navigationBarHeight)
++        self.modsSubtitles.updateLayout(size: layout.size, safeInsets: layout.safeInsets, controlsVisible: self.areControlsVisible)
+         
+         if !hadLayout {
+             self.zoomableContent = zoomableContent
+@@ -1303,9 +1335,9 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                          return
                      }
                      if isForward {
@@ -1508,7 +1903,15 @@ index 57ba58cb..ed6120ae 100644
                      }
                  },
                  accessibilityStrings: self.presentationData.strings
-@@ -1595,6 +1604,15 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -1380,6 +1412,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+ 
+     func setupItem(_ item: UniversalVideoGalleryItem) {
+         if self.item?.content.id != item.content.id {            
++            self.modsSubtitles.clearStatus()
+             var chapters = parseMediaPlayerChapters(item.caption)
+             if chapters.isEmpty, let description = item.description {
+                 chapters = parseMediaPlayerChapters(description)
+@@ -1595,6 +1628,15 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                  }
              }
              self.videoNode = videoNode
@@ -1524,7 +1927,7 @@ index 57ba58cb..ed6120ae 100644
              self.videoNodeUserInteractionEnabled = disablePlayerControls || forceEnableUserInteraction
              videoNode.isUserInteractionEnabled = disablePlayerControls || forceEnableUserInteraction
              videoNode.backgroundColor = UIColor.black
-@@ -1657,7 +1675,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -1657,7 +1699,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                  }
                  if let file = file {
                      for attribute in file.attributes {
@@ -1533,7 +1936,21 @@ index 57ba58cb..ed6120ae 100644
                              hintSeekable = true
                              break
                          }
-@@ -1812,7 +1830,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -1738,6 +1780,13 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+             |> deliverOnMainQueue).start(next: { [weak self] value, fetchStatus in
+                 if let strongSelf = self {
+                     strongSelf.playerStatusValue = value
++                    if let value {
++                        let playing: Bool
++                        if case .playing = value.status { playing = true } else { playing = false }
++                        strongSelf.modsSubtitles.setStatus(timestamp: value.timestamp, generation: value.generationTimestamp, rate: value.baseRate, duration: value.duration, playing: playing)
++                    } else {
++                        strongSelf.modsSubtitles.clearStatus()
++                    }
+                     
+                     var initialBuffering = false
+                     var isPlaying = false
+@@ -1812,7 +1861,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                                  }
                          }
                          if !value.duration.isZero {
@@ -1542,7 +1959,23 @@ index 57ba58cb..ed6120ae 100644
                          }
                      }
                      
-@@ -2951,7 +2969,15 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -2047,6 +2096,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+         }
+         
+         self.item = item
++        self.updateSubtitleBinding()
+ 
+         if let _ = item.content as? NativeVideoContent {
+             self.playbackRate = item.playbackRate()
+@@ -2247,6 +2297,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+         
+         if self.isCentral != isCentral {
+             self.isCentral = isCentral
++            self.updateSubtitleBinding()
+             
+             if let videoNode = self.videoNode {
+                 if isCentral {
+@@ -2951,7 +3002,15 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
          })
      }
      
@@ -1558,7 +1991,7 @@ index 57ba58cb..ed6120ae 100644
          if let data = self.context.currentAppConfiguration.with({ $0 }).data {
              if let _ = data["ios_killswitch_disable_swipe_pip"] {
                  return false
-@@ -2963,7 +2989,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -2963,7 +3022,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                  swipeUpToClose = true
              }
              
@@ -1567,7 +2000,7 @@ index 57ba58cb..ed6120ae 100644
                  self.context.engine.accountData.addAppLogEvent(type: "swipe_up_close")
                  
                  return false
-@@ -2971,7 +2997,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+@@ -2971,7 +3030,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
          }
          
          if #available(iOS 15.0, *) {
@@ -1576,6 +2009,25 @@ index 57ba58cb..ed6120ae 100644
                  self.context.engine.accountData.addAppLogEvent(type: "swipe_up_pip")
                  nativePictureInPictureContent.beginPictureInPicture()
                  return true
+@@ -3956,6 +4015,18 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+                 }
+             }
+ 
++            if let key = strongSelf.subtitleKey(for: item) {
++                let title = strongSelf.presentationData.strings.baseLanguageCode == "ru" ? "Субтитры · SRT / VTT" : "Subtitles · SRT / VTT"
++                let action = ContextMenuActionItem(text: title, icon: { theme in
++                    return UIImage(systemName: "captions.bubble")?.withTintColor(theme.contextMenu.primaryColor, renderingMode: .alwaysOriginal)
++                }, action: { [weak self] controller, _ in
++                    controller?.dismiss(completion: { [weak self] in
++                        guard let self, self.isCentral == true, let current = self.item, self.subtitleKey(for: current) == key else { return }
++                        self.modsSubtitles.open()
++                    })
++                })
++                items.insert(.action(action), at: 0)
++            }
+             return (items, topItems)
+         }
+     }
 diff --git a/submodules/InstantPageUI/Sources/InstantPageControllerNode.swift b/submodules/InstantPageUI/Sources/InstantPageControllerNode.swift
 index 247f72a1..351612d0 100644
 --- a/submodules/InstantPageUI/Sources/InstantPageControllerNode.swift
@@ -13974,6 +14426,193 @@ index 00000000..741e794b
 +        }
 +        let query = kept.allSatisfy(\.isEmpty) ? "" : "?" + kept.joined(separator: "&")
 +        return String(value[..<queryStart]) + query + String(value[fragmentStart...])
++    }
++}
+diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsExternalSubtitles.swift b/submodules/TelegramUIPreferences/Sources/ChatModsExternalSubtitles.swift
+new file mode 100644
+index 00000000..07f50854
+--- /dev/null
++++ b/submodules/TelegramUIPreferences/Sources/ChatModsExternalSubtitles.swift
+@@ -0,0 +1,181 @@
++import Foundation
++
++/// A plain-text, time-indexed subtitle track. This type does no file or network I/O.
++public struct ChatModsSubtitleTrack {
++    public static let maxBytes = 4 * 1024 * 1024
++    public static let maxCues = 30000
++
++    public enum Failure: Error, Equatable {
++        case unsupported, tooLarge, unreadable, invalid
++    }
++
++    private struct Cue {
++        let start: Int
++        let end: Int
++        let text: String
++        let ordinal: Int
++    }
++
++    private let cues: [Cue]
++    private let latestEnd: [Int]
++    public var count: Int { cues.count }
++
++    public init(data: Data, fileExtension: String) throws {
++        guard ["srt", "vtt"].contains(fileExtension.lowercased()) else { throw Failure.unsupported }
++        guard data.count <= Self.maxBytes else { throw Failure.tooLarge }
++        let encoding: String.Encoding = (data.starts(with: [0xff, 0xfe]) || data.starts(with: [0xfe, 0xff])) ? .utf16 : .utf8
++        guard let decoded = String(data: data, encoding: encoding), !decoded.utf8.contains(0) else {
++            throw Failure.unreadable
++        }
++        let text = decoded.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
++        var result: [Cue] = []
++        var timing: (start: Int, end: Int)?
++        var body: [String] = []
++        var ignored = false
++        var length = 0
++        func flush() throws {
++            defer {
++                timing = nil
++                ignored = false
++                length = 0
++                body.removeAll(keepingCapacity: true)
++            }
++            guard let timing, !body.isEmpty else { return }
++            let plain = Self.plain(body.joined(separator: "\n"))
++            guard !plain.isEmpty else { return }
++            guard result.count < Self.maxCues else { throw Failure.tooLarge }
++            result.append(Cue(start: timing.start, end: timing.end, text: plain, ordinal: result.count))
++        }
++        for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
++            let line = raw.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\u{FEFF}")))
++            if line.isEmpty {
++                try flush()
++            } else if ignored {
++                continue
++            } else if timing == nil && (line == "NOTE" || line.hasPrefix("NOTE ") || line.hasPrefix("NOTE\t") || line == "STYLE" || line == "REGION") {
++                ignored = true
++            } else if line.contains("-->"), let times = Self.timing(line) {
++                try flush()
++                timing = times
++            } else if timing != nil && length < 4096 && body.count < 12 {
++                let part = String(line.prefix(4096 - length))
++                body.append(part)
++                length += part.count
++            }
++        }
++        try flush()
++        guard !result.isEmpty else { throw Failure.invalid }
++        result.sort { $0.start == $1.start ? $0.ordinal < $1.ordinal : $0.start < $1.start }
++        self.cues = result
++        var end = 0
++        self.latestEnd = result.map { cue in
++            end = max(end, cue.end)
++            return end
++        }
++    }
++
++    private static let markup = try? NSRegularExpression(pattern: #"</?(?:b|i|u|s|font|c|v|ruby|rt|lang)(?:[.\s][^<>]*)?>|<\d{2}:\d{2}(?::\d{2})?[.,]\d{3}>|\{\\[^}]*\}"#, options: .caseInsensitive)
++
++    private static func plain(_ body: String) -> String {
++        var result = markup?.stringByReplacingMatches(in: body, range: NSRange(location: 0, length: body.utf16.count), withTemplate: "") ?? body
++        for (escaped, value) in [("&lt;", "<"), ("&gt;", ">"), ("&nbsp;", " "), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")] {
++            result = result.replacingOccurrences(of: escaped, with: value)
++        }
++        return result.trimmingCharacters(in: .whitespacesAndNewlines)
++    }
++
++    private static func timing(_ line: String) -> (Int, Int)? {
++        guard line.utf8.count <= 512, let arrow = line.range(of: "-->") else { return nil }
++        let left = line[..<arrow.lowerBound].trimmingCharacters(in: .whitespaces)
++        guard let right = line[arrow.upperBound...].split(whereSeparator: { $0.isWhitespace }).first,
++              let start = time(left), let end = time(String(right)), end > start else { return nil }
++        return (start, end)
++    }
++
++    private static func time(_ raw: String) -> Int? {
++        let parts = raw.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "." || $0 == "," })
++        guard parts.count == 2, (1...3).contains(parts[1].count),
++              parts[1].allSatisfy({ $0.isASCII && $0.isNumber }), let fraction = Int(parts[1]) else { return nil }
++        let fields = parts[0].split(separator: ":", omittingEmptySubsequences: false)
++        guard fields.count == 2 || fields.count == 3,
++              fields.allSatisfy({ (1...3).contains($0.count) && $0.allSatisfy { $0.isASCII && $0.isNumber } }),
++              let seconds = Int(fields[fields.count - 1]), seconds < 60,
++              let minutes = Int(fields[fields.count - 2]), minutes < 60 else { return nil }
++        let hours = fields.count == 3 ? (Int(fields[0]) ?? 0) : 0
++        return (hours * 3600 + minutes * 60 + seconds) * 1000 + fraction * (parts[1].count == 1 ? 100 : (parts[1].count == 2 ? 10 : 1))
++    }
++
++    /// Includes overlapping captions. Positive delay moves the captions later.
++    public func text(at seconds: Double, delayMilliseconds: Int = 0) -> String? {
++        guard seconds.isFinite, seconds >= 0, seconds < 4_000_000 else { return nil }
++        let position = Int((seconds * 1000).rounded()) - max(-60000, min(60000, delayMilliseconds))
++        var lower = 0
++        var upper = cues.count
++        while lower < upper {
++            let middle = (lower + upper) >> 1
++            if cues[middle].start <= position { lower = middle + 1 } else { upper = middle }
++        }
++        var active: [String] = []
++        var i = lower - 1
++        while i >= 0 && latestEnd[i] > position && active.count < 6 {
++            if cues[i].end > position { active.append(cues[i].text) }
++            i -= 1
++        }
++        return active.isEmpty ? nil : active.reversed().joined(separator: "\n")
++    }
++
++    /// Interpolates only when the player is advancing. A fresh status supersedes previous seeks.
++    public static func position(timestamp: Double, generation: Double, now: Double, rate: Double, playing: Bool, duration: Double) -> Double {
++        guard timestamp.isFinite else { return 0 }
++        let delta = playing && generation > 0 && now.isFinite && rate.isFinite && rate > 0 ? max(0, now - generation) * rate : 0
++        let position = max(0, timestamp + delta)
++        return duration.isFinite && duration > 0 ? min(duration, position) : position
++    }
++}
++
++/// A cached subtitle belongs to one local account record and one video, never to a picker URL.
++public struct ChatModsSubtitleAttachment: Codable {
++    public let name: String
++    public let data: Data
++    public var delayMilliseconds: Int
++
++    public init(name: String, data: Data, delayMilliseconds: Int = 0) {
++        self.name = (name as NSString).lastPathComponent
++        self.data = data
++        self.delayMilliseconds = max(-60000, min(60000, delayMilliseconds))
++    }
++
++    public func track() throws -> ChatModsSubtitleTrack {
++        try ChatModsSubtitleTrack(data: data, fileExtension: (name as NSString).pathExtension)
++    }
++
++    public struct Key: Equatable {
++        private let filename: String
++
++        public init(account: Int64, namespace: Int32, file: Int64) {
++            self.filename = "\(account)_\(namespace)_\(file).json"
++        }
++
++        public func url(in root: URL) -> URL {
++            root.appendingPathComponent("exteraGramSubtitles", isDirectory: true).appendingPathComponent(filename)
++        }
++    }
++
++    public func write(to url: URL) throws {
++        guard data.count <= ChatModsSubtitleTrack.maxBytes else { throw ChatModsSubtitleTrack.Failure.tooLarge }
++        let directory = url.deletingLastPathComponent()
++        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
++        let encoded = try JSONEncoder().encode(self)
++        #if os(iOS)
++        try encoded.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
++        #else
++        try encoded.write(to: url, options: .atomic)
++        #endif
++    }
++
++    public static func read(from url: URL) throws -> ChatModsSubtitleAttachment {
++        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
++        guard size <= 2 * ChatModsSubtitleTrack.maxBytes else { throw ChatModsSubtitleTrack.Failure.tooLarge }
++        return try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
 +    }
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsHTMLArchive.swift b/submodules/TelegramUIPreferences/Sources/ChatModsHTMLArchive.swift
