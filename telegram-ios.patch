@@ -3399,10 +3399,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..8743d325
+index 00000000..b529f55b
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2548 @@
+@@ -0,0 +1,2576 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -4411,10 +4411,15 @@ index 00000000..8743d325
 +        case nil: telegram = "Нет ответа"
 +        }
 +        let signature = ChatModsPushProfile.signature
-+        let sampleLogin = Bundle.main.object(forInfoDictionaryKey: "ChatModsLoginMode") as? String == "test-login"
++        let loginMode = Bundle.main.object(forInfoDictionaryKey: "ChatModsLoginMode") as? String
++        let sampleLogin = loginMode == "test-login"
++        let appMode = sampleLogin ? "Тестовое" : (loginMode == "registered-app" ? "Собственное" : "Нет данных")
 +        var hints: [String] = []
 +        if signature.profile == .otherApp {
 +            hints.append("App ID в подписи отличается от Bundle ID приложения. Проверьте идентификатор при переподписи IPA и профиль для него.")
++        }
++        if signature.bundlePattern?.hasSuffix("*") == true {
++            hints.append("В подписи указан шаблон. Для настройки доставки нужен отдельный App ID с Push Notifications.")
 +        }
 +        if ChatModsPushProfile.errorCode == 3000 || selected == .disabled {
 +            hints.append("Для push в подписи требуется право aps-environment.")
@@ -4438,6 +4443,7 @@ index 00000000..8743d325
 +            registration.append(row("APNs в подписи", environment(signature.environment)))
 +        }
 +        registration.append(contentsOf: [
++            row("Приложение Telegram", appMode),
 +            row("Среда регистрации", route),
 +            row("Apple APNs", apple),
 +            row("Telegram", ChatModsPushProfile.registered ? telegram : "—"),
@@ -4458,7 +4464,29 @@ index 00000000..8743d325
 +            }
 +        ])
 +        section("Регистрация push", registration, hints.joined(separator: "\n\n"))
-+        section("Доставка", [row("Последний push", observed)], "Последнее удалённое уведомление, которое приложение увидело в фоне, на экране или в Центре уведомлений. Учитываются все аккаунты. Сохраняется только время. Локальный тест сюда не попадает.")
++        let report = [
++            "exteraGram · диагностика уведомлений",
++            "Разрешение iOS — \(permission)",
++            "Баннеры — \(option(settings.alertSetting))",
++            "Блокировка — \(option(settings.lockScreenSetting))",
++            "Звуки — \(option(settings.soundSetting))",
++            "Приложение Telegram — \(appMode)",
++            "Профиль — \(environment(ChatModsPushProfile.embedded))",
++            "Совпадение ID — \(signature.identifierStatus)",
++            "APNs в подписи — \(environment(signature.environment))",
++            "Среда регистрации — \(route)",
++            "Apple APNs — \(apple)",
++            "Telegram — \(ChatModsPushProfile.registered ? telegram : "—")",
++            "Последний push — \(observed)"
++        ].joined(separator: "\n")
++        section("Доставка", [
++            row("Последний push", observed),
++            row("Скопировать диагностику", icon: "doc.on.doc", note: "Предпросмотр без токенов, идентификаторов и данных аккаунта") { screen in
++                screen.choose(report, [TextAlertAction(type: .defaultAction, title: "Скопировать на 10 минут", action: {
++                    UIPasteboard.general.setItems([["public.utf8-plain-text": report]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(600)])
++                })])
++            }
++        ], "Последнее удалённое уведомление, которое приложение увидело в фоне, на экране или в Центре уведомлений. Учитываются все аккаунты. Сохраняется только время. Локальный тест сюда не попадает.")
 +        section("Проверка", [row("Отправить локальный тест", icon: "bell.badge") { screen in
 +            if settings.authorizationStatus == .denied || settings.authorizationStatus == .notDetermined {
 +                screen.choose("Сначала разрешите уведомления в iOS. Для первого запроса нажмите «Повторить регистрацию».", [])
@@ -18860,10 +18888,10 @@ index 00000000..b2db05e1
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsPushProfile.swift b/submodules/TelegramUIPreferences/Sources/ChatModsPushProfile.swift
 new file mode 100644
-index 00000000..574707ca
+index 00000000..c892b8e4
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsPushProfile.swift
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,171 @@
 +import Foundation
 +
 +// A provisioning profile describes capabilities allowed by the signer. Only
@@ -18884,6 +18912,13 @@ index 00000000..574707ca
 +        public let profile: ChatModsPushProfile
 +        public let environment: ChatModsPushProfile
 +        public let bundlePattern: String?
++
++        // The text copied to the clipboard needs no app identifier or team prefix.
++        public var identifierStatus: String {
++            guard let bundlePattern else { return "Нет данных" }
++            if self.profile == .otherApp { return "Не совпадает" }
++            return bundlePattern.hasSuffix("*") ? "Шаблон (*)" : "Совпадает"
++        }
 +
 +        fileprivate static let unavailable = SignatureDetails(profile: .unavailable, environment: .unavailable, bundlePattern: nil)
 +    }
