@@ -47,6 +47,19 @@ else:
 if not re.fullmatch(r"[1-9][0-9]{0,9}", api_id) or int(api_id) > 2_147_483_647 or not re.fullmatch(r"[0-9a-fA-F]{32}", api_hash) or not any(c != "0" for c in api_hash):
     sys.exit("Missing or invalid Telegram application credentials for the selected login mode.")
 
+# Only the non-sensitive configuration name is used by push diagnostics.
+build_path = Path("Telegram/BUILD")
+build_text = build_path.read_text(encoding="utf-8")
+updated, count = re.subn(
+    r"(<key>ChatModsLocalAppData</key>\s*<true/>)(?:\s*<key>ChatModsLoginMode</key>\s*<string>[^<]*</string>)?",
+    lambda match: match.group(1) + "\n    <key>ChatModsLoginMode</key>\n    <string>" + login_mode + "</string>",
+    build_text,
+)
+if count != 1:
+    sys.exit("Expected the local app data plist fragment in Telegram/BUILD.")
+if updated != build_text:
+    build_path.write_text(updated, encoding="utf-8")
+
 config = json.loads(Path("build-system/template_minimal_development_configuration.json").read_text())
 config.update(
     bundle_id="org.chatmods.client",
@@ -84,12 +97,14 @@ if [[ "$local_data" != true || -d "${extensions[0]}" ]]; then
 fi
 python3 - "$app" <<'PY'
 import json
+import os
 import plistlib
 import sys
 from pathlib import Path
 
 app = Path(sys.argv[1])
 info = plistlib.loads((app / "Info.plist").read_bytes())
+assert info.get("ChatModsLoginMode") == os.environ.get("CHAT_MODS_LOGIN_MODE", "registered-app")
 catalog = json.loads((app / "ExteraIcons.json").read_text(encoding="utf-8"))
 assert info["CFBundleDisplayName"] == "exteraGram" and (app / "ExteraPreview.png").is_file()
 for device in ("CFBundleIcons", "CFBundleIcons~ipad"):

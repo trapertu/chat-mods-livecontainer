@@ -71,6 +71,9 @@ jobs:
           "${RUNNER_TEMP}/chat-mods-gestures"
           swiftc "$preferences/ChatModsExternalSubtitles.swift" checks/subtitles/main.swift -o "${RUNNER_TEMP}/chat-mods-subtitles"
           "${RUNNER_TEMP}/chat-mods-subtitles"
+          swiftc Telegram-iOS/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsSearchKind.swift \
+            checks/search/main.swift -o "${RUNNER_TEMP}/chat-mods-search-check"
+          "${RUNNER_TEMP}/chat-mods-search-check"
           swiftc -D DEBUG "$preferences/ChatModsPushProfile.swift" checks/push/main.swift -o "${RUNNER_TEMP}/chat-mods-push"
           "${RUNNER_TEMP}/chat-mods-push"
 

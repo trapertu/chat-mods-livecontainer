@@ -1308,6 +1308,62 @@ index e0fe537c..a7ad5a61 100644
              }
              
              return (totalBadge, result)
+diff --git a/submodules/ChatPresentationInterfaceState/Sources/ChatPresentationInterfaceState.swift b/submodules/ChatPresentationInterfaceState/Sources/ChatPresentationInterfaceState.swift
+index acc31af1..03cfab4e 100644
+--- a/submodules/ChatPresentationInterfaceState/Sources/ChatPresentationInterfaceState.swift
++++ b/submodules/ChatPresentationInterfaceState/Sources/ChatPresentationInterfaceState.swift
+@@ -83,16 +83,20 @@ public struct ChatSearchData: Equatable {
+     public let domain: ChatSearchDomain
+     public let domainSuggestionContext: ChatSearchDomainSuggestionContext
+     public let resultsState: ChatSearchResultsState?
++    public let chatModsKind: ChatModsSearchKind?
++    public let chatModsMemberQuery: String?
+     
+-    public init(query: String = "", domain: ChatSearchDomain = .everything, domainSuggestionContext: ChatSearchDomainSuggestionContext = .none, resultsState: ChatSearchResultsState? = nil) {
++    public init(query: String = "", domain: ChatSearchDomain = .everything, domainSuggestionContext: ChatSearchDomainSuggestionContext = .none, resultsState: ChatSearchResultsState? = nil, chatModsKind: ChatModsSearchKind? = nil, chatModsMemberQuery: String? = nil) {
+         self.query = query
+         self.domain = domain
+         self.domainSuggestionContext = domainSuggestionContext
+         self.resultsState = resultsState
++        self.chatModsKind = chatModsKind
++        self.chatModsMemberQuery = chatModsMemberQuery
+     }
+     
+     public static func ==(lhs: ChatSearchData, rhs: ChatSearchData) -> Bool {
+-        if lhs.query != rhs.query {
++        if lhs.query != rhs.query || lhs.chatModsKind != rhs.chatModsKind || lhs.chatModsMemberQuery != rhs.chatModsMemberQuery {
+             return false
+         }
+         if lhs.domain != rhs.domain {
+@@ -107,20 +111,24 @@ public struct ChatSearchData: Equatable {
+         return true
+     }
+     
++    public func withUpdatedChatModsKind(_ kind: ChatModsSearchKind?) -> ChatSearchData {
++        return ChatSearchData(query: self.query, domain: self.domain, domainSuggestionContext: self.domainSuggestionContext, resultsState: nil, chatModsKind: kind)
++    }
++
+     public func withUpdatedQuery(_ query: String) -> ChatSearchData {
+-        return ChatSearchData(query: query, domain: self.domain, domainSuggestionContext: self.domainSuggestionContext, resultsState: self.resultsState)
++        return ChatSearchData(query: query, domain: self.domain, domainSuggestionContext: self.domainSuggestionContext, resultsState: self.chatModsKind != nil && query != self.query ? nil : self.resultsState, chatModsKind: self.chatModsKind, chatModsMemberQuery: self.chatModsMemberQuery)
+     }
+     
+     public func withUpdatedDomain(_ domain: ChatSearchDomain) -> ChatSearchData {
+-        return ChatSearchData(query: self.query, domain: domain, domainSuggestionContext: self.domainSuggestionContext, resultsState: self.resultsState)
++        return ChatSearchData(query: self.query, domain: domain, domainSuggestionContext: self.domainSuggestionContext, resultsState: self.chatModsKind != nil && domain != self.domain ? nil : self.resultsState, chatModsKind: self.chatModsKind)
+     }
+     
+     public func withUpdatedDomainSuggestionContext(_ domain: ChatSearchDomainSuggestionContext) -> ChatSearchData {
+-        return ChatSearchData(query: self.query, domain: self.domain, domainSuggestionContext: domainSuggestionContext, resultsState: self.resultsState)
++        return ChatSearchData(query: self.query, domain: self.domain, domainSuggestionContext: domainSuggestionContext, resultsState: self.resultsState, chatModsKind: self.chatModsKind, chatModsMemberQuery: self.chatModsMemberQuery)
+     }
+     
+     public func withUpdatedResultsState(_ resultsState: ChatSearchResultsState?) -> ChatSearchData {
+-        return ChatSearchData(query: self.query, domain: self.domain, domainSuggestionContext: self.domainSuggestionContext, resultsState: resultsState)
++        return ChatSearchData(query: self.query, domain: self.domain, domainSuggestionContext: self.domainSuggestionContext, resultsState: resultsState, chatModsKind: self.chatModsKind, chatModsMemberQuery: self.chatModsMemberQuery)
+     }
+ }
+ 
 diff --git a/submodules/ChatSendMessageActionUI/Sources/ChatSendMessageActionSheetController.swift b/submodules/ChatSendMessageActionUI/Sources/ChatSendMessageActionSheetController.swift
 index 760f94b1..b5cdf019 100644
 --- a/submodules/ChatSendMessageActionUI/Sources/ChatSendMessageActionSheetController.swift
@@ -2828,10 +2884,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..c11fd13e
+index 00000000..e582c948
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2423 @@
+@@ -0,0 +1,2441 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -3743,17 +3799,34 @@ index 00000000..c11fd13e
 +        case .failed: telegram = "Ошибка запроса"
 +        case nil: telegram = "Нет ответа"
 +        }
-+        let note: String
-+        if !ChatModsPushProfile.registered && (ChatModsPushProfile.errorCode == 3000 || selected == .disabled || selected == .otherApp || ChatModsPushProfile.signed == .disabled) {
-+            note = "Проверьте профиль и подпись IPA. Для push требуется право aps-environment для этого Bundle ID. Одна лишь подпись приложения его не добавляет."
-+        } else {
-+            let fallback = selected == .development || selected == .production ? "" : "Среда неизвестна. Выбрана Production для подписанного IPA. "
-+            note = fallback + "Регистрация токена не подтверждает доставку. Для отправки серверу Telegram нужен доступ к APNs для этого Bundle ID."
++        let signature = ChatModsPushProfile.signature
++        let sampleLogin = Bundle.main.object(forInfoDictionaryKey: "ChatModsLoginMode") as? String == "test-login"
++        var hints: [String] = []
++        if signature.profile == .otherApp {
++            hints.append("App ID в подписи отличается от Bundle ID приложения. Проверьте идентификатор при переподписи IPA и профиль для него.")
 +        }
-+        section("Регистрация push", [
++        if ChatModsPushProfile.errorCode == 3000 || selected == .disabled {
++            hints.append("Для push в подписи требуется право aps-environment.")
++        } else if selected != .development && selected != .production {
++            hints.append("Среду определить не удалось. При регистрации выбрана Production.")
++        }
++        if sampleLogin {
++            hints.append("Сборка использует тестовое приложение Telegram. Для своих push нужны собственное приложение Telegram и настроенный для него сертификат APNs с подходящим App ID.")
++        } else {
++            hints.append("Принятый токен подтверждает регистрацию. Для доставки серверу Telegram нужен доступ к APNs для этого App ID.")
++        }
++        var registration = [
 +            row("Bundle ID", note: Bundle.main.bundleIdentifier ?? "—"),
 +            row("Профиль", environment(ChatModsPushProfile.embedded)),
-+            row("Подпись", environment(ChatModsPushProfile.signed)),
++            row("Подпись", environment(signature.profile))
++        ]
++        if let pattern = signature.bundlePattern, signature.profile == .otherApp || pattern.hasSuffix("*") {
++            registration.append(row("ID в подписи", note: pattern))
++        }
++        if signature.profile != signature.environment {
++            registration.append(row("APNs в подписи", environment(signature.environment)))
++        }
++        registration.append(contentsOf: [
 +            row("Среда регистрации", route),
 +            row("Apple APNs", apple),
 +            row("Telegram", ChatModsPushProfile.registered ? telegram : "—"),
@@ -3772,8 +3845,9 @@ index 00000000..c11fd13e
 +                    NotificationCenter.default.post(name: ChatModsPushProfile.retry, object: nil)
 +                }
 +            }
-+        ], note)
-+        section("Доставка", [row("Последний push", observed)], "Показано время уведомления, которое приложение увидело при получении, открытии или в Центре уведомлений. Учитываются все аккаунты. Локальный тест сюда не попадает.")
++        ])
++        section("Регистрация push", registration, hints.joined(separator: "\n\n"))
++        section("Доставка", [row("Последний push", observed)], "Последнее удалённое уведомление, которое приложение увидело в фоне, на экране или в Центре уведомлений. Учитываются все аккаунты. Сохраняется только время. Локальный тест сюда не попадает.")
 +        section("Проверка", [row("Отправить локальный тест", icon: "bell.badge") { screen in
 +            if settings.authorizationStatus == .denied || settings.authorizationStatus == .notDetermined {
 +                screen.choose("Сначала разрешите уведомления в iOS. Для первого запроса нажмите «Повторить регистрацию».", [])
@@ -6215,6 +6289,62 @@ index 00000000..b46de77a
 +        }
 +    }
 +}
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsSearchKind.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsSearchKind.swift
+new file mode 100644
+index 00000000..aab1a906
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsSearchKind.swift
+@@ -0,0 +1,50 @@
++// Chat search filters adapted from exteraGram's ChatSearchLocalFilter.
++public enum ChatModsSearchKind: String, CaseIterable {
++    case photo
++    case video
++    case document
++    case link
++    case music
++    case voice
++    case roundVideo
++    case gif
++    case poll
++    case location
++    case pinned
++    case mention
++
++    static func fileKind(sticker: Bool, roundVideo: Bool, voice: Bool, music: Bool, animated: Bool, video: Bool) -> ChatModsSearchKind? {
++        if sticker {
++            return nil
++        } else if roundVideo {
++            return .roundVideo
++        } else if voice {
++            return .voice
++        } else if music {
++            return .music
++        } else if animated {
++            return .gif
++        } else if video {
++            return .video
++        } else {
++            return .document
++        }
++    }
++}
++
++enum ChatModsSearchSource: Equatable {
++    case byType
++    case byAuthor
++
++    static func preferred(typeCount: Int32, authorCount: Int32) -> ChatModsSearchSource {
++        return typeCount <= authorCount ? .byType : .byAuthor
++    }
++
++    static func needsAnotherPage(newMatches: Int, pages: Int, completed: Bool, advanced: Bool) -> Bool {
++        guard advanced, !completed else {
++            return false
++        }
++        // Keep searching across gaps. Never strand navigation on an empty page.
++        return newMatches == 0 || (newMatches < 10 && pages < 5)
++    }
++}
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/DeleteMessagesInteractively.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/DeleteMessagesInteractively.swift
 index e32a434f..e16d66ba 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/DeleteMessagesInteractively.swift
@@ -6251,8 +6381,213 @@ index 949bad16..3aca1068 100644
          var consumeMessageIds: [MessageId] = []
          var readReactionOrPollVotesIds: [MessageId] = []
          
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/SearchMessages.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/SearchMessages.swift
+index d16a1001..c6a43574 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/SearchMessages.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/SearchMessages.swift
+@@ -75,6 +75,10 @@ public struct SearchMessagesResult: Equatable {
+ public struct SearchMessagesState: Equatable {
+     fileprivate let main: SearchMessagesPeerState
+     fileprivate let additional: SearchMessagesPeerState?
++    var chatModsKind: ChatModsSearchKind? = nil
++    fileprivate var chatModsSource: ChatModsSearchSource? = nil
++    fileprivate var chatModsMatches: Int = 0
++    fileprivate var chatModsRequestFailed: Bool = false
+ }
+ 
+ private func mergedState(transaction: Transaction, seedConfiguration: SeedConfiguration, accountPeerId: PeerId, state: SearchMessagesPeerState?, result: Api.messages.Messages?) -> SearchMessagesPeerState? {
+@@ -305,8 +309,8 @@ func _internal_getSearchMessageCount(account: Account, location: SearchMessagesL
+     }
+ }
+ 
+-func _internal_searchMessages(account: Account, location: SearchMessagesLocation, query: String, state: SearchMessagesState?, centerId: MessageId?, limit: Int32 = 100) -> Signal<(SearchMessagesResult, SearchMessagesState), NoError> {
+-    if case let .peer(peerId, fromId, tags, reactions, threadId, minDate, maxDate) = location, fromId == nil, tags == nil, peerId == account.peerId, let reactions, let reaction = reactions.first, (minDate == nil || minDate == 0), (maxDate == nil || maxDate == 0) {
++func _internal_searchMessages(account: Account, location: SearchMessagesLocation, query: String, state: SearchMessagesState?, centerId: MessageId?, limit: Int32 = 100, chatModsFilter: ChatModsSearchKind? = nil) -> Signal<(SearchMessagesResult, SearchMessagesState), NoError> {
++    if case let .peer(peerId, fromId, tags, reactions, threadId, minDate, maxDate) = location, chatModsFilter == nil, fromId == nil, tags == nil, peerId == account.peerId, let reactions, let reaction = reactions.first, (minDate == nil || minDate == 0), (maxDate == nil || maxDate == 0) {
+         return account.postbox.transaction { transaction -> (SearchMessagesResult, SearchMessagesState) in
+             let messages = transaction.getMessagesWithCustomTag(peerId: peerId, namespace: Namespaces.Message.Cloud, threadId: threadId, customTag: ReactionsMessageAttribute.messageTag(reaction: reaction), from: MessageIndex.upperBound(peerId: peerId, namespace: Namespaces.Message.Cloud), includeFrom: false, to: MessageIndex.lowerBound(peerId: peerId, namespace: Namespaces.Message.Cloud), limit: 500)
+             
+@@ -363,7 +367,7 @@ func _internal_searchMessages(account: Account, location: SearchMessagesLocation
+                 }
+             }
+             
+-            let filter: Api.MessagesFilter = tags.flatMap { messageFilterForTagMask($0) } ?? .inputMessagesFilterEmpty
++            let filter: Api.MessagesFilter = chatModsFilter?.apiFilter ?? tags.flatMap { messageFilterForTagMask($0) } ?? .inputMessagesFilterEmpty
+             remoteSearchResult = account.postbox.transaction { transaction -> (peer: Peer, additionalPeer: Peer?, from: Peer?, subPeer: Peer?)? in
+                 guard let peer = transaction.getPeer(peerId) else {
+                     return nil
+@@ -415,7 +419,7 @@ func _internal_searchMessages(account: Account, location: SearchMessagesLocation
+                 } else {
+                     let lowerBound = state?.main.messages.last.flatMap({ $0.index })
+                     let signal: Signal<Api.messages.Messages, MTRpcError>
+-                    if peer.id.namespace == Namespaces.Peer.CloudChannel && query.isEmpty && fromId == nil && tags == nil && minDate == nil && maxDate == nil && threadId == nil {
++                    if chatModsFilter == nil && peer.id.namespace == Namespaces.Peer.CloudChannel && query.isEmpty && fromId == nil && tags == nil && minDate == nil && maxDate == nil && threadId == nil {
+                         signal = account.network.request(Api.functions.messages.getHistory(peer: inputPeer, offsetId: lowerBound?.id.id ?? 0, offsetDate: 0, addOffset: 0, limit: limit, maxId: Int32.max - 1, minId: 0, hash: 0))
+                     } else {
+                         var savedReactions: [Api.Reaction]?
+@@ -643,7 +647,8 @@ func _internal_searchMessages(account: Account, location: SearchMessagesLocation
+                 }
+             }
+             
+-            let updatedState = SearchMessagesState(main: mergedState(transaction: transaction, seedConfiguration: account.postbox.seedConfiguration, accountPeerId: account.peerId, state: state?.main, result: result) ?? SearchMessagesPeerState(messages: [], readStates: [:], threadInfo: [:], totalCount: 0, completed: true, nextRate: nil), additional: additional)
++            var updatedState = SearchMessagesState(main: mergedState(transaction: transaction, seedConfiguration: account.postbox.seedConfiguration, accountPeerId: account.peerId, state: state?.main, result: result) ?? SearchMessagesPeerState(messages: [], readStates: [:], threadInfo: [:], totalCount: 0, completed: true, nextRate: nil), additional: additional)
++            updatedState.chatModsRequestFailed = result == nil && additionalResult == nil
+             return (mergedResult(updatedState), updatedState)
+         }
+     }
+@@ -1164,3 +1169,150 @@ func _internal_refreshGlobalPostSearchState(account: Account) -> Signal<Never, N
+         |> ignoreValues
+     }
+ }
++
++// Keep the raw cursor when a sparse local filter discards a whole server page.
++// The results sheet and the arrows in the chat both resume this same search.
++private extension ChatModsSearchKind {
++    var apiFilter: Api.MessagesFilter {
++        switch self {
++        case .photo: return .inputMessagesFilterPhotos
++        case .video: return .inputMessagesFilterVideo
++        case .document: return .inputMessagesFilterDocument
++        case .link: return .inputMessagesFilterUrl
++        case .music: return .inputMessagesFilterMusic
++        case .voice: return .inputMessagesFilterVoice
++        case .roundVideo: return .inputMessagesFilterRoundVideo
++        case .gif: return .inputMessagesFilterGif
++        case .poll: return .inputMessagesFilterPoll
++        case .location: return .inputMessagesFilterGeo
++        case .pinned: return .inputMessagesFilterPinned
++        case .mention: return .inputMessagesFilterMyMentions
++        }
++    }
++
++    func matches(_ message: Message) -> Bool {
++        switch self {
++        case .pinned:
++            return message.tags.contains(.pinned)
++        case .mention:
++            return message.attributes.contains { $0 is ConsumablePersonalMentionMessageAttribute }
++        case .link:
++            if message.media.contains(where: { $0 is TelegramMediaWebpage }) {
++                return true
++            }
++            return message.attributes.contains { attribute in
++                guard let text = attribute as? TextEntitiesMessageAttribute else {
++                    return false
++                }
++                return text.entities.contains { entity in
++                    switch entity.type {
++                    case .Url, .TextUrl: return true
++                    default: return false
++                    }
++                }
++            }
++        case .photo:
++            return message.media.contains { $0 is TelegramMediaImage }
++        case .poll:
++            return message.media.contains { $0 is TelegramMediaPoll }
++        case .location:
++            return message.media.contains { $0 is TelegramMediaMap }
++        case .document, .video, .music, .voice, .roundVideo, .gif:
++            return message.media.contains { media in
++                guard let file = media as? TelegramMediaFile else {
++                    return false
++                }
++                return ChatModsSearchKind.fileKind(
++                    sticker: file.isSticker || file.isVideoSticker || file.isAnimatedSticker,
++                    roundVideo: file.isInstantVideo,
++                    voice: file.isVoice,
++                    music: file.isMusic,
++                    animated: file.isAnimated || file.mimeType == "image/gif",
++                    video: file.isVideo
++                ) == self
++            }
++        }
++    }
++}
++
++func _internal_chatModsSearchMessages(account: Account, location: SearchMessagesLocation, query: String, state: SearchMessagesState?, centerId: MessageId?, limit: Int32, kind: ChatModsSearchKind) -> Signal<(SearchMessagesResult, SearchMessagesState), NoError> {
++    guard case let .peer(peerId, fromId, _, reactions, threadId, minDate, maxDate) = location, peerId.namespace != Namespaces.Peer.SecretChat else {
++        return _internal_searchMessages(account: account, location: location, query: query, state: state, centerId: centerId, limit: limit)
++    }
++    let typeLocation = SearchMessagesLocation.peer(peerId: peerId, fromId: nil, tags: nil, reactions: reactions, threadId: threadId, minDate: minDate, maxDate: maxDate)
++    let initialState = state?.chatModsKind == kind ? state : nil
++    typealias Page = (SearchMessagesResult, SearchMessagesState)
++    func request(_ source: ChatModsSearchSource, cursor: SearchMessagesState?) -> Signal<Page, NoError> {
++        return _internal_searchMessages(account: account, location: source == .byType ? typeLocation : location, query: query, state: cursor, centerId: centerId, limit: limit, chatModsFilter: source == .byType ? kind : nil)
++    }
++
++    guard let fromId else {
++        return request(.byType, cursor: initialState)
++        |> map { result, rawState -> Page in
++            var nextState = rawState
++            nextState.chatModsKind = kind
++            nextState.chatModsSource = .byType
++            return (result, nextState)
++        }
++    }
++
++    // exteraGram compares result counts first. Reuse the first pages for that
++    // comparison so the winning query does not have to run twice.
++    let first: Signal<(ChatModsSearchSource, Page), NoError>
++    if let source = initialState?.chatModsSource {
++        first = request(source, cursor: initialState) |> map { (source, $0) }
++    } else {
++        first = combineLatest(request(.byType, cursor: nil), request(.byAuthor, cursor: nil))
++        |> map { byType, byAuthor -> (ChatModsSearchSource, Page) in
++            let source: ChatModsSearchSource
++            if byType.1.chatModsRequestFailed {
++                source = .byAuthor
++            } else if byAuthor.1.chatModsRequestFailed {
++                source = .byType
++            } else {
++                source = ChatModsSearchSource.preferred(typeCount: byType.0.totalCount, authorCount: byAuthor.0.totalCount)
++            }
++            return (source, source == .byType ? byType : byAuthor)
++        }
++    }
++
++    let initialMatches = initialState?.chatModsMatches ?? 0
++    let initialCount = (initialState?.main.messages.count ?? 0) + (initialState?.additional?.messages.count ?? 0)
++    return Signal { subscriber in
++        let disposable = MetaDisposable()
++        func process(_ source: ChatModsSearchSource, _ page: Page, previousCount: Int, pageNumber: Int) {
++            let result = page.0
++            var nextState = page.1
++            let messages = result.messages.filter { message in
++                if source == .byType {
++                    return (message.author?.id ?? message.id.peerId) == fromId
++                } else {
++                    return kind.matches(message)
++                }
++            }
++            let rawCount = nextState.main.messages.count + (nextState.additional?.messages.count ?? 0)
++            let advanced = rawCount > previousCount
++            let completed = result.completed || !advanced || nextState.chatModsRequestFailed
++            if ChatModsSearchSource.needsAnotherPage(newMatches: messages.count - initialMatches, pages: pageNumber, completed: completed, advanced: advanced) {
++                disposable.set((request(source, cursor: nextState)
++                |> delay(0.3, queue: Queue.concurrentDefaultQueue())).start(next: { next in
++                    process(source, next, previousCount: rawCount, pageNumber: pageNumber + 1)
++                }))
++                return
++            }
++            nextState.chatModsKind = kind
++            nextState.chatModsSource = source
++            nextState.chatModsMatches = messages.count
++            let filtered = SearchMessagesResult(messages: messages, readStates: result.readStates, threadInfo: result.threadInfo, totalCount: Int32(clamping: messages.count), completed: completed)
++            subscriber.putNext((filtered, nextState))
++            subscriber.putCompletion()
++        }
++        let start = first.start(next: { source, page in
++            process(source, page, previousCount: initialCount, pageNumber: 1)
++        })
++        return ActionDisposable {
++            start.dispose()
++            disposable.dispose()
++        }
++    }
++}
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/TelegramEngineMessages.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/TelegramEngineMessages.swift
-index 7feca917..44607483 100644
+index 7feca917..5d209915 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/TelegramEngineMessages.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/TelegramEngineMessages.swift
 @@ -236,6 +236,44 @@ public extension TelegramEngine {
@@ -6300,6 +6635,18 @@ index 7feca917..44607483 100644
          public func clearCloudDraftsInteractively() -> Signal<Void, NoError> {
          	return _internal_clearCloudDraftsInteractively(postbox: self.account.postbox, network: self.account.network, accountPeerId: self.account.peerId)
          }
+@@ -285,7 +323,10 @@ public extension TelegramEngine {
+             return _internal_checkUrlAuthMatchCode(account: self.account, url: url, matchCode: matchCode)
+         }
+ 
+-        public func searchMessages(location: SearchMessagesLocation, query: String, state: SearchMessagesState?, centerId: MessageId? = nil, limit: Int32 = 100) -> Signal<(SearchMessagesResult, SearchMessagesState), NoError> {
++        public func searchMessages(location: SearchMessagesLocation, query: String, state: SearchMessagesState?, centerId: MessageId? = nil, limit: Int32 = 100, chatModsKind: ChatModsSearchKind? = nil) -> Signal<(SearchMessagesResult, SearchMessagesState), NoError> {
++            if let kind = chatModsKind ?? state?.chatModsKind {
++                return _internal_chatModsSearchMessages(account: self.account, location: location, query: query, state: state, centerId: centerId, limit: limit, kind: kind)
++            }
+             return _internal_searchMessages(account: self.account, location: location, query: query, state: state, centerId: centerId, limit: limit)
+         }
+         
 diff --git a/submodules/TelegramPresentationData/Sources/NumericFormat.swift b/submodules/TelegramPresentationData/Sources/NumericFormat.swift
 index 702bf96d..4b0e8bd5 100644
 --- a/submodules/TelegramPresentationData/Sources/NumericFormat.swift
@@ -7980,6 +8327,123 @@ index 846c1f22..4a072d43 100644
                          self.updatePublicDataPolling()
                          self.laidOutEnabled = enabled
                          if isMainThreadPass {
+diff --git a/submodules/TelegramUI/Components/Chat/ChatSearchNavigationContentNode/Sources/ChatSearchNavigationContentNode.swift b/submodules/TelegramUI/Components/Chat/ChatSearchNavigationContentNode/Sources/ChatSearchNavigationContentNode.swift
+index 5b255bed..6c3f7d52 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatSearchNavigationContentNode/Sources/ChatSearchNavigationContentNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatSearchNavigationContentNode/Sources/ChatSearchNavigationContentNode.swift
+@@ -25,6 +25,10 @@ public final class ChatSearchNavigationContentNode: NavigationBarContentNode {
+     private let backgroundContainer: GlassBackgroundContainerView
+     private let backgroundView: GlassBackgroundView
+     private let iconView: UIImageView
++    public var chatModsSelectKind: ((ChatModsSearchKind?) -> Void)?
++    private let chatModsFilterButton = UIButton(type: .system)
++    private var chatModsMenuKind: ChatModsSearchKind?
++    private var chatModsMenuLanguage: String?
+     private var activityIndicator: ActivityIndicator?
+     private let searchBar: SearchBarNode
+     private let close: (background: GlassBackgroundView, icon: UIImageView)
+@@ -92,6 +96,8 @@ public final class ChatSearchNavigationContentNode: NavigationBarContentNode {
+         
+         self.view.addSubview(self.backgroundContainer)
+         self.backgroundView.contentView.addSubview(self.searchBar.view)
++        self.chatModsFilterButton.isHidden = true
++        self.backgroundView.contentView.addSubview(self.chatModsFilterButton)
+         
+         self.backgroundContainer.contentView.addSubview(self.close.background)
+         self.close.background.contentView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.onCloseTapGesture(_:))))
+@@ -195,9 +201,12 @@ public final class ChatSearchNavigationContentNode: NavigationBarContentNode {
+             self.activityIndicator = nil
+             activityIndicator.view.removeFromSuperview()
+         }
+-        self.iconView.isHidden = self.hasActivity
++        self.iconView.isHidden = self.hasActivity || !self.chatModsFilterButton.isHidden
++        self.chatModsFilterButton.imageView?.isHidden = self.hasActivity
++        transition.setFrame(view: self.chatModsFilterButton, frame: CGRect(x: 0.0, y: 0.0, width: 40.0, height: 44.0))
+         
+-        let searchBarFrame = CGRect(origin: CGPoint(x: 36.0, y: 0.0), size: CGSize(width: backgroundFrame.width - 36.0 - 4.0, height: 44.0))
++        let leadingInset: CGFloat = self.chatModsFilterButton.isHidden ? 36.0 : 40.0
++        let searchBarFrame = CGRect(origin: CGPoint(x: leadingInset, y: 0.0), size: CGSize(width: max(0.0, backgroundFrame.width - leadingInset - 4.0), height: 44.0))
+         transition.setFrame(view: self.searchBar.view, frame: searchBarFrame)
+         self.searchBar.updateLayout(boundingSize: searchBarFrame.size, leftInset: 0.0, rightInset: 0.0, transition: transition.containedViewLayoutTransition)
+         
+@@ -237,8 +246,77 @@ public final class ChatSearchNavigationContentNode: NavigationBarContentNode {
+         self.searchBar.deactivate(clear: false)
+     }
+     
++    private func updateChatModsFilter(_ search: ChatSearchData, state: ChatPresentationInterfaceState) {
++        guard #available(iOS 14.0, *) else {
++            return
++        }
++        let button = self.chatModsFilterButton
++        let wasHidden = button.isHidden
++        var show = self.chatModsSelectKind != nil
++        if case .members = search.domain {
++            show = false
++        }
++        switch self.chatLocation {
++        case .peer, .replyThread:
++            if self.chatLocation.peerId?.namespace == Namespaces.Peer.SecretChat {
++                show = false
++            }
++        case .customChatContents:
++            show = false
++        }
++        button.isHidden = !show
++        self.iconView.isHidden = self.hasActivity || show
++        if wasHidden != button.isHidden, let params = self.params {
++            let _ = self.updateLayout(size: params.size, leftInset: params.leftInset, rightInset: params.rightInset, transition: .immediate)
++        }
++        guard show else {
++            return
++        }
++        let language = state.strings.baseLanguageCode
++        let selected = search.chatModsKind
++        button.tintColor = selected == nil ? state.theme.rootController.navigationSearchBar.inputIconColor : state.theme.chat.inputPanel.panelControlAccentColor
++        guard self.chatModsMenuLanguage != language || self.chatModsMenuKind != selected else {
++            return
++        }
++        self.chatModsMenuLanguage = language
++        self.chatModsMenuKind = selected
++        let ru = language == "ru"
++        func item(_ kind: ChatModsSearchKind?) -> (String, String) {
++            switch kind {
++            case nil: return (ru ? "Все типы" : "All types", "line.3.horizontal.decrease.circle")
++            case .photo: return (ru ? "Фотографии" : "Photos", "photo")
++            case .video: return (ru ? "Видео" : "Videos", "video")
++            case .document: return (ru ? "Файлы" : "Files", "doc")
++            case .link: return (ru ? "Ссылки" : "Links", "link")
++            case .music: return (ru ? "Музыка" : "Music", "music.note")
++            case .voice: return (ru ? "Голосовые" : "Voice messages", "mic")
++            case .roundVideo: return (ru ? "Кружки" : "Video messages", "video.circle")
++            case .gif: return ("GIF", "play.rectangle")
++            case .poll: return (ru ? "Опросы" : "Polls", "chart.bar")
++            case .location: return (ru ? "Геопозиции" : "Locations", "mappin.and.ellipse")
++            case .pinned: return (ru ? "Закреплённые" : "Pinned messages", "pin")
++            case .mention: return (ru ? "Упоминания меня" : "My mentions", "at")
++            }
++        }
++        let choices: [ChatModsSearchKind?] = [nil] + ChatModsSearchKind.allCases.map { Optional($0) }
++        let actions = choices.map { kind -> UIAction in
++            let (title, icon) = item(kind)
++            return UIAction(title: title, image: UIImage(systemName: icon), state: kind == selected ? .on : .off) { [weak self] _ in
++                self?.chatModsSelectKind?(kind)
++            }
++        }
++        let (title, icon) = item(selected)
++        button.accessibilityLabel = ru ? "Тип сообщения" : "Message type"
++        button.accessibilityValue = title
++        button.setImage(UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 18.0, weight: .medium)), for: .normal)
++        button.imageView?.isHidden = self.hasActivity
++        button.menu = UIMenu(title: button.accessibilityLabel ?? "", children: actions)
++        button.showsMenuAsPrimaryAction = true
++    }
++
+     public func update(presentationInterfaceState: ChatPresentationInterfaceState) {
+         if let search = presentationInterfaceState.search {
++            self.updateChatModsFilter(search, state: presentationInterfaceState)
+             self.searchBar.updateThemeAndStrings(
+                 theme: SearchBarNodeTheme(
+                     background: .clear,
 diff --git a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
 index 22e73b77..52bed25a 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
@@ -10174,7 +10638,7 @@ index d4effd3c..9471fed2 100644
              environment: {},
              containerSize: size
 diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
-index 6444271d..cadc7dcf 100644
+index 6444271d..cd7f50cf 100644
 --- a/submodules/TelegramUI/Sources/AppDelegate.swift
 +++ b/submodules/TelegramUI/Sources/AppDelegate.swift
 @@ -298,6 +298,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
@@ -10321,7 +10785,7 @@ index 6444271d..cadc7dcf 100644
          if #available(iOS 12.0, *) {
              UIApplication.shared.registerForRemoteNotifications()
          }
-@@ -2276,13 +2302,28 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -2276,16 +2302,34 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
          Logger.shared.log("App \(self.episodeId)", "terminating")
      }
      
@@ -10352,7 +10816,13 @@ index 6444271d..cadc7dcf 100644
      }
      
      func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable : Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
-@@ -3261,6 +3302,13 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
++        if userInfo["aps"] != nil && userInfo["com.google.firebase.auth"] == nil {
++            ChatModsPushProfile.observeRemote(Date())
++        }
+         let _ = (self.sharedContextPromise.get()
+         |> take(1)
+         |> deliverOnMainQueue).start(next: { sharedApplicationContext in
+@@ -3261,6 +3305,13 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
      }
      
      func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
@@ -10366,7 +10836,7 @@ index 6444271d..cadc7dcf 100644
          if response.notification.request.content.userInfo[CallUnlockVideoNotificationState.userInfoKey] != nil {
              if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
                  let _ = (self.sharedContextPromise.get()
-@@ -3469,17 +3517,25 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -3469,17 +3520,25 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
      
      @available(iOS 10.0, *)
      func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
@@ -10397,7 +10867,7 @@ index 6444271d..cadc7dcf 100644
          })
      }
 diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift b/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
-index bacb57f8..d3561463 100644
+index bacb57f8..afc71daf 100644
 --- a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
 +++ b/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
 @@ -275,6 +275,8 @@ extension ChatControllerImpl {
@@ -10460,7 +10930,39 @@ index bacb57f8..d3561463 100644
                      }
                  })
              }
-@@ -5541,7 +5576,7 @@ extension ChatControllerImpl {
+@@ -2275,7 +2310,8 @@ extension ChatControllerImpl {
+                 }
+                 
+                 strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: interactive, { current in
+-                    return current.updatedSearch(current.search == nil ? ChatSearchData(domain: domain).withUpdatedQuery(query) : current.search?.withUpdatedDomain(domain).withUpdatedQuery(query))
++                    let restoredQuery = current.search?.chatModsMemberQuery ?? query
++                    return current.updatedSearch(current.search == nil ? ChatSearchData(domain: domain).withUpdatedQuery(restoredQuery) : current.search?.withUpdatedDomain(domain).withUpdatedQuery(restoredQuery))
+                 }, completion: { [weak strongSelf] _ in
+                     guard let strongSelf else {
+                         return
+@@ -2406,17 +2442,18 @@ extension ChatControllerImpl {
+             self?.openCalendarSearch(timestamp: Int32(Date().timeIntervalSince1970), isMedia: false)
+         }, toggleMembersSearch: { [weak self] value in
+             if let strongSelf = self {
++                strongSelf.searchResultsController = nil
+                 strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, { state in
+                     if value {
+-                        return state.updatedSearch(ChatSearchData(query: "", domain: .members, domainSuggestionContext: .none, resultsState: nil))
++                        return state.updatedSearch(ChatSearchData(query: "", domain: .members, chatModsKind: state.search?.chatModsKind, chatModsMemberQuery: state.search?.chatModsKind == nil ? nil : state.search?.query))
+                     } else if let search = state.search {
+                         switch search.domain {
+                         case .everything, .tag:
+                             return state
+                         case .members:
+-                            return state.updatedSearch(ChatSearchData(query: "", domain: .everything, domainSuggestionContext: .none, resultsState: nil))
++                            return state.updatedSearch(ChatSearchData(query: search.chatModsMemberQuery ?? "", domain: .everything, chatModsKind: search.chatModsKind))
+                         case .member:
+-                            return state.updatedSearch(ChatSearchData(query: "", domain: .members, domainSuggestionContext: .none, resultsState: nil))
++                            return state.updatedSearch(ChatSearchData(query: "", domain: .members, chatModsKind: state.search?.chatModsKind, chatModsMemberQuery: state.search?.chatModsKind == nil ? nil : state.search?.query))
+                         }
+                     } else {
+                         return state
+@@ -5541,7 +5578,7 @@ extension ChatControllerImpl {
                          return EmptyDisposable
                      }
                      
@@ -10469,7 +10971,7 @@ index bacb57f8..d3561463 100644
                      subscriber.putCompletion()
                      return EmptyDisposable
                  } |> then(.complete() |> delay(1.0, queue: Queue.mainQueue())) |> restart
-@@ -5688,6 +5723,12 @@ extension ChatControllerImpl {
+@@ -5688,6 +5725,12 @@ extension ChatControllerImpl {
                      
                      self.chatDisplayNode.dismissInput()
                  }
@@ -11117,7 +11619,7 @@ index 51ea8df4..dd6ad209 100644
      
          let uploadingChatWallpaper: Signal<TelegramWallpaper?, NoError>
 diff --git a/submodules/TelegramUI/Sources/ChatControllerNode.swift b/submodules/TelegramUI/Sources/ChatControllerNode.swift
-index ea9b3ab6..18bd5806 100644
+index ea9b3ab6..c7f12083 100644
 --- a/submodules/TelegramUI/Sources/ChatControllerNode.swift
 +++ b/submodules/TelegramUI/Sources/ChatControllerNode.swift
 @@ -9,6 +9,7 @@ import SideColumnLayout
@@ -11176,7 +11678,26 @@ index ea9b3ab6..18bd5806 100644
                  containerSize: wallpaperBounds.size,
                  transition: transition
              )
-@@ -5543,10 +5560,34 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+@@ -4344,6 +4361,18 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+                         activate = true
+                     }
+                     self.searchNavigationNode = ChatSearchNavigationContentNode(context: self.context, theme: self.chatPresentationInterfaceState.theme, strings: self.chatPresentationInterfaceState.strings, chatLocation: self.chatPresentationInterfaceState.chatLocation, interaction: interfaceInteraction, presentationInterfaceState: self.chatPresentationInterfaceState)
++                    self.searchNavigationNode?.chatModsSelectKind = { [weak self] kind in
++                        guard let controller = self?.controller else {
++                            return
++                        }
++                        controller.searchResultsController = nil
++                        controller.updateChatPresentationInterfaceState(animated: true, interactive: true, { state in
++                            guard let search = state.search, search.chatModsKind != kind else {
++                                return state
++                            }
++                            return state.updatedSearch(search.withUpdatedChatModsKind(kind))
++                        })
++                    }
+                 }
+                 if let navigationBar = self.navigationBar {
+                     navigationBar.setContentNode(self.searchNavigationNode, animated: transitionIsAnimated)
+@@ -5543,10 +5572,34 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
          }
      }
  
@@ -11212,7 +11733,7 @@ index ea9b3ab6..18bd5806 100644
          self.historyNode.justSentTextMessage = true
          
          if let richTextInputNode = textInputPanelNode.richTextInputNode, richTextInputNode.isInputFirstResponder {
-@@ -5647,6 +5688,62 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+@@ -5647,6 +5700,62 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                  content: composeContent,
                  isNewMessage: effectivePresentationInterfaceState.interfaceState.editMessage == nil,
                  sendWithoutFormatting: sendWithoutFormatting) == .rich
@@ -11275,7 +11796,7 @@ index ea9b3ab6..18bd5806 100644
              
              var inlineStickers: [MediaId: Media] = [:]
              var firstLockedPremiumEmoji: TelegramMediaFile?
-@@ -5764,17 +5861,37 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+@@ -5764,17 +5873,37 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
              
              let trimmedInputText = effectiveInputText.string.trimmingCharacters(in: .whitespacesAndNewlines)
              let peerId = effectivePresentationInterfaceState.chatLocation.peerId
@@ -11319,7 +11840,7 @@ index ea9b3ab6..18bd5806 100644
                  }
                  mediaReference = webpage.flatMap(AnyMediaReference.standalone)
                  
-@@ -5796,8 +5913,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+@@ -5796,8 +5925,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                      var attributes: [MessageAttribute] = [RichTextMessageAttribute(instantPage: instantPage(from: composeContent), fullInstantPage: nil)]
  
                      // url-preview attribute parity (duplicated, not shared, to keep the text loop byte-identical)
@@ -11330,7 +11851,7 @@ index ea9b3ab6..18bd5806 100644
                              attributes.append(OutgoingContentInfoMessageAttribute(flags: [.disableLinkPreviews]))
                          } else {
                              attributes.append(WebpagePreviewMessageAttribute(leadingPreview: !urlPreview.positionBelowText, forceLargeMedia: urlPreview.largeMedia, isManuallyAdded: true, isSafe: false))
-@@ -5825,7 +5942,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+@@ -5825,7 +5954,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                      }
                      // Markdown conversion, trim, the 4096 split and each piece's entities:
                      // `chatComposerTextMessages` (TextFormat), shared with the composer harness's send-path oracle.
@@ -11339,7 +11860,7 @@ index ea9b3ab6..18bd5806 100644
                      for (text, entities) in textMessages.pieces {
                          do {
                              var attributes: [MessageAttribute] = []
-@@ -5833,8 +5950,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+@@ -5833,8 +5962,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                                  attributes.append(TextEntitiesMessageAttribute(entities: entities))
                              }
                              
@@ -11350,7 +11871,7 @@ index ea9b3ab6..18bd5806 100644
                                      attributes.append(OutgoingContentInfoMessageAttribute(flags: [.disableLinkPreviews]))
                                  } else {
                                      attributes.append(WebpagePreviewMessageAttribute(leadingPreview: !urlPreview.positionBelowText, forceLargeMedia: urlPreview.largeMedia, isManuallyAdded: true, isSafe: false))
-@@ -6366,7 +6483,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+@@ -6366,7 +6495,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
          self.displayVideoUnmuteTipDisposable?.dispose()
          self.displayVideoUnmuteTipDisposable = (combineLatest(queue: Queue.mainQueue(), ApplicationSpecificNotice.getVolumeButtonToUnmute(accountManager: self.context.sharedContext.accountManager), self.historyNode.hasVisiblePlayableItemNodes, self.historyNode.isInteractivelyScrolling)
          |> mapToSignal { notice, hasVisiblePlayableItemNodes, isInteractivelyScrolling -> Signal<Bool, NoError> in
@@ -11384,6 +11905,113 @@ index 59402084..92846c70 100644
              guard let self else {
                  (cameraView as? CameraHolder)?.restore()
                  return
+diff --git a/submodules/TelegramUI/Sources/ChatControllerUpdateSearch.swift b/submodules/TelegramUI/Sources/ChatControllerUpdateSearch.swift
+index 925b489d..01fb2040 100644
+--- a/submodules/TelegramUI/Sources/ChatControllerUpdateSearch.swift
++++ b/submodules/TelegramUI/Sources/ChatControllerUpdateSearch.swift
+@@ -20,6 +20,9 @@ extension ChatControllerImpl {
+                     return nil
+                 }
+                 if let index = resultsState.messageIndices.firstIndex(where: { $0.id == currentId }) {
++                    if search.chatModsKind != nil {
++                        return !resultsState.completed && index <= 4 ? resultsState.state : nil
++                    }
+                     if index <= limit / 2 {
+                         return resultsState.state
+                     }
+@@ -37,7 +40,7 @@ extension ChatControllerImpl {
+             }
+             
+             var reactions: [MessageReaction.Reaction]?
+-            if !search.query.isEmpty, let historyFilter = interfaceState.historyFilter {
++            if !search.query.isEmpty || search.chatModsKind != nil, let historyFilter = interfaceState.historyFilter {
+                 reactions = ReactionsMessageAttribute.reactionFromMessageTag(tag: historyFilter.customTag).flatMap {
+                     [$0]
+                 }
+@@ -45,13 +48,13 @@ extension ChatControllerImpl {
+             
+             switch search.domain {
+             case .everything:
+-                derivedSearchState = ChatSearchState(query: search.query, location: .peer(peerId: peerId, fromId: nil, tags: nil, reactions: reactions, threadId: threadId, minDate: nil, maxDate: nil), loadMoreState: loadMoreStateFromResultsState(search.resultsState))
++                derivedSearchState = ChatSearchState(query: search.query, location: .peer(peerId: peerId, fromId: nil, tags: nil, reactions: reactions, threadId: threadId, minDate: nil, maxDate: nil), loadMoreState: loadMoreStateFromResultsState(search.resultsState), chatModsKind: search.chatModsKind)
+             case let .tag(reaction):
+-                derivedSearchState = ChatSearchState(query: search.query, location: .peer(peerId: peerId, fromId: nil, tags: nil, reactions: reactions ?? [reaction], threadId: threadId, minDate: nil, maxDate: nil), loadMoreState: loadMoreStateFromResultsState(search.resultsState))
++                derivedSearchState = ChatSearchState(query: search.query, location: .peer(peerId: peerId, fromId: nil, tags: nil, reactions: reactions ?? [reaction], threadId: threadId, minDate: nil, maxDate: nil), loadMoreState: loadMoreStateFromResultsState(search.resultsState), chatModsKind: search.chatModsKind)
+             case .members:
+                 derivedSearchState = nil
+             case let .member(peer):
+-                derivedSearchState = ChatSearchState(query: search.query, location: .peer(peerId: peerId, fromId: peer.id, tags: nil, reactions: reactions, threadId: threadId, minDate: nil, maxDate: nil), loadMoreState: loadMoreStateFromResultsState(search.resultsState))
++                derivedSearchState = ChatSearchState(query: search.query, location: .peer(peerId: peerId, fromId: peer.id, tags: nil, reactions: reactions, threadId: threadId, minDate: nil, maxDate: nil), loadMoreState: loadMoreStateFromResultsState(search.resultsState), chatModsKind: search.chatModsKind)
+             }
+         }
+         
+@@ -59,9 +62,9 @@ extension ChatControllerImpl {
+             let previousSearchState = self.searchState
+             self.searchState = derivedSearchState
+             if let searchState = derivedSearchState {
+-                if previousSearchState?.query != searchState.query || previousSearchState?.location != searchState.location {
++                if previousSearchState?.query != searchState.query || previousSearchState?.location != searchState.location || previousSearchState?.chatModsKind != searchState.chatModsKind {
+                     var queryIsEmpty = false
+-                    if searchState.query.isEmpty {
++                    if searchState.query.isEmpty && searchState.chatModsKind == nil {
+                         if case let .peer(_, fromId, _, reactions, _, _, _) = searchState.location {
+                             if fromId == nil {
+                                 queryIsEmpty = true
+@@ -92,18 +95,19 @@ extension ChatControllerImpl {
+                             self.searchDisposable = searchDisposable
+                         }
+ 
+-                        let search = self.context.engine.messages.searchMessages(location: searchState.location, query: searchState.query, state: nil, limit: limit)
++                        let search = self.context.engine.messages.searchMessages(location: searchState.location, query: searchState.query, state: nil, limit: limit, chatModsKind: searchState.chatModsKind)
+                         |> delay(0.2, queue: Queue.mainQueue())
+-                        self.searchResult.set(search
+-                        |> map { (result, state) -> (SearchMessagesResult, SearchMessagesState, SearchMessagesLocation)? in
+-                            return (result, state, searchState.location)
+-                        })
+-                        
++                        self.searchResult.set(.single(nil))
++
+                         searchDisposable.set((search
+                         |> deliverOnMainQueue).startStrict(next: { [weak self] results, updatedState in
+                             guard let strongSelf = self else {
+                                 return
+                             }
++                            guard strongSelf.searchState?.query == searchState.query, strongSelf.searchState?.location == searchState.location, strongSelf.searchState?.chatModsKind == searchState.chatModsKind else {
++                                return
++                            }
++                            strongSelf.searchResult.set(.single((results, updatedState, searchState.location)))
+                             strongSelf.searchResultsCount.set(results.totalCount)
+                             var navigateIndex: EngineMessage.Index?
+                             strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, { current in
+@@ -147,12 +151,16 @@ extension ChatControllerImpl {
+                             searchDisposable = MetaDisposable()
+                             self.searchDisposable = searchDisposable
+                         }
+-                        searchDisposable.set((self.context.engine.messages.searchMessages(location: searchState.location, query: searchState.query, state: loadMoreState, limit: limit)
++                        searchDisposable.set((self.context.engine.messages.searchMessages(location: searchState.location, query: searchState.query, state: loadMoreState, limit: limit, chatModsKind: searchState.chatModsKind)
+                         |> delay(0.2, queue: Queue.mainQueue())
+                         |> deliverOnMainQueue).startStrict(next: { [weak self] results, updatedState in
+                             guard let strongSelf = self else {
+                                 return
+                             }
++                            guard strongSelf.searchState?.query == searchState.query, strongSelf.searchState?.location == searchState.location, strongSelf.searchState?.chatModsKind == searchState.chatModsKind else {
++                                return
++                            }
++                            strongSelf.searchResult.set(.single((results, updatedState, searchState.location)))
+                             strongSelf.searchResultsCount.set(results.totalCount)
+                             strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, { current in
+                                 if let data = current.search, let previousResultsState = data.resultsState {
+@@ -169,7 +177,9 @@ extension ChatControllerImpl {
+                         }))
+                     } else {
+                         self.searching.set(false)
+-                        self.searchResultsCount.set(0)
++                        if searchState.chatModsKind == nil {
++                            self.searchResultsCount.set(0)
++                        }
+                         self.searchDisposable?.set(nil)
+                     }
+                 }
 diff --git a/submodules/TelegramUI/Sources/ChatHistoryEntriesForView.swift b/submodules/TelegramUI/Sources/ChatHistoryEntriesForView.swift
 index 0a9ca111..effc12a0 100644
 --- a/submodules/TelegramUI/Sources/ChatHistoryEntriesForView.swift
@@ -12133,6 +12761,29 @@ index 43adb0dd..658d5e5f 100644
  final class ChatRateTranscriptionContextItem: ContextMenuCustomItem {
      fileprivate let context: AccountContext
      fileprivate let message: EngineRawMessage
+diff --git a/submodules/TelegramUI/Sources/ChatSearchState.swift b/submodules/TelegramUI/Sources/ChatSearchState.swift
+index 5b402de8..7b7f1162 100644
+--- a/submodules/TelegramUI/Sources/ChatSearchState.swift
++++ b/submodules/TelegramUI/Sources/ChatSearchState.swift
+@@ -5,4 +5,5 @@ struct ChatSearchState: Equatable {
+     let query: String
+     let location: SearchMessagesLocation
+     let loadMoreState: SearchMessagesState?
++    let chatModsKind: ChatModsSearchKind?
+ }
+diff --git a/submodules/TelegramUI/Sources/ChatTagSearchInputPanelNode.swift b/submodules/TelegramUI/Sources/ChatTagSearchInputPanelNode.swift
+index 816e4eee..5b9ef077 100644
+--- a/submodules/TelegramUI/Sources/ChatTagSearchInputPanelNode.swift
++++ b/submodules/TelegramUI/Sources/ChatTagSearchInputPanelNode.swift
+@@ -220,7 +220,7 @@ final class ChatTagSearchInputPanelNode: ChatInputPanelNode {
+                 canSearchMembers = false
+             }
+         }
+-        let displaySearchMembers = (params.interfaceState.search?.query.isEmpty ?? true) && canSearchMembers
++        let displaySearchMembers = ((params.interfaceState.search?.query.isEmpty ?? true) || params.interfaceState.search?.chatModsKind != nil) && canSearchMembers
+         
+         var canChangeListMode = false
+         
 diff --git a/submodules/TelegramUI/Sources/MentionChatInputContextPanelNode.swift b/submodules/TelegramUI/Sources/MentionChatInputContextPanelNode.swift
 index eb248ff0..1c9b07e9 100644
 --- a/submodules/TelegramUI/Sources/MentionChatInputContextPanelNode.swift
@@ -15534,10 +16185,10 @@ index 00000000..b2db05e1
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsPushProfile.swift b/submodules/TelegramUIPreferences/Sources/ChatModsPushProfile.swift
 new file mode 100644
-index 00000000..8af3dbdf
+index 00000000..574707ca
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsPushProfile.swift
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,164 @@
 +import Foundation
 +
 +// A provisioning profile describes capabilities allowed by the signer. Only
@@ -15554,23 +16205,41 @@ index 00000000..8af3dbdf
 +    // A re-signer can omit the embedded profile. Read only the entitlements
 +    // from our own thin arm64 executable. This is a routing hint, not proof
 +    // that the remote provider has credentials for this application.
-+    public static let signed: ChatModsPushProfile = {
++    public struct SignatureDetails: Equatable {
++        public let profile: ChatModsPushProfile
++        public let environment: ChatModsPushProfile
++        public let bundlePattern: String?
++
++        fileprivate static let unavailable = SignatureDetails(profile: .unavailable, environment: .unavailable, bundlePattern: nil)
++    }
++
++    public static let signature: SignatureDetails = {
 +        guard let url = Bundle.main.executableURL, let id = Bundle.main.bundleIdentifier else { return .unavailable }
-+        return readSignature(url, bundleId: id)
++        return inspectSignature(url, bundleId: id)
 +    }()
 +
++    public static var signed: ChatModsPushProfile {
++        return signature.profile
++    }
++
 +    public static var current: ChatModsPushProfile {
-+        return resolve(signed: signed, embedded: embedded)
++        // The signed executable determines the APNs environment. Keep the
++        // identifier mismatch visible independently from the routing hint.
++        return resolve(signed: signature.environment, embedded: embedded)
 +    }
 +
 +    public static func resolve(signed: ChatModsPushProfile, embedded: ChatModsPushProfile) -> ChatModsPushProfile {
 +        switch signed {
-+        case .production, .development: return signed
-+        default: return embedded
++        case .production, .development, .disabled: return signed
++        case .unavailable, .otherApp: return embedded
 +        }
 +    }
 +
 +    public static func readSignature(_ url: URL, bundleId: String) -> ChatModsPushProfile {
++        return inspectSignature(url, bundleId: bundleId).profile
++    }
++
++    public static func inspectSignature(_ url: URL, bundleId: String) -> SignatureDetails {
 +        guard let file = try? FileHandle(forReadingFrom: url) else { return .unavailable }
 +        defer { try? file.close() }
 +        func readBlock(_ offset: Int, _ count: Int) -> Data? {
@@ -15628,25 +16297,30 @@ index 00000000..8af3dbdf
 +              let end = data.range(of: Data("</plist>".utf8), in: start.upperBound..<data.endIndex),
 +              let plist = try? PropertyListSerialization.propertyList(from: data.subdata(in: start.lowerBound..<end.upperBound), format: nil) as? [String: Any],
 +              let entitlements = plist["Entitlements"] as? [String: Any] else { return .unavailable }
-+        return parse(entitlements, bundleId: bundleId)
++        return parse(entitlements, bundleId: bundleId).profile
 +    }
 +
-+    private static func parse(_ entitlements: [String: Any], bundleId: String) -> ChatModsPushProfile {
-+        guard !bundleId.isEmpty,
-+              let application = entitlements["application-identifier"] as? String,
-+              let separator = application.firstIndex(of: ".") else { return .unavailable }
-+        let pattern = String(application[application.index(after: separator)...])
-+        if pattern.hasSuffix("*") {
-+            guard bundleId.hasPrefix(pattern.dropLast()) else { return .otherApp }
-+        } else if pattern != bundleId {
-+            return .otherApp
-+        }
++    private static func parse(_ entitlements: [String: Any], bundleId: String) -> SignatureDetails {
++        guard !bundleId.isEmpty else { return .unavailable }
++        let environment: ChatModsPushProfile
 +        switch entitlements["aps-environment"] as? String {
-+        case "development": return .development
-+        case "production": return .production
-+        case nil: return .disabled
-+        default: return .unavailable
++        case "development": environment = .development
++        case "production": environment = .production
++        case nil: environment = .disabled
++        default: environment = .unavailable
 +        }
++        guard let application = entitlements["application-identifier"] as? String,
++              let separator = application.firstIndex(of: "."), separator != application.startIndex else {
++            return SignatureDetails(profile: .unavailable, environment: environment, bundlePattern: nil)
++        }
++        // Never show the developer prefix or other signing information.
++        let pattern = String(application[application.index(after: separator)...])
++        guard !pattern.isEmpty, pattern.utf8.count <= 255,
++              pattern.range(of: "^(?:[a-zA-Z0-9-]+[.])*([a-zA-Z0-9-]+|[*])$", options: .regularExpression) != nil else {
++            return SignatureDetails(profile: .unavailable, environment: environment, bundlePattern: nil)
++        }
++        let matches = pattern.hasSuffix("*") ? bundleId.hasPrefix(pattern.dropLast()) : pattern == bundleId
++        return SignatureDetails(profile: matches ? environment : .otherApp, environment: environment, bundlePattern: pattern)
 +    }
 +
 +    public var sandbox: Bool {
@@ -15661,12 +16335,14 @@ index 00000000..8af3dbdf
 +    public static let retry = Notification.Name("ChatMods.push.retry")
 +    public static private(set) var registered = false
 +    public static private(set) var errorCode: Int?
-+    public static private(set) var lastRemoteDate: Date?
++    private static let lastRemoteKey = "exteraGram.push.lastRemoteDate.v1"
++    public static private(set) var lastRemoteDate: Date? = UserDefaults.standard.object(forKey: lastRemoteKey) as? Date
 +
 +    public static func observeRemote(_ date: Date) {
 +        DispatchQueue.main.async {
 +            if let previous = lastRemoteDate, previous >= date { return }
 +            lastRemoteDate = date
++            UserDefaults.standard.set(date, forKey: lastRemoteKey)
 +            NotificationCenter.default.post(name: changed, object: nil)
 +        }
 +    }

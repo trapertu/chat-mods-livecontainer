@@ -52,6 +52,18 @@ private func checkImages() throws {
     precondition(inspect(image("TEAM." + appId, "development")) == .development)
     precondition(inspect(image("TEAM." + appId, nil)) == .disabled)
     precondition(inspect(image("TEAM.wrong.id", "production")) == .otherApp)
+    let different = ChatModsPushProfile.inspectSignature(url, bundleId: appId)
+    precondition(different.bundlePattern == "wrong.id" && different.environment == .production)
+    precondition(inspect(image("TEAM.wrong.id", "development")) == .otherApp)
+    let sandbox = ChatModsPushProfile.inspectSignature(url, bundleId: appId)
+    precondition(sandbox.profile == .otherApp && sandbox.environment == .development)
+    precondition(ChatModsPushProfile.resolve(signed: sandbox.environment, embedded: .production).sandbox)
+    precondition(inspect(image("TEAM.org.example.*", "production")) == .production)
+    precondition(inspect(image("TEAM.*", "development")) == .development)
+    precondition(inspect(image("TEAM.bad id", "production")) == .unavailable)
+    precondition(ChatModsPushProfile.inspectSignature(url, bundleId: appId).bundlePattern == nil)
+    precondition(inspect(image("TEAM.", "production")) == .unavailable)
+    precondition(ChatModsPushProfile.resolve(signed: .disabled, embedded: .production) == .disabled)
     for size in [0, 30, 39, 49, 61, 72, fixture.count - 1] {
         precondition(inspect(fixture.prefix(size)) == .unavailable)
     }
