@@ -5799,6 +5799,55 @@ index 949bad16..3aca1068 100644
          var consumeMessageIds: [MessageId] = []
          var readReactionOrPollVotesIds: [MessageId] = []
          
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/TelegramEngineMessages.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/TelegramEngineMessages.swift
+index 7feca917..44607483 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/TelegramEngineMessages.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/TelegramEngineMessages.swift
+@@ -236,6 +236,44 @@ public extension TelegramEngine {
+             self.account = account
+         }
+ 
++        // Read a local snapshot without advancing the channel's read state.
++        public func chatModsFeedChannels(includeArchived: Bool) -> Signal<[EnginePeer], NoError> {
++            return self.account.postbox.transaction { transaction -> [EnginePeer] in
++                var peers = transaction.getChatListPeers(groupId: .root, filterPredicate: nil, additionalFilter: { $0 is TelegramChannel })
++                if includeArchived {
++                    peers += transaction.getChatListPeers(groupId: Namespaces.PeerGroup.archive, filterPredicate: nil, additionalFilter: { $0 is TelegramChannel })
++                }
++                var seen = Set<EnginePeer.Id>()
++                return peers.compactMap { peer -> EnginePeer? in
++                    guard let channel = peer as? TelegramChannel, case .broadcast = channel.info,
++                          channel.participationStatus == .member, channel.restrictionInfo == nil,
++                          seen.insert(channel.id).inserted else { return nil }
++                    return .channel(channel)
++                }
++            }
++        }
++
++        public func chatModsFeedPosts(channels: [EnginePeer], limit: Int) -> Signal<[(channel: EnginePeer, message: EngineMessage, unread: Bool)], NoError> {
++            return self.account.postbox.transaction { transaction -> [(channel: EnginePeer, message: EngineMessage, unread: Bool)] in
++                var posts: [(channel: EnginePeer, message: EngineMessage, unread: Bool)] = []
++                for peer in channels {
++                    guard case let .channel(channel) = peer, case .broadcast = channel.info else { continue }
++                    let read = transaction.getCombinedPeerReadState(channel.id)
++                    var groups = Set<Int64>()
++                    transaction.scanTopMessages(peerId: channel.id, namespace: Namespaces.Message.Cloud, limit: limit) { message in
++                        guard !message.containsSecretMedia, !message.hasMediaViewTimer,
++                              !message.attributes.contains(where: { $0 is RestrictedContentMessageAttribute }),
++                              !message.media.contains(where: { $0 is TelegramMediaExpiredContent || $0 is TelegramMediaAction || $0 is TelegramMediaPaidContent }) else { return true }
++                        if let key = message.groupingKey, !groups.insert(key).inserted { return true }
++                        let unread = message.flags.contains(.Incoming) && read?.isIncomingMessageIndexRead(message.index) == false
++                        posts.append((peer, EngineMessage(message), unread))
++                        return true
++                    }
++                }
++                return posts
++            }
++        }
++
+         public func clearCloudDraftsInteractively() -> Signal<Void, NoError> {
+         	return _internal_clearCloudDraftsInteractively(postbox: self.account.postbox, network: self.account.network, accountPeerId: self.account.peerId)
+         }
 diff --git a/submodules/TelegramPresentationData/Sources/NumericFormat.swift b/submodules/TelegramPresentationData/Sources/NumericFormat.swift
 index 702bf96d..4b0e8bd5 100644
 --- a/submodules/TelegramPresentationData/Sources/NumericFormat.swift
@@ -10194,10 +10243,10 @@ index 1001ce26..0f2e85c5 100644
                  gesture: gesture,
 diff --git a/submodules/TelegramUI/Sources/Chat/ChatModsExportMessages.swift b/submodules/TelegramUI/Sources/Chat/ChatModsExportMessages.swift
 new file mode 100644
-index 00000000..25675d7f
+index 00000000..e107f51d
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/Chat/ChatModsExportMessages.swift
-@@ -0,0 +1,304 @@
+@@ -0,0 +1,305 @@
 +import Foundation
 +import UIKit
 +import ImageIO
@@ -10321,6 +10370,7 @@ index 00000000..25675d7f
 +            self.titleText = message.enginePeers[message.id.peerId]?.displayTitle(strings: presentation.strings, displayOrder: presentation.nameDisplayOrder) ?? ""
 +        }
 +        let account = context.account
++        let resources = context.engine.resources
 +        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
 +            let format = DateFormatter()
 +            format.dateStyle = .short
@@ -10329,7 +10379,7 @@ index 00000000..25675d7f
 +                let photo = message.media.compactMap { $0 as? TelegramMediaImage }.first
 +                var image: UIImage?
 +                for representation in (photo?.representations ?? []).reversed() {
-+                    guard let path = account.postbox.mediaBox.completedResourcePath(representation.resource),
++                    guard let path = resources.completedResourcePath(id: EngineMediaResource.Id(representation.resource.id)),
 +                          let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) else { continue }
 +                    let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: messages.count > 16 ? 320 : 640]
 +                    if let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
@@ -12234,21 +12284,18 @@ index 4c17d35e..ee8349c5 100644
                  guard let strongSelf = self, let context = context else {
                      return
 diff --git a/submodules/TelegramUI/Sources/TelegramRootController.swift b/submodules/TelegramUI/Sources/TelegramRootController.swift
-index 66e74ffe..2b7f948b 100644
+index 66e74ffe..d5defaa6 100644
 --- a/submodules/TelegramUI/Sources/TelegramRootController.swift
 +++ b/submodules/TelegramUI/Sources/TelegramRootController.swift
-@@ -3,8 +3,10 @@ import UIKit
- import Display
- import AsyncDisplayKit
+@@ -5,6 +5,7 @@ import AsyncDisplayKit
  import TelegramCore
-+import Postbox
  import SwiftSignalKit
  import TelegramPresentationData
 +import TelegramUIPreferences
  import AccountContext
  import ProfileScreen
  import ContactListUI
-@@ -84,6 +86,9 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+@@ -84,6 +85,9 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
      public var callListController: CallListController?
      public var chatListController: ChatListController?
      public var accountSettingsController: PeerInfoScreen?
@@ -12258,7 +12305,7 @@ index 66e74ffe..2b7f948b 100644
      public var newsController: NewsScreen?
      
      private var permissionsDisposable: Disposable?
-@@ -203,7 +208,24 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+@@ -203,7 +207,24 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
          super.containerLayoutUpdated(layout, transition: transition)
      }
      
@@ -12283,7 +12330,7 @@ index 66e74ffe..2b7f948b 100644
          let tabBarController = TabBarControllerImpl(theme: self.presentationData.theme, strings: self.presentationData.strings)
          tabBarController.navigationPresentation = .master
          // The server's killswitch for swipes between tabs: any value turns them off, from the next swipe on.
-@@ -211,7 +233,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+@@ -211,7 +232,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
              guard let self else {
                  return false
              }
@@ -12292,7 +12339,7 @@ index 66e74ffe..2b7f948b 100644
          }
          let chatListController = self.context.sharedContext.makeChatListController(context: self.context, location: .chatList(groupId: .root), controlsHistoryPreload: true, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: !GlobalExperimentalSettings.isAppStoreBuild, isSideList: false)
          if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
-@@ -239,6 +261,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+@@ -239,6 +260,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
              controllers.append(newsController)
          }
          controllers.append(chatListController)
@@ -12300,7 +12347,7 @@ index 66e74ffe..2b7f948b 100644
          
          var restoreSettignsController: (ViewController & SettingsController)?
          if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
-@@ -296,6 +319,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+@@ -296,6 +318,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
              controllers.append(newsController)
          }
          controllers.append(self.chatListController!)
@@ -12308,7 +12355,7 @@ index 66e74ffe..2b7f948b 100644
          controllers.append(self.accountSettingsController!)
  
          // A removed selected tab would otherwise fall back to index 0 (Contacts): select Chats instead.
-@@ -1015,3 +1039,322 @@ extension MediaEditorScreenImpl.Result: @retroactive MediaEditorScreenResult {
+@@ -1015,3 +1038,307 @@ extension MediaEditorScreenImpl.Result: @retroactive MediaEditorScreenResult {
      }
  }
  #endif
@@ -12496,17 +12543,11 @@ index 66e74ffe..2b7f948b 100644
 +        let generation = self.generation
 +        self.loading = true
 +        self.applyFilters()
-+        let signal = self.context.account.postbox.transaction { transaction -> [TelegramChannel] in
-+            var peers = transaction.getChatListPeers(groupId: .root, filterPredicate: nil, additionalFilter: { $0 is TelegramChannel })
-+            if includeArchived {
-+                peers += transaction.getChatListPeers(groupId: Namespaces.PeerGroup.archive, filterPredicate: nil, additionalFilter: { $0 is TelegramChannel })
-+            }
-+            var seen = Set<Int64>()
++        let signal = self.context.engine.messages.chatModsFeedChannels(includeArchived: includeArchived)
++        |> map { peers -> [TelegramChannel] in
 +            return peers.compactMap { peer -> TelegramChannel? in
-+                guard let channel = peer as? TelegramChannel, case .broadcast = channel.info,
-+                      channel.participationStatus == .member, channel.restrictionInfo == nil,
-+                      filters.matchesRole(creator: channel.flags.contains(.isCreator), administrator: channel.adminRights != nil),
-+                      seen.insert(channel.id.toInt64()).inserted else { return nil }
++                guard case let .channel(channel) = peer,
++                      filters.matchesRole(creator: channel.flags.contains(.isCreator), administrator: channel.adminRights != nil) else { return nil }
 +                return channel
 +            }
 +        }
@@ -12529,23 +12570,14 @@ index 66e74ffe..2b7f948b 100644
 +            return
 +        }
 +        let batch = channels.prefix(12)
-+        let signal = self.context.account.postbox.transaction { transaction -> [Post] in
-+            var posts: [Post] = []
-+            for channel in batch {
-+                let read = transaction.getCombinedPeerReadState(channel.id)
-+                var groups = Set<Int64>()
-+                transaction.scanTopMessages(peerId: channel.id, namespace: Namespaces.Message.Cloud, limit: limit) { message in
-+                    guard !message.containsSecretMedia, !message.hasMediaViewTimer,
-+                          !message.attributes.contains(where: { $0 is RestrictedContentMessageAttribute }),
-+                          !message.media.contains(where: { $0 is TelegramMediaExpiredContent || $0 is TelegramMediaAction || $0 is TelegramMediaPaidContent }) else { return true }
-+                    if let key = message.groupingKey, !groups.insert(key).inserted { return true }
-+                    let body = message.text.isEmpty ? (message.media.contains(where: { $0 is TelegramMediaImage }) ? "Фотография" : "Вложение") : String(message.text.prefix(1200))
-+                    let unread = message.flags.contains(.Incoming) && read?.isIncomingMessageIndexRead(message.index) == false
-+                    posts.append(Post(channel: channel, id: message.id, timestamp: message.timestamp, text: body, unread: unread))
-+                    return true
-+                }
++        let signal = self.context.engine.messages.chatModsFeedPosts(channels: batch.map { EnginePeer.channel($0) }, limit: limit)
++        |> map { entries -> [Post] in
++            return entries.compactMap { entry -> Post? in
++                guard case let .channel(channel) = entry.channel else { return nil }
++                let message = entry.message
++                let body = message.text.isEmpty ? (message.media.contains(where: { $0 is TelegramMediaImage }) ? "Фотография" : "Вложение") : String(message.text.prefix(1200))
++                return Post(channel: channel, id: message.id, timestamp: message.timestamp, text: body, unread: entry.unread)
 +            }
-+            return posts
 +        }
 +        self.task.set((signal |> deliverOnMainQueue).start(next: { [weak self] posts in
 +            guard let self, self.generation == generation else { return }
