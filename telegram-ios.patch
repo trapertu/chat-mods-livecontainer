@@ -2928,10 +2928,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..bb726d5f
+index 00000000..8743d325
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2545 @@
+@@ -0,0 +1,2548 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -4189,7 +4189,7 @@ index 00000000..bb726d5f
 +            "Меню сообщения",
 +            "Группировать меню сообщения",
 +            "Сообщения",
-+            "Экспорт в PNG", "Сохранить в PNG", "Название чата", "Авторы", "Дата и время", "Подпись exteraGram",
++            "Экспорт истории", "Экспорт чата", "Экспорт в PNG", "Сохранить в PNG", "Название чата", "Авторы", "Дата и время", "Подпись exteraGram",
 +            "Распознавание голоса",
 +            "Язык распознавания",
 +            "Тип камеры для фото",
@@ -4757,6 +4757,9 @@ index 00000000..bb726d5f
 +        messages += group("Меню сообщения", [("Копировать фото", "menu.copy", true), ("Сохранить в Избранное", "menu.savedMessages", true), ("Сохранить в галерею", "menu.save", true), ("Повторить отправку", "menu.resend", false), ("Очистить", "menu.clear", false), ("История сообщений автора", "menu.author", true), ("История правок", "menu.history", true), ("Пожаловаться", "menu.report", true), ("Детали", "appearance.1", false)])
 +        messages.append(pref("Группировать меню сообщения", "groupMenu"))
 +        section("Сообщения", messages, "Группировка собирает доступные кнопки ответа, копирования, пересылки и редактирования внизу меню. «Повторить отправку» сразу отправляет сообщение или весь альбом в этот же чат. Жест повтора по-прежнему вставляет текст в черновик.")
++        section("Экспорт истории", [
++            pref("Экспорт чата", "exportHistory", true, note: "В меню сообщения. Период, только свои сообщения, вложения, HTML и JSON")
++        ], "Для сохранения удерживайте сообщение в нужном чате или теме. Архив ZIP сохраняется через приложение «Файлы».")
 +        section("Экспорт в PNG", [
 +            pref("Сохранить в PNG", "exportPNG", true, note: "В меню сообщения и при отправке выделенных сообщений."),
 +            pref("Название чата", "export.source", true),
@@ -6530,7 +6533,7 @@ index 949bad16..3aca1068 100644
          var readReactionOrPollVotesIds: [MessageId] = []
          
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/SearchMessages.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/SearchMessages.swift
-index d16a1001..c6a43574 100644
+index d16a1001..da397a6c 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/SearchMessages.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/SearchMessages.swift
 @@ -75,6 +75,10 @@ public struct SearchMessagesResult: Equatable {
@@ -6583,7 +6586,7 @@ index d16a1001..c6a43574 100644
              return (mergedResult(updatedState), updatedState)
          }
      }
-@@ -1164,3 +1169,150 @@ func _internal_refreshGlobalPostSearchState(account: Account) -> Signal<Never, N
+@@ -1164,3 +1169,209 @@ func _internal_refreshGlobalPostSearchState(account: Account) -> Signal<Never, N
          |> ignoreValues
      }
  }
@@ -6734,8 +6737,67 @@ index d16a1001..c6a43574 100644
 +        }
 +    }
 +}
++
++public struct ChatModsHistoryPage {
++    public let messages: [EngineMessage]
++    public let nextOffset: Int32?
++    public let total: Int
++}
++
++// Exporting uses independent server cursors, without opening a chat or changing
++// its read state. A nil page is a failure, never an empty end-of-history marker.
++func _internal_chatModsHistoryPage(account: Account, peerId: PeerId, threadId: Int64?, offsetId: Int32) -> Signal<ChatModsHistoryPage?, NoError> {
++    guard peerId.namespace != Namespaces.Peer.SecretChat, offsetId >= 0 else { return .single(nil) }
++    func allowed(_ transaction: Transaction) -> Bool {
++        guard let peer = transaction.getPeer(peerId), !peer.isCopyProtectionEnabled else { return false }
++        if let user = transaction.getPeerCachedData(peerId: peerId) as? CachedUserData, user.flags.contains(.copyProtectionEnabled) {
++            return false
++        }
++        return true
++    }
++    return account.postbox.transaction { transaction -> Signal<Api.messages.Messages?, NoError> in
++        guard allowed(transaction), let peer = transaction.getPeer(peerId), let input = apiInputPeer(peer) else { return .single(nil) }
++        let request: Signal<Api.messages.Messages, MTRpcError>
++        if let threadId {
++            if peerId == account.peerId || peer.isMonoForum {
++                guard let sub = transaction.getPeer(PeerId(threadId)), let saved = apiInputPeer(sub) else { return .single(nil) }
++                let parent = peerId == account.peerId ? nil : input
++                request = account.network.request(Api.functions.messages.getSavedHistory(flags: parent == nil ? 0 : 1, parentPeer: parent, peer: saved, offsetId: offsetId, offsetDate: 0, addOffset: 0, limit: 100, maxId: 0, minId: 0, hash: 0), automaticFloodWait: false)
++            } else {
++                guard let topic = Int32(exactly: threadId), topic > 0 else { return .single(nil) }
++                request = account.network.request(Api.functions.messages.getReplies(peer: input, msgId: topic, offsetId: offsetId, offsetDate: 0, addOffset: 0, limit: 100, maxId: 0, minId: 0, hash: 0), automaticFloodWait: false)
++            }
++        } else {
++            request = account.network.request(Api.functions.messages.getHistory(peer: input, offsetId: offsetId, offsetDate: 0, addOffset: 0, limit: 100, maxId: 0, minId: 0, hash: 0), automaticFloodWait: false)
++        }
++        return request
++        |> map(Optional.init)
++        |> `catch` { _ -> Signal<Api.messages.Messages?, NoError> in .single(nil) }
++    }
++    |> switchToLatest
++    |> mapToSignal { result -> Signal<ChatModsHistoryPage?, NoError> in
++        guard let result else { return .single(nil) }
++        let raw: [Api.Message]
++        switch result {
++        case let .messages(data): raw = data.messages
++        case let .messagesSlice(data): raw = data.messages
++        case let .channelMessages(data): raw = data.messages
++        case .messagesNotModified: return .single(nil)
++        }
++        let oldest = raw.compactMap { $0.id()?.id }.filter { $0 > 0 && (offsetId == 0 || $0 < offsetId) }.min()
++        if !raw.isEmpty && oldest == nil { return .single(nil) }
++        return account.postbox.transaction { transaction -> ChatModsHistoryPage? in
++            guard allowed(transaction), let rendered = mergedState(transaction: transaction, seedConfiguration: account.postbox.seedConfiguration, accountPeerId: account.peerId, state: nil, result: result) else { return nil }
++            let messages = rendered.messages.compactMap { message -> EngineMessage? in
++                guard message.id.peerId == peerId, message.id.id > 0, offsetId == 0 || message.id.id < offsetId else { return nil }
++                return EngineMessage(message)
++            }
++            return ChatModsHistoryPage(messages: messages, nextOffset: oldest, total: Int(rendered.totalCount))
++        }
++    }
++}
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/TelegramEngineMessages.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/TelegramEngineMessages.swift
-index 7feca917..5d209915 100644
+index 7feca917..43a078b3 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/TelegramEngineMessages.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/TelegramEngineMessages.swift
 @@ -236,6 +236,44 @@ public extension TelegramEngine {
@@ -6783,7 +6845,7 @@ index 7feca917..5d209915 100644
          public func clearCloudDraftsInteractively() -> Signal<Void, NoError> {
          	return _internal_clearCloudDraftsInteractively(postbox: self.account.postbox, network: self.account.network, accountPeerId: self.account.peerId)
          }
-@@ -285,7 +323,10 @@ public extension TelegramEngine {
+@@ -285,10 +323,17 @@ public extension TelegramEngine {
              return _internal_checkUrlAuthMatchCode(account: self.account, url: url, matchCode: matchCode)
          }
  
@@ -6795,6 +6857,13 @@ index 7feca917..5d209915 100644
              return _internal_searchMessages(account: self.account, location: location, query: query, state: state, centerId: centerId, limit: limit)
          }
          
++        public func chatModsHistoryPage(peerId: EnginePeer.Id, threadId: Int64?, offsetId: Int32) -> Signal<ChatModsHistoryPage?, NoError> {
++            return _internal_chatModsHistoryPage(account: self.account, peerId: peerId, threadId: threadId, offsetId: offsetId)
++        }
++
+         public func getSearchMessageCount(location: SearchMessagesLocation, query: String) -> Signal<Int?, NoError> {
+             return _internal_getSearchMessageCount(account: self.account, location: location, query: query)
+         }
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Peers/ChatListFiltering.swift b/submodules/TelegramCore/Sources/TelegramEngine/Peers/ChatListFiltering.swift
 index 5397b6a6..1edb32e4 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Peers/ChatListFiltering.swift
@@ -12040,7 +12109,7 @@ index 1001ce26..0f2e85c5 100644
                  gesture: gesture,
 diff --git a/submodules/TelegramUI/Sources/Chat/ChatModsExportMessages.swift b/submodules/TelegramUI/Sources/Chat/ChatModsExportMessages.swift
 new file mode 100644
-index 00000000..e107f51d
+index 00000000..fcd4e381
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/Chat/ChatModsExportMessages.swift
 @@ -0,0 +1,305 @@
@@ -12062,7 +12131,7 @@ index 00000000..e107f51d
 +        && chatModsExportAllowed(messages, copyProtected: copyProtected)
 +}
 +
-+private func chatModsExportAllowed(_ messages: [EngineMessage], copyProtected: Bool) -> Bool {
++func chatModsExportAllowed(_ messages: [EngineMessage], copyProtected: Bool) -> Bool {
 +    return !copyProtected
 +        && !messages.isEmpty
 +        && messages.allSatisfy { message in
@@ -12347,6 +12416,579 @@ index 00000000..e107f51d
 +        activity.popoverPresentationController?.barButtonItem = self.share
 +        activity.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: url) }
 +        self.present(activity, animated: true)
++    }
++}
+diff --git a/submodules/TelegramUI/Sources/Chat/ChatModsHistoryExport.swift b/submodules/TelegramUI/Sources/Chat/ChatModsHistoryExport.swift
+new file mode 100644
+index 00000000..359f9b00
+--- /dev/null
++++ b/submodules/TelegramUI/Sources/Chat/ChatModsHistoryExport.swift
+@@ -0,0 +1,567 @@
++import Foundation
++import UIKit
++import TelegramCore
++import TelegramUIPreferences
++import TelegramPresentationData
++import AccountContext
++import ChatPresentationInterfaceState
++import LocalizedPeerData
++import SwiftSignalKit
++import ZipArchive
++
++private typealias HistoryMedia = ChatModsHistoryMedia
++private typealias HistoryOptions = ChatModsHistoryOptions
++private typealias HistoryWriter = ChatModsHistoryArchive
++
++private struct HistoryAttachment {
++    let kind: HistoryMedia
++    let mime: String
++    let size: Int64?
++    let resource: EngineMediaResource.Id
++    let reference: MediaResourceReference
++
++    init?(_ message: EngineMessage) {
++        let reference = MessageReference(message._asMessage())
++        for media in message.media {
++            if let photo = media as? TelegramMediaImage, let image = photo.representations.max(by: { $0.dimensions.width < $1.dimensions.width }) {
++                self.kind = .photo
++                self.mime = "image/jpeg"
++                self.size = image.resource.size
++                self.resource = EngineMediaResource.Id(image.resource.id)
++                self.reference = ImageMediaReference.message(message: reference, media: photo).resourceReference(image.resource)
++                return
++            }
++            if let file = media as? TelegramMediaFile {
++                if file.isSticker || file.isVideoSticker || file.isAnimatedSticker { self.kind = .sticker }
++                else if file.isInstantVideo { self.kind = .roundVideo }
++                else if file.isVoice { self.kind = .voice }
++                else if file.isAnimated || file.mimeType == "image/gif" { self.kind = .gif }
++                else if file.isVideo { self.kind = .video }
++                else { self.kind = .file }
++                self.mime = file.mimeType
++                self.size = file.size ?? file.resource.size
++                self.resource = EngineMediaResource.Id(file.resource.id)
++                self.reference = FileMediaReference.message(message: reference, media: file).resourceReference(file.resource)
++                return
++            }
++        }
++        return nil
++    }
++}
++
++private final class ChatModsExportJob {
++    struct ResultInfo {
++        let file: URL
++        let messages: Int
++        let attachments: Int
++        let skippedFiles: Int
++    }
++
++    private let context: AccountContext
++    private let peerId: EnginePeer.Id
++    private let threadId: Int64?
++    private let title: String
++    private let options: HistoryOptions
++    private let queue = DispatchQueue(label: "exteraGram.export.history", qos: .utility)
++    private let disposable = MetaDisposable()
++    private let lock = NSLock()
++    private var stopped = false
++    private var writer: HistoryWriter?
++    private var offset: Int32 = 0
++    private var scanned = 0
++    private var files = 0
++    private var skipped = 0
++    private var expected = 0
++    private let root = FileManager.default.temporaryDirectory.appendingPathComponent("exteraGram-export-" + UUID().uuidString, isDirectory: true)
++    private let onProgress: (Int, Int, Int) -> Void
++    private let onCompletion: (ResultInfo?, String?) -> Void
++
++    init(context: AccountContext, peerId: EnginePeer.Id, threadId: Int64?, title: String, options: HistoryOptions, progress: @escaping (Int, Int, Int) -> Void, completion: @escaping (ResultInfo?, String?) -> Void) {
++        self.context = context
++        self.peerId = peerId
++        self.threadId = threadId
++        self.title = title
++        self.options = options
++        self.onProgress = progress
++        self.onCompletion = completion
++    }
++
++    private var cancelled: Bool {
++        self.lock.lock()
++        defer { self.lock.unlock() }
++        return self.stopped
++    }
++
++    deinit {
++        self.disposable.dispose()
++        let root = self.root
++        self.queue.async {
++            try? FileManager.default.removeItem(at: root)
++        }
++    }
++
++    func cancel() {
++        self.lock.lock()
++        self.stopped = true
++        self.lock.unlock()
++        self.disposable.dispose()
++        let root = self.root
++        self.queue.async {
++            try? FileManager.default.removeItem(at: root)
++        }
++    }
++
++    func start() {
++        self.queue.async { [weak self] in
++            guard let self, !self.cancelled else { return }
++            do {
++                try FileManager.default.createDirectory(at: self.root, withIntermediateDirectories: false, attributes: [.protectionKey: FileProtectionType.complete])
++                self.writer = try HistoryWriter(directory: self.root, title: self.title, format: self.options.format)
++                self.loadPage()
++            } catch {
++                self.fail("Не удалось создать временную папку. Проверьте свободное место.")
++            }
++        }
++    }
++
++    private func fail(_ message: String) {
++        guard !self.cancelled else { return }
++        self.disposable.set(nil)
++        try? FileManager.default.removeItem(at: self.root)
++        DispatchQueue.main.async { [weak self] in
++            guard let self, !self.cancelled else { return }
++            self.onCompletion(nil, message)
++        }
++    }
++
++    private func loadPage() {
++        guard !self.cancelled else { return }
++        let offset = self.offset
++        self.disposable.set((self.context.engine.messages.chatModsHistoryPage(peerId: self.peerId, threadId: self.threadId, offsetId: offset)
++        |> timeout(75.0, queue: Queue.concurrentDefaultQueue(), alternate: .single(nil))
++        |> take(1)).start(next: { [weak self] page in
++            self?.queue.async { [weak self] in
++                guard let self, !self.cancelled, self.offset == offset else { return }
++                guard let page else {
++                    self.fail("Не удалось получить историю. Проверьте соединение и разрешение на сохранение сообщений. Неполный архив удалён.")
++                    return
++                }
++                self.processPage(page)
++            }
++        }))
++    }
++
++    private func processPage(_ page: ChatModsHistoryPage) {
++        guard let writer = self.writer, !self.cancelled else { return }
++        self.expected = max(self.expected, page.total)
++        self.scanned += page.messages.count
++        let values = page.messages.filter { message in
++            guard self.options.allows(timestamp: message.timestamp, mine: message.author?.id == self.context.account.peerId),
++                  chatModsExportAllowed([message], copyProtected: false),
++                  !message.attributes.contains(where: { $0 is AutoremoveTimeoutMessageAttribute || $0 is AutoclearTimeoutMessageAttribute }) else { return false }
++            return true
++        }
++        let next = page.nextOffset
++        let reachedDate = page.messages.contains { $0.timestamp < self.options.since }
++        let presentation = self.context.sharedContext.currentPresentationData.with { $0 }
++        var entries: [HistoryWriter.Entry] = []
++        func process(_ index: Int) {
++            guard !self.cancelled else { return }
++            if index == values.count {
++                do {
++                    try writer.appendPage(entries)
++                } catch {
++                    self.fail("Ошибка при записи архива. Проверьте свободное место.")
++                    return
++                }
++                let scanned = self.scanned
++                let expected = self.expected
++                let saved = writer.count
++                DispatchQueue.main.async { [weak self] in
++                    guard let self, !self.cancelled else { return }
++                    self.onProgress(scanned, expected, saved)
++                }
++                if let next, !reachedDate {
++                    guard next > 0, self.offset == 0 || next < self.offset else {
++                        self.fail("Telegram повторно вернул ту же страницу. Экспорт остановлен.")
++                        return
++                    }
++                    self.offset = next
++                    self.queue.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.loadPage() }
++                } else {
++                    self.finish()
++                }
++                return
++            }
++            let message = values[index]
++            let media = HistoryAttachment(message)
++            var replyId: Int32?
++            for case let reply as ReplyMessageAttribute in message.attributes where reply.messageId.peerId == self.peerId {
++                replyId = reply.messageId.id
++                break
++            }
++            let author = message.author?.displayTitle(strings: presentation.strings, displayOrder: presentation.nameDisplayOrder) ?? ""
++            func record(_ file: String?) {
++                if !message.text.isEmpty || media != nil {
++                    entries.append(HistoryWriter.Entry(id: message.id.id, date: message.timestamp, author: author, text: message.text, media: media?.kind, attachment: file, replyTo: replyId))
++                }
++                self.queue.async { process(index + 1) }
++            }
++            guard let media, self.options.media.contains(media.kind) else { record(nil); return }
++            self.copyAttachment(media, id: message.id.id, into: writer.output, completion: record)
++        }
++        process(0)
++    }
++
++    private func copyAttachment(_ item: HistoryAttachment, id: Int32, into output: URL, completion: @escaping (String?) -> Void) {
++        guard !self.cancelled else { return }
++        if let size = item.size, size > self.options.maxBytes {
++            self.skipped += 1
++            completion(nil)
++            return
++        }
++        let resources = self.context.engine.resources
++        func copyCached() {
++            guard !self.cancelled else { return }
++            guard let path = resources.completedResourcePath(id: item.resource),
++                  let attributes = try? FileManager.default.attributesOfItem(atPath: path),
++                  let number = attributes[.size] as? NSNumber,
++                  self.options.canCopy(kind: item.kind, bytes: number.int64Value) else {
++                self.skipped += 1
++                completion(nil)
++                return
++            }
++            let suffix = item.kind.path(id: id, mime: item.mime)
++            do {
++                try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: output.appendingPathComponent(suffix))
++                self.files += 1
++                completion(suffix)
++            } catch {
++                self.skipped += 1
++                completion(nil)
++            }
++        }
++        // Never start a download of unknown size. A local copy can be measured first.
++        if self.options.download, let knownSize = item.size, self.options.canCopy(kind: item.kind, bytes: knownSize), resources.completedResourcePath(id: item.resource) == nil {
++            let resource = resources.fetch(reference: item.reference, userLocation: .peer(self.peerId), userContentType: item.kind == .photo ? .image : .file)
++            |> timeout(90.0, queue: Queue.concurrentDefaultQueue(), alternate: .complete())
++            self.disposable.set(resource.start(error: { _ in
++                self.queue.async { copyCached() }
++            }, completed: {
++                self.queue.async { copyCached() }
++            }))
++        } else {
++            copyCached()
++        }
++    }
++
++    private func finish() {
++        guard let writer = self.writer, !self.cancelled else { return }
++        guard writer.count > 0 else {
++            self.fail("Нет доступных сообщений за выбранный период.")
++            return
++        }
++        do {
++            try writer.finish(cancelled: { self.cancelled })
++            guard !self.cancelled else { return }
++            let archive = self.root.appendingPathComponent("exteraGram-chat.zip")
++            guard SSZipArchive.createZipFile(atPath: archive.path, withContentsOfDirectory: writer.output.path) else {
++                self.fail("Не удалось собрать ZIP. Проверьте свободное место.")
++                return
++            }
++            try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: archive.path)
++            try? FileManager.default.removeItem(at: writer.output)
++            let result = ResultInfo(file: archive, messages: writer.count, attachments: self.files, skippedFiles: self.skipped)
++            DispatchQueue.main.async { [weak self] in
++                guard let self, !self.cancelled else { return }
++                self.onCompletion(result, nil)
++            }
++        } catch {
++            self.fail("Не удалось завершить экспорт.")
++        }
++    }
++}
++
++func chatModsOfferHistoryExport(_ state: ChatPresentationInterfaceState) -> Bool {
++    guard !state.copyProtectionEnabled, let peerId = state.chatLocation.peerId, peerId.namespace != Namespaces.Peer.SecretChat,
++          UserDefaults.standard.object(forKey: "ChatMods.exportHistory") as? Bool != false else { return false }
++    if case .scheduledMessages = state.subject { return false }
++    if case .customChatContents = state.subject { return false }
++    return true
++}
++
++func chatModsPresentHistoryExport(_ controller: ChatControllerImpl) {
++    let state = controller.presentationInterfaceState
++    guard chatModsOfferHistoryExport(state), let peerId = state.chatLocation.peerId, let peer = state.renderedPeer?.peer,
++          let root = controller.view.window?.rootViewController else { return }
++    let presentation = controller.context.sharedContext.currentPresentationData.with { $0 }
++    let title = EnginePeer(peer).displayTitle(strings: presentation.strings, displayOrder: presentation.nameDisplayOrder)
++    let screen = ChatModsHistoryScreen(context: controller.context, peerId: peerId, threadId: state.chatLocation.threadId, title: title)
++    var host = root
++    while let child = host.presentedViewController { host = child }
++    host.present(UINavigationController(rootViewController: screen), animated: true)
++}
++
++private final class ChatModsHistoryScreen: UITableViewController, UIDocumentPickerDelegate {
++    private let context: AccountContext
++    private let peerId: EnginePeer.Id
++    private let threadId: Int64?
++    private let chatTitle: String
++    private let defaults = UserDefaults.standard
++    private var format = ChatModsHistoryFormat.html
++    private var types: Set<HistoryMedia> = [.photo]
++    private var mine = false
++    private var download = false
++    private let sizes = [1, 4, 8, 16, 32, 64, 128, 256, 512]
++    private var limitMB = 8
++    private var dateRange = false
++    private let startDate = UIDatePicker()
++    private let endDate = UIDatePicker()
++    private var job: ChatModsExportJob?
++    private var result: ChatModsExportJob.ResultInfo?
++    private let progress = UILabel()
++    private let indicator = UIProgressView(progressViewStyle: .default)
++    private let exportButton = UIButton(type: .system)
++    private let statusBox = UIView()
++    private var running = false
++
++    init(context: AccountContext, peerId: EnginePeer.Id, threadId: Int64?, title: String) {
++        self.context = context
++        self.peerId = peerId
++        self.threadId = threadId
++        self.chatTitle = title
++        super.init(style: .insetGrouped)
++        self.title = threadId == nil ? "Экспорт чата" : "Экспорт темы"
++        self.format = ChatModsHistoryFormat(rawValue: self.defaults.integer(forKey: "ChatMods.history.format")) ?? .html
++        let savedLimit = self.defaults.integer(forKey: "ChatMods.history.limit")
++        if self.sizes.contains(savedLimit) { self.limitMB = savedLimit }
++        if let kinds = self.defaults.stringArray(forKey: "ChatMods.history.types") {
++            self.types = Set(kinds.compactMap(HistoryMedia.init(rawValue:)))
++        }
++    }
++
++    required init?(coder: NSCoder) { return nil }
++
++    deinit {
++        self.job?.cancel()
++    }
++
++    override func viewDidLoad() {
++        super.viewDidLoad()
++        self.navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: self, action: #selector(self.closeScreen))
++        self.tableView.rowHeight = 52.0
++        self.tableView.allowsMultipleSelection = false
++        for picker in [self.startDate, self.endDate] {
++            picker.datePickerMode = .date
++            picker.preferredDatePickerStyle = .compact
++            picker.maximumDate = Date()
++        }
++        self.startDate.date = Calendar.current.date(byAdding: .month, value: -1, to: Date()) ?? Date()
++        self.endDate.date = Date()
++        self.exportButton.setTitle("Создать архив", for: .normal)
++        self.exportButton.titleLabel?.font = .systemFont(ofSize: 17.0, weight: .semibold)
++        self.exportButton.addTarget(self, action: #selector(self.exportPressed), for: .touchUpInside)
++        self.progress.numberOfLines = 0
++        self.progress.textAlignment = .center
++        self.progress.font = .systemFont(ofSize: 14.0)
++        self.progress.textColor = .secondaryLabel
++        self.progress.text = "Файл ZIP можно сохранить в «Файлы»."
++        self.indicator.isHidden = true
++        self.statusBox.addSubview(self.progress)
++        self.statusBox.addSubview(self.indicator)
++        self.statusBox.addSubview(self.exportButton)
++        self.statusBox.frame = CGRect(x: 0.0, y: 0.0, width: self.tableView.bounds.width, height: 136.0)
++        self.tableView.tableFooterView = self.statusBox
++    }
++
++    override func viewDidLayoutSubviews() {
++        super.viewDidLayoutSubviews()
++        let width = self.statusBox.bounds.width
++        self.progress.frame = CGRect(x: 22.0, y: 0.0, width: max(1.0, width - 44.0), height: 60.0)
++        self.indicator.frame = CGRect(x: 24.0, y: 64.0, width: max(1.0, width - 48.0), height: 3.0)
++        self.exportButton.frame = CGRect(x: 12.0, y: 72.0, width: max(1.0, width - 24.0), height: 52.0)
++    }
++
++    override func numberOfSections(in tableView: UITableView) -> Int { return 3 }
++
++    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
++        switch section {
++        case 0: return self.dateRange ? 5 : 3
++        case 1: return HistoryMedia.allCases.count
++        default: return 2
++        }
++    }
++
++    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
++        switch section {
++        case 0: return self.chatTitle
++        case 1: return "Сохранять вложения"
++        default: return "Файлы"
++        }
++    }
++
++    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
++        switch section {
++        case 0: return "Будет запрошена доступная история выбранного чата или темы. Защищённые, исчезающие и платные сообщения пропускаются."
++        case 1: return "Текст и подписи сохраняются независимо от выбранных типов. Вариант HTML + JSON создаёт оба файла в одном архиве."
++        default: return "Без дозагрузки используются файлы на устройстве. Дозагрузка расходует трафик. Вложения неизвестного размера из сети не скачиваются. Оставьте приложение открытым до завершения."
++        }
++    }
++
++    private func switchView(_ value: Bool, change: @escaping (Bool) -> Void) -> UISwitch {
++        let control = UISwitch()
++        control.isOn = value
++        control.addAction(UIAction { [weak control] _ in if let control { change(control.isOn) } }, for: .valueChanged)
++        return control
++    }
++
++    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
++        let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
++        var content = cell.defaultContentConfiguration()
++        content.textProperties.font = .systemFont(ofSize: 16.0)
++        content.textProperties.numberOfLines = 2
++        cell.selectionStyle = .none
++        if indexPath.section == 0 {
++            switch indexPath.row {
++            case 0:
++                content.text = "Формат"
++                let format = UISegmentedControl(items: ["HTML", "JSON", "Оба"])
++                format.selectedSegmentIndex = self.format.rawValue
++                format.addAction(UIAction { [weak self, weak format] _ in
++                    guard let self, let format else { return }
++                    self.format = ChatModsHistoryFormat(rawValue: format.selectedSegmentIndex) ?? .html
++                }, for: .valueChanged)
++                cell.accessoryView = format
++            case 1:
++                content.text = "Только мои сообщения"
++                cell.accessoryView = self.switchView(self.mine) { [weak self] value in self?.mine = value }
++            case 2:
++                content.text = "Выбрать период"
++                cell.accessoryView = self.switchView(self.dateRange) { [weak self] value in
++                    guard let self else { return }
++                    self.dateRange = value
++                    self.tableView.reloadSections(IndexSet(integer: 0), with: .automatic)
++                }
++            default:
++                content.text = indexPath.row == 3 ? "С" : "По"
++                cell.accessoryView = indexPath.row == 3 ? self.startDate : self.endDate
++            }
++        } else if indexPath.section == 1 {
++            let kind = HistoryMedia.allCases[indexPath.row]
++            switch kind {
++            case .photo: content.text = "Фотографии"
++            case .video: content.text = "Видео"
++            case .voice: content.text = "Голосовые сообщения"
++            case .roundVideo: content.text = "Кружки"
++            case .sticker: content.text = "Стикеры"
++            case .gif: content.text = "GIF"
++            case .file: content.text = "Файлы и музыка"
++            }
++            cell.accessoryView = self.switchView(self.types.contains(kind)) { [weak self] value in
++                if value { self?.types.insert(kind) } else { self?.types.remove(kind) }
++            }
++        } else if indexPath.row == 0 {
++            content.text = "Размер каждого файла"
++            let button = UIButton(type: .system)
++            button.setTitle("\(self.limitMB) МБ ▾", for: .normal)
++            button.menu = UIMenu(children: self.sizes.map { mb in
++                UIAction(title: "\(mb) МБ", state: self.limitMB == mb ? .on : .off) { [weak self] _ in
++                    self?.limitMB = mb
++                    self?.tableView.reloadRows(at: [indexPath], with: .none)
++                }
++            })
++            button.showsMenuAsPrimaryAction = true
++            button.sizeToFit()
++            cell.accessoryView = button
++        } else {
++            content.text = "Дозагружать из Telegram"
++            cell.accessoryView = self.switchView(self.download) { [weak self] value in self?.download = value }
++        }
++        cell.contentConfiguration = content
++        cell.contentView.isUserInteractionEnabled = !self.running && self.result == nil
++        cell.accessoryView?.isUserInteractionEnabled = !self.running && self.result == nil
++        return cell
++    }
++
++    @objc private func closeScreen() {
++        self.job?.cancel()
++        self.job = nil
++        self.dismiss(animated: true)
++    }
++
++    private func showResult() {
++        guard let result = self.result else { return }
++        let picker = UIDocumentPickerViewController(forExporting: [result.file], asCopy: true)
++        picker.delegate = self
++        self.present(picker, animated: true)
++    }
++
++    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
++        guard !urls.isEmpty else { return }
++        self.job?.cancel()
++        self.job = nil
++        self.result = nil
++        self.isModalInPresentation = false
++        self.navigationController?.isModalInPresentation = false
++        self.progress.text = "Архив сохранён"
++        self.exportButton.setTitle("Создать ещё один архив", for: .normal)
++        self.tableView.reloadData()
++    }
++
++    @objc private func exportPressed() {
++        if self.result != nil {
++            self.showResult()
++            return
++        }
++        if self.running {
++            self.job?.cancel()
++            self.job = nil
++            self.updateState(result: nil, message: "Экспорт отменён")
++            return
++        }
++        let calendar = Calendar.current
++        let start = calendar.startOfDay(for: self.startDate.date)
++        let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: self.endDate.date)) ?? Date()
++        if self.dateRange && start >= end {
++            self.progress.text = "Начальная дата должна быть не позднее конечной."
++            return
++        }
++        let options = HistoryOptions(format: self.format, media: self.types, maxBytes: Int64(self.limitMB) * 1024 * 1024, onlyMine: self.mine, since: self.dateRange ? Int32(clamping: Int64(start.timeIntervalSince1970)) : 0, until: self.dateRange ? Int32(clamping: Int64(end.timeIntervalSince1970) - 1) : Int32.max, download: self.download)
++        self.defaults.set(self.format.rawValue, forKey: "ChatMods.history.format")
++        self.defaults.set(self.limitMB, forKey: "ChatMods.history.limit")
++        self.defaults.set(self.types.map { $0.rawValue }.sorted(), forKey: "ChatMods.history.types")
++        self.running = true
++        self.navigationController?.isModalInPresentation = true
++        self.indicator.isHidden = false
++        self.indicator.progress = 0.0
++        self.exportButton.setTitle("Остановить экспорт", for: .normal)
++        self.progress.text = "Запрашиваем историю…"
++        self.tableView.reloadData()
++        let job = ChatModsExportJob(context: self.context, peerId: self.peerId, threadId: self.threadId, title: self.chatTitle, options: options, progress: { [weak self] scanned, expected, saved in
++            guard let self else { return }
++            self.progress.text = "Проверено \(scanned) · сохранено \(saved)"
++            if expected > 0 { self.indicator.progress = min(0.98, Float(scanned) / Float(expected)) }
++        }, completion: { [weak self] result, message in
++            self?.updateState(result: result, message: message)
++        })
++        self.job = job
++        job.start()
++    }
++
++    private func updateState(result: ChatModsExportJob.ResultInfo?, message: String?) {
++        self.running = false
++        self.result = result
++        self.navigationController?.isModalInPresentation = false
++        self.indicator.isHidden = true
++        if let result {
++            self.progress.text = "Сообщений \(result.messages) · вложений \(result.attachments)\nПропущено файлов \(result.skippedFiles)"
++            self.exportButton.setTitle("Сохранить ZIP в «Файлы»", for: .normal)
++            self.showResult()
++        } else {
++            self.job = nil
++            self.progress.text = message
++            self.exportButton.setTitle("Создать архив", for: .normal)
++        }
++        self.tableView.reloadData()
 +    }
 +}
 diff --git a/submodules/TelegramUI/Sources/Chat/ChatModsQuickTiles.swift b/submodules/TelegramUI/Sources/Chat/ChatModsQuickTiles.swift
@@ -13441,7 +14083,7 @@ index 8ca5944c..fb9a9f39 100644
                  if case let .customChatContents(customChatContents) = strongSelf.subject, let messageLimit = customChatContents.messageLimit {
                      hasReachedLimits = transition.historyView.originalView.entries.count >= messageLimit
 diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
-index 43adb0dd..658d5e5f 100644
+index 43adb0dd..67e913d5 100644
 --- a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
 +++ b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
 @@ -419,7 +419,7 @@ private func ephemeralReplacementContextMenuItems(chatPresentationInterfaceState
@@ -13570,7 +14212,7 @@ index 43adb0dd..658d5e5f 100644
                  return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Reply"), color: theme.actionSheet.primaryTextColor)
              }, action: { c, _ in
                  interfaceInteraction.setupReplyMessage(messages[0].id, nil, { transition, completed in
-@@ -1368,11 +1455,192 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1368,11 +1455,205 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          }
          
          let isCopyProtected = chatPresentationInterfaceState.copyProtectionEnabled || message.isCopyProtected()
@@ -13733,6 +14375,19 @@ index 43adb0dd..658d5e5f 100644
 +            }
 +        }
 +        let exportMessages = messages.map { EngineMessage($0) }
++        if chatModsOfferHistoryExport(chatPresentationInterfaceState),
++           messages.count == 1, chatModsExportAllowed(exportMessages, copyProtected: chatPresentationInterfaceState.copyProtectionEnabled) {
++            let topic = chatPresentationInterfaceState.chatLocation.threadId != nil
++            let title = chatPresentationInterfaceState.strings.baseLanguageCode == "ru" ? (topic ? "Экспорт темы…" : "Экспорт чата…") : (topic ? "Export Topic…" : "Export Chat…")
++            actions.append(.action(ContextMenuActionItem(text: title, icon: { theme in
++                generateTintedImage(image: UIImage(systemName: "archivebox"), color: theme.contextMenu.primaryColor)
++            }, action: { controller, _ in
++                controller?.dismiss(completion: {
++                    guard let chat = interfaceInteraction.chatController() as? ChatControllerImpl else { return }
++                    chatModsPresentHistoryExport(chat)
++                })
++            })))
++        }
 +        if chatModsCanExportPNG(exportMessages, copyProtected: chatPresentationInterfaceState.copyProtectionEnabled) {
 +            let title = chatPresentationInterfaceState.strings.baseLanguageCode == "ru" ? "Сохранить в PNG" : "Save as PNG"
 +            actions.append(.action(ContextMenuActionItem(text: title, icon: { theme in
@@ -13765,7 +14420,7 @@ index 43adb0dd..658d5e5f 100644
                              return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor)
                          }, action: { _, f in
                              if let diceEmoji = diceEmoji {
-@@ -1426,7 +1694,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1426,7 +1707,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                                          controllerInteraction.displayUndo(content)
                                      })
                                  }
@@ -13774,7 +14429,7 @@ index 43adb0dd..658d5e5f 100644
                                      for media in message.effectiveMedia {
                                          if let image = media as? TelegramMediaImage, let largest = largestImageRepresentation(image.representations) {
                                              let _ = (context.engine.resources.data(resource: EngineMediaResource(largest.resource), incremental: true)
-@@ -1434,23 +1702,11 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1434,23 +1715,11 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                                              |> deliverOnMainQueue).startStandalone(next: { data in
                                                  if data.isComplete, let imageData = try? Data(contentsOf: URL(fileURLWithPath: data.path)) {
                                                      if let image = UIImage(data: imageData) {
@@ -13803,7 +14458,7 @@ index 43adb0dd..658d5e5f 100644
                                                      } else {
                                                          copyTextWithEntities()
                                                      }
-@@ -1473,6 +1729,27 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1473,6 +1742,27 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      }
                  }
                  
@@ -13831,7 +14486,7 @@ index 43adb0dd..658d5e5f 100644
                  var showTranslateIfTopical = false
                  if let peer = chatPresentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramChannel, !(peer.addressName ?? "").isEmpty {
                      showTranslateIfTopical = true
-@@ -1494,7 +1771,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1494,7 +1784,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      canTranslate = false
                  }
                  if canTranslate {
@@ -13840,7 +14495,7 @@ index 43adb0dd..658d5e5f 100644
                          return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.actionSheet.primaryTextColor)
                      }, action: { _, f in
                          if let richTranslationPage {
-@@ -1551,7 +1828,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1551,7 +1841,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      break
                  }
              }
@@ -13849,7 +14504,7 @@ index 43adb0dd..658d5e5f 100644
                  actions.append(.action(ContextMenuActionItem(text: isVideo ? chatPresentationInterfaceState.strings.Gallery_SaveVideo : chatPresentationInterfaceState.strings.Gallery_SaveImage, icon: { theme in
                      return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Save"), color: theme.actionSheet.primaryTextColor)
                  }, action: { _, f in
-@@ -1670,7 +1947,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1670,7 +1960,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          }
          
          if data.canEdit && !isPinnedMessages && !isMigrated {
@@ -13858,7 +14513,7 @@ index 43adb0dd..658d5e5f 100644
                  return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Edit"), color: theme.actionSheet.primaryTextColor)
              }, action: { c, f in
                  if let _ = activeTodo {
-@@ -1991,7 +2268,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1991,7 +2281,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
  
          if data.messageActions.options.contains(.forward) {
              if !isCopyProtected {
@@ -13867,7 +14522,7 @@ index 43adb0dd..658d5e5f 100644
                      return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.actionSheet.primaryTextColor)
                  }, action: { _, f in
                      interfaceInteraction.forwardMessages(selectAll || isImage ? messages : [message])
-@@ -2000,7 +2277,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -2000,7 +2290,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
              }
          }
          
@@ -13876,7 +14531,7 @@ index 43adb0dd..658d5e5f 100644
              actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuReport, icon: { theme in
                  return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Report"), color: theme.actionSheet.primaryTextColor)
              }, action: { controller, f in
-@@ -2143,7 +2420,10 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -2143,7 +2433,10 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      iconName = "Chat/Context Menu/DeletePaid"
                  }
                  
@@ -13888,7 +14543,7 @@ index 43adb0dd..658d5e5f 100644
                      return generateTintedImage(image: UIImage(bundleImageName: iconName), color: theme.actionSheet.destructiveActionTextColor)
                  }, action: { controller, f in
                      if isEditing {
-@@ -2425,7 +2705,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -2425,7 +2718,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                          f(.dismissWithoutContent)
                      })))
                  }
@@ -13897,7 +14552,7 @@ index 43adb0dd..658d5e5f 100644
                      actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopy, icon: { theme in
                          return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor)
                      }, action: { _, f in
-@@ -4041,6 +4321,97 @@ private func stringForRemainingTime(_ duration: Int32, strings: PresentationStri
+@@ -4041,6 +4334,97 @@ private func stringForRemainingTime(_ duration: Int32, strings: PresentationStri
      return strings.Conversation_AutoremoveRemainingTime(durationString).string
  }
  
@@ -15094,7 +15749,7 @@ index 00000000..f0f35c90
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..08bab98b
+index 00000000..2ab5f6ae
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 @@ -0,0 +1,812 @@
@@ -15631,7 +16286,7 @@ index 00000000..08bab98b
 +                return ["feed.enabled", "feed.archived", "feed.badge", "player.colors", "player.rhythm", "player.particles", "player.rate", "player.follow", "centerTitle", "stickyAvatar", "chatThemes", "systemEmoji", "separateTitles", "md.progress", "md.sliders", "md.switches", "md.title", "md.tabs", "md.compose", "md.profile", "md.player"]
 +                    + [2, 3, 6, 10, 11, 12, 14, 16, 17, 18, 19, 20, 21].map { "appearance.\($0)" }
 +            case .chats:
-+                return ["translateDraft", "disableMarkdown", "exportPNG", "export.source", "export.authors", "export.time", "export.watermark", "reply.colors", "reply.emoji", "reply.background", "recentStickers", "quickAttach", "quickStickers", "hideReactions.private", "hideReactions.groups", "hideReactions.channels", "wideFeed", "wideChannels", "ai.editor", "ai.summaries", "ai.instantView", "adminShortcuts", "nextChannel", "nextTopic", "pollCounts", "menu.copy", "menu.save", "menu.savedMessages", "menu.resend", "menu.clear", "menu.history", "menu.author", "menu.report", "groupMenu"]
++                return ["translateDraft", "disableMarkdown", "exportHistory", "exportPNG", "export.source", "export.authors", "export.time", "export.watermark", "reply.colors", "reply.emoji", "reply.background", "recentStickers", "quickAttach", "quickStickers", "hideReactions.private", "hideReactions.groups", "hideReactions.channels", "wideFeed", "wideChannels", "ai.editor", "ai.summaries", "ai.instantView", "adminShortcuts", "nextChannel", "nextTopic", "pollCounts", "menu.copy", "menu.save", "menu.savedMessages", "menu.resend", "menu.clear", "menu.history", "menu.author", "menu.report", "groupMenu"]
 +                    + [0, 1, 4, 5, 7, 8, 9, 13, 15, 22].map { "appearance.\($0)" }
 +            case .camera:
 +                return ["rememberCamera", "round60fps", "roundWide", "roundStabilization", "roundMirror", "zoomSlider", "staticZoom", "alwaysHD", "hideCameraTile", "videoQuality", "swipePiP", "volumeUnmute", "pause.video", "pause.voice", "pause.round"]
@@ -16657,6 +17312,207 @@ index 00000000..87785149
 +            .replacingOccurrences(of: ">", with: "&gt;")
 +            .replacingOccurrences(of: "\"", with: "&quot;")
 +            .replacingOccurrences(of: "'", with: "&#39;")
++    }
++}
+diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsHistoryArchive.swift b/submodules/TelegramUIPreferences/Sources/ChatModsHistoryArchive.swift
+new file mode 100644
+index 00000000..cae61db5
+--- /dev/null
++++ b/submodules/TelegramUIPreferences/Sources/ChatModsHistoryArchive.swift
+@@ -0,0 +1,195 @@
++import Foundation
++
++// Streaming HTML and JSON output for the history of one Telegram chat or topic.
++// Pages arrive newest first. Only their filenames are retained between pages.
++public enum ChatModsHistoryFormat: Int, CaseIterable {
++    case html
++    case json
++    case both
++
++    public var htmlEnabled: Bool { self != .json }
++    public var jsonEnabled: Bool { self != .html }
++}
++
++public enum ChatModsHistoryMedia: String, CaseIterable {
++    case photo, video, voice, roundVideo, sticker, gif, file
++
++    public func suffix(mime: String) -> String {
++        switch mime.lowercased() {
++        case "image/jpeg": return "jpg"
++        case "image/webp": return "webp"
++        case "image/png": return "png"
++        case "image/gif": return "gif"
++        case "video/mp4": return "mp4"
++        case "video/quicktime": return "mov"
++        case "video/webm": return "webm"
++        case "audio/mpeg": return "mp3"
++        case "audio/ogg", "audio/opus": return "ogg"
++        case "audio/mp4": return "m4a"
++        case "application/pdf": return "pdf"
++        case "application/x-tgsticker": return "tgs"
++        case "application/zip": return "zip"
++        case "text/plain": return "txt"
++        default: return "bin"
++        }
++    }
++
++    public func path(id: Int32, mime: String) -> String {
++        return "media/\(self.rawValue)-\(id)." + self.suffix(mime: mime)
++    }
++}
++
++public struct ChatModsHistoryOptions {
++    public let format: ChatModsHistoryFormat
++    public let media: Set<ChatModsHistoryMedia>
++    public let maxBytes: Int64
++    public let onlyMine: Bool
++    public let since: Int32
++    public let until: Int32
++    public let download: Bool
++
++    public init(format: ChatModsHistoryFormat, media: Set<ChatModsHistoryMedia>, maxBytes: Int64, onlyMine: Bool, since: Int32, until: Int32, download: Bool) {
++        self.format = format
++        self.media = media
++        self.maxBytes = max(0, maxBytes)
++        self.onlyMine = onlyMine
++        self.since = since
++        self.until = until
++        self.download = download
++    }
++
++    public func allows(timestamp: Int32, mine: Bool) -> Bool {
++        return (!self.onlyMine || mine) && timestamp >= self.since && timestamp <= self.until
++    }
++
++    public func canCopy(kind: ChatModsHistoryMedia, bytes: Int64) -> Bool {
++        return self.media.contains(kind) && bytes > 0 && bytes <= self.maxBytes
++    }
++}
++
++public final class ChatModsHistoryArchive {
++    public struct Entry: Encodable {
++        let id: Int32
++        let date: Int32
++        let author: String
++        let text: String
++        let media: String?
++        let attachment: String?
++        let replyTo: Int32?
++
++        public init(id: Int32, date: Int32, author: String, text: String, media: ChatModsHistoryMedia?, attachment: String?, replyTo: Int32?) {
++            self.id = id
++            self.date = date
++            self.author = author
++            self.text = text
++            self.media = media?.rawValue
++            if let attachment, let media, attachment.hasPrefix("media/\(media.rawValue)-\(id)."),
++               attachment.range(of: #"^media/[a-zA-Z]+-[0-9]+\.[a-z0-9]{1,5}$"#, options: .regularExpression) != nil {
++                self.attachment = attachment
++            } else {
++                self.attachment = nil
++            }
++            self.replyTo = replyTo
++        }
++    }
++
++    public let root: URL
++    public let output: URL
++    public private(set) var count = 0
++    private var pageCount = 0
++    private let title: String
++    private let format: ChatModsHistoryFormat
++    private let encoder = JSONEncoder()
++    private let date = ISO8601DateFormatter()
++
++    public init(directory: URL, title: String, format: ChatModsHistoryFormat) throws {
++        self.root = directory
++        self.output = directory.appendingPathComponent("chat", isDirectory: true)
++        self.title = title
++        self.format = format
++        try FileManager.default.createDirectory(at: self.output.appendingPathComponent("media", isDirectory: true), withIntermediateDirectories: true)
++    }
++
++    private static func escape(_ value: String) -> String {
++        return value.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;").replacingOccurrences(of: "'", with: "&#39;")
++    }
++
++    private func render(_ entry: Entry) -> String {
++        let date = self.date.string(from: Date(timeIntervalSince1970: TimeInterval(entry.date)))
++        let reply = entry.replyTo.map { " · ↩ <a href=\"#m\($0)\">#\($0)</a>" } ?? ""
++        var line = "<article id=\"m\(entry.id)\"><header><b>\(Self.escape(entry.author))</b> <time>\(date)</time>\(reply)</header>"
++        if let file = entry.attachment {
++            if entry.media == ChatModsHistoryMedia.photo.rawValue {
++                line += "<a href=\"\(file)\"><img src=\"\(file)\" loading=\"lazy\" alt=\"photo\"></a>"
++            } else {
++                line += "<p><a download href=\"\(file)\">\(Self.escape(file))</a></p>"
++            }
++        } else if let media = entry.media {
++            line += "<p class=\"muted\">[\(Self.escape(media))]</p>"
++        }
++        line += "<p>\(Self.escape(entry.text))</p></article>\n"
++        return line
++    }
++
++    private func pageURL(_ index: Int, _ ext: String) -> URL {
++        return self.root.appendingPathComponent("page-\(index)." + ext)
++    }
++
++    public func appendPage(_ entries: [Entry]) throws {
++        guard !entries.isEmpty else { return }
++        let sorted = entries.sorted { $0.id < $1.id }
++        if self.format.htmlEnabled {
++            let text = sorted.map { self.render($0) }.joined()
++            try Data(text.utf8).write(to: self.pageURL(self.pageCount, "html"))
++        }
++        if self.format.jsonEnabled {
++            var bytes = Data()
++            for item in sorted {
++                if !bytes.isEmpty { bytes.append(44) }
++                bytes.append(try self.encoder.encode(item))
++            }
++            try bytes.write(to: self.pageURL(self.pageCount, "json"))
++        }
++        self.pageCount += 1
++        self.count += entries.count
++    }
++
++    private func assemble(_ ext: String, head: Data, tail: String, cancelled: () -> Bool) throws {
++        let url = self.output.appendingPathComponent("messages." + ext)
++        try head.write(to: url)
++        let handle = try FileHandle(forWritingTo: url)
++        defer { try? handle.close() }
++        try handle.seekToEnd()
++        for index in (0 ..< self.pageCount).reversed() {
++            if cancelled() { throw CocoaError(.userCancelled) }
++            let part = self.pageURL(index, ext)
++            if ext == "json" && index != self.pageCount - 1 { try handle.write(contentsOf: Data([44])) }
++            try handle.write(contentsOf: Data(contentsOf: part))
++            try FileManager.default.removeItem(at: part)
++        }
++        try handle.write(contentsOf: Data(tail.utf8))
++        try handle.synchronize()
++    }
++
++    public func finish(cancelled: () -> Bool = { false }) throws {
++        if self.format.htmlEnabled {
++            let escaped = Self.escape(self.title)
++            let start = """
++            <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
++            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'">
++            <title>\(escaped)</title><style>
++            :root{font:16px system-ui,sans-serif;color-scheme:light dark}body{max-width:48rem;margin:2rem auto;padding:0 1rem}
++            h1,article{overflow-wrap:anywhere}article{padding:1rem 0;border-top:1px solid #8885}p{white-space:pre-wrap;line-height:1.45;margin:.5rem 0}
++            time,.muted{opacity:.7;font-size:.88rem}img{margin:.8rem 0;max-width:min(100%,36rem);max-height:28rem;border-radius:.75rem}
++            </style></head><body><main><h1>\(escaped)</h1>
++            """
++            try self.assemble("html", head: Data(start.utf8), tail: "</main></body></html>", cancelled: cancelled)
++        }
++        if self.format.jsonEnabled {
++            var start = Data("{\"title\":".utf8)
++            start.append(try self.encoder.encode(self.title))
++            start.append(Data(",\"messages\":[".utf8))
++            try self.assemble("json", head: start, tail: "]}", cancelled: cancelled)
++        }
 +    }
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsMessagePlugin.swift b/submodules/TelegramUIPreferences/Sources/ChatModsMessagePlugin.swift

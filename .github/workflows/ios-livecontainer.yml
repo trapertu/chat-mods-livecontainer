@@ -82,6 +82,8 @@ jobs:
           "$RUNNER_TEMP/chat-mods-folders"
           swiftc Telegram-iOS/submodules/TelegramUI/Components/PeerAllowedReactionsScreen/Sources/ChatModsReactions.swift checks/reactions/main.swift -o "$RUNNER_TEMP/chat-mods-reactions"
           "$RUNNER_TEMP/chat-mods-reactions"
+          swiftc "$preferences/ChatModsHistoryArchive.swift" checks/history/main.swift -o "$RUNNER_TEMP/chat-mods-history"
+          "$RUNNER_TEMP/chat-mods-history"
 
       - name: Restore Bazel build cache
         id: bazel_cache
