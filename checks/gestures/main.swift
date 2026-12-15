@@ -141,7 +141,16 @@ private func checkSettingsArchive() {
     ] {
         precondition(Archive(data: Data(invalid.utf8)) == nil)
     }
+    d.set(false, forKey: "ChatMods.quickAttach")
+    d.set(true, forKey: "ChatMods.quickStickers")
+    let quick = try! Archive(sections: [.chats], defaults: d).data()
+    d.removeObject(forKey: "ChatMods.quickAttach")
+    d.removeObject(forKey: "ChatMods.quickStickers")
+    Archive(data: quick)!.restore([.chats], defaults: d)
+    precondition(d.object(forKey: "ChatMods.quickAttach") as? Bool == false)
+    precondition(d.object(forKey: "ChatMods.quickStickers") as? Bool == true)
     Archive.clear(Set(Archive.Section.allCases), defaults: d)
+    precondition(d.object(forKey: "ChatMods.quickAttach") == nil && d.object(forKey: "ChatMods.quickStickers") == nil)
     precondition(d.object(forKey: "ChatMods.camera") == nil && d.object(forKey: "ChatMods.seconds") == nil)
     precondition(d.string(forKey: "ChatMods.ayu.history") == "PRIVATE_VALUE")
     precondition(d.string(forKey: "ChatMods.push.token") == "PRIVATE_VALUE")

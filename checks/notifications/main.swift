@@ -1,0 +1,18 @@
+typealias Policy = ChatModsAccountNotifications
+let active: [Int64] = [9, 17, -83]
+var muted = Policy.update([4, 17, 17], id: 17, enabled: false, active: active)
+precondition(muted == [17])
+precondition(Policy.allows(9, primary: 9, allAccounts: false, muted: muted))
+precondition(!Policy.allows(17, primary: 9, allAccounts: true, muted: muted))
+precondition(Policy.allows(17, primary: 17, allAccounts: false, muted: muted))
+precondition(Policy.allows(9, primary: 17, allAccounts: true, muted: muted))
+precondition(!Policy.allows(9, primary: 17, allAccounts: false, muted: muted))
+precondition(!Policy.allows(17, primary: nil, allAccounts: false, muted: muted))
+precondition(!Policy.allows(17, primary: 9, allAccounts: true, muted: muted))
+muted = Policy.update(muted, id: -83, enabled: false, active: active)
+precondition(muted == [-83, 17])
+muted = Policy.update(muted, id: 17, enabled: true, active: active)
+precondition(muted == [-83])
+precondition(Policy.update(muted, id: 17, enabled: false, active: [9]) == [])
+precondition(Policy.allows(17, primary: 9, allAccounts: true, muted: muted))
+print("Per-account notification selection and account switch checks passed.")

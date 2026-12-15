@@ -1227,8 +1227,36 @@ index ab60a3b2..3a29d68a 100644
          if isHiddenItemVisible && !self.currentState.hiddenItemShouldBeTemporaryRevealed {
              if self.hapticFeedback == nil {
                  self.hapticFeedback = HapticFeedback()
+diff --git a/submodules/ChatListUI/Sources/Node/ChatListNodeLocation.swift b/submodules/ChatListUI/Sources/Node/ChatListNodeLocation.swift
+index d2f664c4..46dfb551 100644
+--- a/submodules/ChatListUI/Sources/Node/ChatListNodeLocation.swift
++++ b/submodules/ChatListUI/Sources/Node/ChatListNodeLocation.swift
+@@ -175,6 +175,23 @@ public func chatListFilterPredicate(filter: ChatListFilterData, accountPeerId: E
+                 }
+             }
+         }
++        if filter.chatModsRole != .any {
++            // Explicit and pinned peers already bypass this category predicate.
++            if let group = peer as? TelegramGroup {
++                switch group.role {
++                case .creator:
++                    break
++                case .admin:
++                    if !filter.chatModsRole.allows(creator: false, administrator: true) { return false }
++                case .member:
++                    return false
++                }
++            } else if let channel = peer as? TelegramChannel {
++                if !filter.chatModsRole.allows(creator: channel.flags.contains(.isCreator), administrator: channel.adminRights != nil) { return false }
++            } else if let community = peer as? TelegramCommunity {
++                if !filter.chatModsRole.allows(creator: community.flags.contains(.isCreator), administrator: community.adminRights != nil) { return false }
++            }
++        }
+         if !filter.categories.contains(.groups) {
+             if let _ = peer as? TelegramGroup {
+                 return false
 diff --git a/submodules/ChatListUI/Sources/TabBarChatListFilterController.swift b/submodules/ChatListUI/Sources/TabBarChatListFilterController.swift
-index e0fe537c..a7ad5a61 100644
+index e0fe537c..6b6ea8ac 100644
 --- a/submodules/ChatListUI/Sources/TabBarChatListFilterController.swift
 +++ b/submodules/ChatListUI/Sources/TabBarChatListFilterController.swift
 @@ -7,8 +7,48 @@ import TelegramPresentationData
@@ -1281,7 +1309,7 @@ index e0fe537c..a7ad5a61 100644
      // A folder never names a secret chat. ChatListFilterPredicate resolves a secret chat's identity
      // to its associated cloud user, so including or excluding the user silently does the same to the
      // secret chat; and a folder can pin one, which ChatListFilterIncludePeers deliberately keeps out
-@@ -96,14 +136,15 @@ public func chatListFilterItems(context: AccountContext) -> Signal<(Int, [(ChatL
+@@ -96,14 +136,27 @@ public func chatListFilterItems(context: AccountContext) -> Signal<(Int, [(ChatL
              keys.append(.basicPeer(peerId))
          }
          
@@ -1294,16 +1322,32 @@ index e0fe537c..a7ad5a61 100644
              return associatedPeerIds == secretChats.associatedPeerIds
          }
 -        |> map { view -> (Int, [(ChatListFilter, Int, Bool)]) in
-+        return combineLatest(currentView, badgeMode)
-+        |> map { view, badgeMode -> (Int, [(ChatListFilter, Int, Bool)]) in
++        let roleFilters = filters.filter { filter in
++            guard case let .filter(_, _, _, data) = filter else { return false }
++            return data.chatModsRole != .any
++        }
++        let roleCounts = currentView
++        |> mapToSignal { view in
++            return context.engine.peers.chatModsFolderUnread(roleFilters, getFilterPredicate: { data in
++                return chatListFilterPredicate(filter: data, accountPeerId: context.account.peerId)
++            })
++            |> map { counts in (view, counts) }
++        }
++        return combineLatest(roleCounts, badgeMode)
++        |> map { viewAndCounts, badgeMode -> (Int, [(ChatListFilter, Int, Bool)]) in
++            let (view, localCounts) = viewAndCounts
              guard let unreadCounts = view.views[unreadKey] as? EngineRawUnreadMessageCountsView else {
                  return (0, [])
              }
-@@ -216,7 +257,7 @@ public func chatListFilterItems(context: AccountContext) -> Signal<(Int, [(ChatL
+@@ -216,7 +269,11 @@ public func chatListFilterItems(context: AccountContext) -> Signal<(Int, [(ChatL
                      count += correction.count
                      unmutedUnreadCount += correction.unmuted
                  }
 -                result.append((filter, max(0, count), unmutedUnreadCount > 0))
++                if let roleCount = localCounts[filter.id] {
++                    count = roleCount.total
++                    unmutedUnreadCount = roleCount.unmuted
++                }
 +                result.append((filter, badgeMode.count(total: count, unmuted: unmutedUnreadCount), unmutedUnreadCount > 0))
              }
              
@@ -2884,10 +2928,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..e582c948
+index 00000000..bb726d5f
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2441 @@
+@@ -0,0 +1,2545 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -2901,6 +2945,7 @@ index 00000000..e582c948
 +import SwiftSignalKit
 +import TelegramPresentationData
 +import TelegramUIPreferences
++import LocalizedPeerData
 +
 +private struct ChatModsSettingsSnapshot: Equatable {
 +    let enabled = Set(ChatModsAppearanceOption.allCases.filter { $0.isEnabled })
@@ -3006,6 +3051,8 @@ index 00000000..e582c948
 +    case icons = "Наборы иконок"
 +    case launcher = "Иконка приложения"
 +    case push = "Проверка уведомлений"
++    case notificationAccounts = "Уведомления по аккаунтам"
++    case folderRoles = "Роли в папках"
 +}
 +
 +private let modsBlue = UIColor(red: 0.13, green: 0.61, blue: 0.95, alpha: 1)
@@ -3203,6 +3250,10 @@ index 00000000..e582c948
 +    private var premium = false
 +    private var archiveHidden = false
 +    private let accountData = MetaDisposable()
++    private var notificationAccounts: [(id: Int64, title: String)] = []
++    private var roleFolders: [ChatListFilter]?
++    private var notificationPrimary: Int64?
++    private var notificationSettings = InAppNotificationSettings.defaultSettings
 +    private let data = MetaDisposable()
 +    private var language: String { self.context.sharedContext.currentPresentationData.with { $0 }.strings.baseLanguageCode }
 +    private var radius: CGFloat { CGFloat(ChatModsAppearanceOption.customSectionRadius ?? 20) }
@@ -3271,6 +3322,27 @@ index 00000000..e582c948
 +            scroll.keyboardDismissMode = .onDrag
 +        }
 +        rebuild()
++        if page == .folderRoles {
++            accountData.set((context.engine.peers.updatedChatListFilters()
++            |> deliverOnMainQueue).start(next: { [weak self] filters in
++                self?.roleFolders = filters
++                self?.rebuild()
++            }))
++        }
++        if page == .notificationAccounts {
++            accountData.set((combineLatest(
++                context.sharedContext.activeAccountsWithInfo,
++                context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.inAppNotificationSettings])
++            ) |> deliverOnMainQueue).start(next: { [weak self] accounts, data in
++                guard let self else { return }
++                self.notificationPrimary = accounts.primary?.int64
++                self.notificationAccounts = accounts.accounts.map { info in
++                    (id: info.account.id.int64, title: info.peer.compactDisplayTitle)
++                }
++                self.notificationSettings = data.entries[ApplicationSpecificSharedDataKeys.inAppNotificationSettings]?.get(InAppNotificationSettings.self) ?? .defaultSettings
++                self.rebuild()
++            }))
++        }
 +        if page == .push {
 +            for event in [ChatModsPushProfile.changed, ChatModsPushRegistration.changed, UIApplication.didBecomeActiveNotification] {
 +                NotificationCenter.default.addObserver(self, selector: #selector(self.reloadPushStatus), name: event, object: nil)
@@ -3570,6 +3642,8 @@ index 00000000..e582c948
 +        case .icons: iconPacks()
 +        case .launcher: launcherIcons()
 +        case .push: pushDiagnostics()
++        case .notificationAccounts: accountNotifications()
++        case .folderRoles: folderRoleSettings()
 +        case .backup: backupSettings()
 +        case .player:
 +            section("Оформление", [
@@ -3737,6 +3811,72 @@ index 00000000..e582c948
 +                self.reloadPushStatus()
 +            }
 +        }
++    }
++
++    private func folderRoleSettings() {
++        guard let filters = self.roleFolders else {
++            section("", [row("Загрузка папок…")])
++            return
++        }
++        func title(_ role: ChatModsFolderRole) -> String {
++            switch role {
++            case .any: return "Все"
++            case .owner: return "Я владелец"
++            case .administrator: return "Я администратор"
++            }
++        }
++        var rows: [UIView] = []
++        for case let .filter(id, folder, _, data) in filters where data.chatModsSupportsRole {
++            rows.append(row(folder.text, title(data.chatModsRole), icon: "folder") { screen in
++                screen.choose(folder.text, ChatModsFolderRole.allCases.map { role in
++                    let label = (role == data.chatModsRole ? "✓ " : "") + title(role)
++                    return TextAlertAction(type: .genericAction, title: label, action: { [weak screen] in
++                        guard let screen else { return }
++                        let _ = screen.context.engine.peers.chatModsSetFolderRole(id: id, role: role).startStandalone()
++                    })
++                })
++            })
++        }
++        if rows.isEmpty {
++            rows.append(row("Нет подходящих папок", note: "В настройках Telegram добавьте в папку тип чатов «Группы» или «Каналы»."))
++        }
++        section("Группы и каналы", rows, "Правило действует для выбранной папки этого аккаунта на устройстве. Владелец также считается администратором. Личные чаты, закреплённые и добавленные вручную чаты сохраняются.")
++    }
++
++    private func accountNotifications() {
++        guard !self.notificationAccounts.isEmpty else {
++            section("", [row("Загрузка аккаунтов…")])
++            return
++        }
++        let allAccounts = self.notificationSettings.displayNotificationsFromAllAccounts
++        let active = self.notificationAccounts.map { $0.id }
++        section("", [toggle("Другие аккаунты", allAccounts, note: "Связано с общим переключателем Telegram") { screen, value in
++            let _ = updateInAppNotificationSettingsInteractively(accountManager: screen.context.sharedContext.accountManager, { previous in
++                var next = previous
++                next.displayNotificationsFromAllAccounts = value
++                return next
++            }).startStandalone()
++        }])
++        var rows: [UIView] = []
++        for account in self.notificationAccounts {
++            let isPrimary = account.id == self.notificationPrimary
++            let enabled = ChatModsAccountNotifications.allows(account.id, primary: self.notificationPrimary, allAccounts: allAccounts, muted: self.notificationSettings.chatModsMutedAccountIds)
++            let title = account.title.isEmpty ? "Telegram" : account.title
++            if isPrimary {
++                rows.append(row(title, "Вкл.", icon: "checkmark.circle.fill", note: "Текущий аккаунт"))
++            } else if !allAccounts {
++                rows.append(row(title, "Выкл.", icon: "bell.slash", note: "Отключены уведомления других аккаунтов"))
++            } else {
++                rows.append(toggle(title, enabled) { screen, value in
++                    let _ = updateInAppNotificationSettingsInteractively(accountManager: screen.context.sharedContext.accountManager, { previous in
++                        var next = previous
++                        next.chatModsMutedAccountIds = ChatModsAccountNotifications.update(previous.chatModsMutedAccountIds, id: account.id, enabled: value, active: active)
++                        return next
++                    }).startStandalone()
++                })
++            }
++        }
++        section("Показывать уведомления", rows, "Текущий аккаунт всегда включён. После переключения для него снова действует ваш выбор. Настройки отдельных чатов и звонков сохраняются. Для фоновой доставки нужен настроенный APNs.")
 +    }
 +
 +    private func pushDiagnostics() {
@@ -4018,6 +4158,7 @@ index 00000000..e582c948
 +            "Стеклянное меню сообщения"
 +        ]),
 +        (.chats, [
++            "Быстрые меню", "Скрепка", "Недавние стикеры",
 +            "Размер стикеров",
 +            "Время на стикерах",
 +            "Ответы",
@@ -4108,6 +4249,8 @@ index 00000000..e582c948
 +        (.incoming, []),
 +        (.outgoing, []),
 +        (.swipe, []),
++        (.folderRoles, ["Я владелец", "Я администратор", "Группы и каналы"]),
++        (.notificationAccounts, ["Показывать уведомления", "Другие аккаунты", "Текущий аккаунт"]),
 +        (.push, [])
 +    ]
 +
@@ -4242,6 +4385,7 @@ index 00000000..e582c948
 +            row("Уведомления и звуки", icon: "bell", note: "Настройки Telegram для этого аккаунта") { screen in
 +                screen.show(notificationsAndSoundsController(context: screen.context, exceptionsList: nil))
 +            },
++            link(.notificationAccounts, "person.2", "Выберите, от каких аккаунтов получать сообщения"),
 +            link(.push, "bell.badge", "Разрешения iOS, APNs и регистрация в Telegram")
 +        ], "Для отдельной установки проверьте профиль подписи и регистрацию. LiveContainer не поддерживает удалённые push-уведомления гостевых приложений.")
 +        section("Ускорение загрузки", [
@@ -4496,7 +4640,7 @@ index 00000000..e582c948
 +            if active { tab.backgroundColor = modsBlue.withAlphaComponent(0.12) }
 +            tabs.addArrangedSubview(tab)
 +        }
-+        section("Папки с чатами", [tabs, menu("Заголовки папок", .folderTabs), menu("Счётчик уведомлений", .folderCounters), option("Скрыть вкладку «Все чаты»", .hideAllChatsFolderTab)])
++        section("Папки с чатами", [tabs, link(.folderRoles, "person.2.badge.gearshape", "Я владелец или администратор"), menu("Заголовки папок", .folderTabs), menu("Счётчик уведомлений", .folderCounters), option("Скрыть вкладку «Все чаты»", .hideAllChatsFolderTab)])
 +        section("", [
 +            link(.navigation, "rectangle.portrait.and.arrow.right", "Настройки нижней панели"),
 +            launcherRow(),
@@ -4548,6 +4692,10 @@ index 00000000..e582c948
 +        section("Форма стикеров", [shapes(["По умолчанию", "Закруглённая", "Сообщение"], number("stickerShape", 1)) { save("stickerShape", $0) }])
 +        section("", [link(.calculator, "plus.forwardslash.minus", "Калькулятор, валюты, единицы и часовые пояса"),
 +                     row("Настройки чатов", icon: "bubble.left", note: "Оформление, обои и другие настройки Telegram") { $0.show(themeSettingsController(context: $0.context)) }])
++        section("Быстрые меню", [
++            pref("Скрепка", "quickAttach", true, note: "Удерживайте, чтобы открыть камеру и четыре недавних фото"),
++            pref("Стикеры", "quickStickers", true, note: "Удерживайте кнопку эмодзи, чтобы увидеть пять недавних стикеров")
++        ])
 +        section("Стикеры и эмодзи", [pref("Расширенные недавние стикеры", "recentStickers", note: "Хранить до 1 000 записей локально")] + group("Скрыть реакции", [("Каналы", "hideReactions.channels", false), ("Группы", "hideReactions.groups", false), ("Личные чаты", "hideReactions.private", false)]), "Настройка применяется при открытии чата.")
 +        let incoming = ChatModsMessageGestureAction.current(incoming: true)
 +        let outgoing = ChatModsMessageGestureAction.current(incoming: false)
@@ -6647,6 +6795,230 @@ index 7feca917..5d209915 100644
              return _internal_searchMessages(account: self.account, location: location, query: query, state: state, centerId: centerId, limit: limit)
          }
          
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Peers/ChatListFiltering.swift b/submodules/TelegramCore/Sources/TelegramEngine/Peers/ChatListFiltering.swift
+index 5397b6a6..1edb32e4 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Peers/ChatListFiltering.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Peers/ChatListFiltering.swift
+@@ -211,6 +211,12 @@ extension ChatListFilter {
+ }
+ 
+ public struct ChatListFilterData: Equatable, Hashable {
++    // Applied to display copies only. Never encode a local role into a Telegram folder.
++    public var chatModsRole: ChatModsFolderRole = .any
++    public var chatModsSupportsRole: Bool {
++        return !self.isShared && (self.categories.contains(.groups) || self.categories.contains(.channels))
++    }
++
+     public var isShared: Bool
+     public var hasSharedLinks: Bool
+     public var categories: ChatListFilterPeerCategories
+@@ -1089,6 +1095,20 @@ struct ChatListFiltersState: Codable, Equatable {
+     
+     var filters: [ChatListFilter]
+     var remoteFilters: [ChatListFilter]?
++    var chatModsRoles: [ChatModsFolderRule] = []
++
++    var chatModsDisplayFilters: [ChatListFilter] {
++        guard !self.chatModsRoles.isEmpty else { return self.filters }
++        return self.filters.map { filter -> ChatListFilter in
++            guard case let .filter(id, title, emoticon, data) = filter, data.chatModsSupportsRole,
++                  let rule = self.chatModsRoles.first(where: { $0.id == id }) else {
++                return filter
++            }
++            var local = data
++            local.chatModsRole = rule.role
++            return .filter(id: id, title: title, emoticon: emoticon, data: local)
++        }
++    }
+     
+     var updates: [ChatListFilterUpdates]
+     
+@@ -1109,6 +1129,7 @@ struct ChatListFiltersState: Codable, Equatable {
+         let container = try decoder.container(keyedBy: StringCodingKey.self)
+ 
+         self.filters = try container.decode([ChatListFilter].self, forKey: "filters")
++        self.chatModsRoles = try container.decodeIfPresent([ChatModsFolderRule].self, forKey: "chatModsRoles") ?? []
+         self.remoteFilters = try container.decodeIfPresent([ChatListFilter].self, forKey: "remoteFilters")
+         self.updates = try container.decodeIfPresent([ChatListFilterUpdates].self, forKey: "updates") ?? []
+         self.remoteDisplayTags = try container.decodeIfPresent(Bool.self, forKey: "remoteDisplayTags")
+@@ -1119,6 +1140,9 @@ struct ChatListFiltersState: Codable, Equatable {
+         var container = encoder.container(keyedBy: StringCodingKey.self)
+ 
+         try container.encode(self.filters, forKey: "filters")
++        if !self.chatModsRoles.isEmpty {
++            try container.encode(self.chatModsRoles, forKey: "chatModsRoles")
++        }
+         try container.encodeIfPresent(self.remoteFilters, forKey: "remoteFilters")
+         try container.encode(self.updates, forKey: "updates")
+         try container.encodeIfPresent(self.remoteDisplayTags, forKey: "remoteDisplayTags")
+@@ -1126,6 +1150,13 @@ struct ChatListFiltersState: Codable, Equatable {
+     }
+     
+     mutating func normalize() {
++        if !self.chatModsRoles.isEmpty {
++            let eligible = self.filters.compactMap { filter -> Int32? in
++                guard case let .filter(id, _, _, data) = filter, data.chatModsSupportsRole else { return nil }
++                return id
++            }
++            self.chatModsRoles = ChatModsFolderRule.pruned(self.chatModsRoles, eligible: Set(eligible))
++        }
+         if self.updates.isEmpty {
+             return
+         }
+@@ -1227,7 +1258,7 @@ func _internal_updatedChatListFilters(postbox: Postbox, hiddenIds: Signal<Set<In
+     )
+     |> map { preferences, hiddenIds -> [ChatListFilter] in
+         let filtersState = preferences.values[PreferencesKeys.chatListFilters]?.get(ChatListFiltersState.self) ?? ChatListFiltersState.default
+-        return filtersState.filters.filter { filter in
++        return filtersState.chatModsDisplayFilters.filter { filter in
+             if hiddenIds.contains(filter.id) {
+                 return false
+             } else {
+@@ -1251,7 +1282,7 @@ func _internal_updatedChatListFiltersInfo(postbox: Postbox) -> Signal<(filters:
+     return postbox.preferencesView(keys: [PreferencesKeys.chatListFilters])
+     |> map { preferences -> (filters: [ChatListFilter], synchronized: Bool) in
+         let filtersState = preferences.values[PreferencesKeys.chatListFilters]?.get(ChatListFiltersState.self) ?? ChatListFiltersState.default
+-        return (filtersState.filters, filtersState.remoteFilters != nil)
++        return (filtersState.chatModsDisplayFilters, filtersState.remoteFilters != nil)
+     }
+     |> distinctUntilChanged(isEqual: { lhs, rhs -> Bool in
+         if lhs.filters != rhs.filters {
+@@ -1267,13 +1298,13 @@ func _internal_updatedChatListFiltersInfo(postbox: Postbox) -> Signal<(filters:
+ func _internal_currentChatListFilters(postbox: Postbox) -> Signal<[ChatListFilter], NoError> {
+     return postbox.transaction { transaction -> [ChatListFilter] in
+         let settings = transaction.getPreferencesEntry(key: PreferencesKeys.chatListFilters)?.get(ChatListFiltersState.self) ?? ChatListFiltersState.default
+-        return settings.filters
++        return settings.chatModsDisplayFilters
+     }
+ }
+ 
+ func _internal_currentChatListFilters(transaction: Transaction) -> [ChatListFilter] {
+     let settings = transaction.getPreferencesEntry(key: PreferencesKeys.chatListFilters)?.get(ChatListFiltersState.self) ?? ChatListFiltersState.default
+-    return settings.filters
++    return settings.chatModsDisplayFilters
+ }
+ 
+ func _internal_currentChatListFiltersState(transaction: Transaction) -> ChatListFiltersState {
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Peers/ChatModsFolderRoles.swift b/submodules/TelegramCore/Sources/TelegramEngine/Peers/ChatModsFolderRoles.swift
+new file mode 100644
+index 00000000..b5f02971
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Peers/ChatModsFolderRoles.swift
+@@ -0,0 +1,39 @@
++// Device-local counterparts of exteraGram's FolderRoles. The server's
++// DialogFilter wire format has no owner or administrator flag.
++public enum ChatModsFolderRole: Int32, CaseIterable, Hashable {
++    case any = 0
++    case owner = 1
++    case administrator = 2
++
++    public func allows(creator: Bool, administrator: Bool) -> Bool {
++        switch self {
++        case .any: return true
++        case .owner: return creator
++        case .administrator: return creator || administrator
++        }
++    }
++}
++
++struct ChatModsFolderRule: Codable, Equatable {
++    let id: Int32
++    let value: Int32
++
++    var role: ChatModsFolderRole {
++        return ChatModsFolderRole(rawValue: self.value) ?? .any
++    }
++
++    static func updated(_ saved: [ChatModsFolderRule], id: Int32, role: ChatModsFolderRole) -> [ChatModsFolderRule] {
++        var result = saved.filter { $0.id != id }
++        if role != .any {
++            result.append(ChatModsFolderRule(id: id, value: role.rawValue))
++        }
++        return result
++    }
++
++    static func pruned(_ saved: [ChatModsFolderRule], eligible: Set<Int32>) -> [ChatModsFolderRule] {
++        var seen = Set<Int32>()
++        return saved.filter { rule in
++            return rule.role != .any && eligible.contains(rule.id) && seen.insert(rule.id).inserted
++        }
++    }
++}
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Peers/TelegramEnginePeers.swift b/submodules/TelegramCore/Sources/TelegramEngine/Peers/TelegramEnginePeers.swift
+index 67433ad7..6d59e2fb 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Peers/TelegramEnginePeers.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Peers/TelegramEnginePeers.swift
+@@ -811,6 +811,40 @@ public extension TelegramEngine {
+             let _ = _internal_updateChatListFiltersDisplayTagsInteractively(postbox: self.account.postbox, displayTags: isEnabled).startStandalone()
+         }
+ 
++        public func chatModsSetFolderRole(id: Int32, role: ChatModsFolderRole) -> Signal<Void, NoError> {
++            return self.account.postbox.transaction { transaction -> Void in
++                let _ = updateChatListFiltersState(transaction: transaction, { state in
++                    var updated = state
++                    updated.chatModsRoles = ChatModsFolderRule.updated(state.chatModsRoles, id: id, role: role)
++                    return updated
++                })
++            }
++        }
++
++        public func chatModsFolderUnread(_ filters: [ChatListFilter], getFilterPredicate: @escaping (ChatListFilterData) -> ChatListFilterPredicate) -> Signal<[Int32: (total: Int, unmuted: Int)], NoError> {
++            guard !filters.isEmpty else { return .single([:]) }
++            return self.account.postbox.transaction { transaction -> [Int32: (total: Int, unmuted: Int)] in
++                var counts: [Int32: (total: Int, unmuted: Int)] = [:]
++                let settings = transaction.getGlobalNotificationSettings()
++                for case let .filter(id, _, _, data) in filters {
++                    let predicate = getFilterPredicate(data)
++                    var ids = Set(transaction.getUnreadChatListPeerIds(groupId: .root, filterPredicate: predicate, additionalFilter: nil, stopOnFirstMatch: false))
++                    for group in predicate.includeAdditionalPeerGroupIds {
++                        ids.formUnion(transaction.getUnreadChatListPeerIds(groupId: group, filterPredicate: predicate, additionalFilter: nil, stopOnFirstMatch: false))
++                    }
++                    var unmuted = 0
++                    for peerId in ids {
++                        guard let peer = transaction.getPeer(peerId) else { continue }
++                        if !resolvedIsRemovedFromTotalUnreadCount(globalSettings: settings, peer: peer, peerSettings: transaction.getPeerNotificationSettings(id: peer.associatedPeerId ?? peer.id)) {
++                            unmuted += 1
++                        }
++                    }
++                    counts[id] = (ids.count, unmuted)
++                }
++                return counts
++            }
++        }
++
+         public func updatedChatListFilters() -> Signal<[ChatListFilter], NoError> {
+             return _internal_updatedChatListFilters(postbox: self.account.postbox, hiddenIds: self.account.viewTracker.hiddenChatListFilterIds)
+         }
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Stickers/TelegramEngineStickers.swift b/submodules/TelegramCore/Sources/TelegramEngine/Stickers/TelegramEngineStickers.swift
+index a4514729..5553b963 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Stickers/TelegramEngineStickers.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Stickers/TelegramEngineStickers.swift
+@@ -10,6 +10,25 @@ public extension TelegramEngine {
+             self.account = account
+         }
+ 
++        public func chatModsRecentStickers() -> Signal<[TelegramMediaFile], NoError> {
++            return self.account.postbox.transaction { transaction -> [TelegramMediaFile] in
++                let premium = transaction.getPeer(self.account.peerId)?.isPremium ?? false
++                var seen = Set<MediaId>()
++                var files: [TelegramMediaFile] = []
++                for entry in transaction.getOrderedListItems(collectionId: Namespaces.OrderedItemList.CloudRecentStickers) {
++                    guard let file = entry.contents.get(RecentMediaItem.self)?.media,
++                          !file.isPremiumSticker || premium, seen.insert(file.fileId).inserted else {
++                        continue
++                    }
++                    files.append(file._parse())
++                    if files.count == 5 {
++                        break
++                    }
++                }
++                return files
++            }
++        }
++
+         public func archivedStickerPacks(namespace: ArchivedStickerPacksNamespace = .stickers) -> Signal<[ArchivedStickerPackItem], NoError> {
+             return _internal_archivedStickerPacks(account: account, namespace: namespace)
+         }
 diff --git a/submodules/TelegramPresentationData/Sources/NumericFormat.swift b/submodules/TelegramPresentationData/Sources/NumericFormat.swift
 index 702bf96d..4b0e8bd5 100644
 --- a/submodules/TelegramPresentationData/Sources/NumericFormat.swift
@@ -8445,10 +8817,37 @@ index 5b255bed..6c3f7d52 100644
                  theme: SearchBarNodeTheme(
                      background: .clear,
 diff --git a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
-index 22e73b77..52bed25a 100644
+index 22e73b77..6e2250af 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
 +++ b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
-@@ -586,6 +586,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -196,6 +196,17 @@ private func makeTextInputTheme(context: AccountContext, interfaceState: ChatPre
+     )
+ }
+ 
++private final class ChatModsQuickGestureGate: NSObject, UIGestureRecognizerDelegate {
++    weak var owner: ChatTextInputPanelNode?
++
++    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
++        guard let view = gestureRecognizer.view else {
++            return false
++        }
++        return self.owner?.chatModsQuickKind(view) != nil
++    }
++}
++
+ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDelegate, ChatInputTextNodeDelegate {
+     private enum AudioRecordingRemoveAnimationState {
+         case recordingToAttachButton
+@@ -317,6 +328,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+     private var useInputDecEngineEditor: Bool = false
+     
+     public var displayAttachmentMenu: () -> Void = { }
++    public var chatModsQuickTiles: ((UIView, Bool) -> Void)?
++    private let chatModsQuickGestureGate = ChatModsQuickGestureGate()
+     public var sendMessage: () -> Void = { }
+     public var paste: (ChatTextInputPanelPasteData) -> Void = { _ in }
+     public var updateHeight: (Bool) -> Void = { _ in }
+@@ -586,6 +599,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
      }
              
      public func updateInputTextState(_ state: ChatTextInputState, keepSendButtonEnabled: Bool, extendedSearchLayout: Bool, accessoryItems: [ChatTextInputAccessoryItem], animated: Bool) {
@@ -8460,7 +8859,23 @@ index 22e73b77..52bed25a 100644
          if self.ignoreInputStateUpdates {
              return
          }
-@@ -1269,6 +1274,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -623,6 +641,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+                     if itemAndButton == nil {
+                         let button = AccessoryItemIconButton(item: item, theme: currentState.theme, strings: currentState.strings)
+                         button.addTarget(self, action: #selector(self.accessoryItemButtonPressed(_:)), for: .touchUpInside)
++                        self.chatModsInstallQuickGesture(on: button)
+                         itemAndButton = (item, button)
+                     }
+                     updatedButtons.append(itemAndButton!)
+@@ -1016,6 +1035,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+         }
+         
+         self.attachmentButton.addTarget(self, action: #selector(self.attachmentButtonPressed), for: .touchUpInside)
++        self.chatModsInstallQuickGesture(on: self.attachmentButton)
+         self.attachmentButton.highligthedChanged = { [weak self] highlighted in
+             if let self {
+                 // While dictating the button shows dictation's bin over the hidden paperclip.
+@@ -1269,6 +1289,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
      
      override public func didLoad() {
          super.didLoad()
@@ -8468,7 +8883,7 @@ index 22e73b77..52bed25a 100644
          
          let emptyAreaTapRecognizer = UITapGestureRecognizer(target: self, action: #selector(self.emptyAreaTap(_:)))
          emptyAreaTapRecognizer.delegate = self
-@@ -1430,6 +1436,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -1430,6 +1451,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
          richTextInputNode.canPasteMedia = { Self.pasteboardMayHoldMedia() }
          richTextInputNode.onPasteMedia = { [weak self] in self?.handlePastedMedia(perform: true) ?? false }
          richTextInputNode.pastedMarkdownFragmentParser = { [weak self] text in
@@ -8476,7 +8891,7 @@ index 22e73b77..52bed25a 100644
              guard let self, let context = self.context, let content = self.pastedMarkdownParser?(context, text) else {
                  return nil
              }
-@@ -1703,7 +1710,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -1703,7 +1725,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
          }
          
          var hasSendAsButton = false
@@ -8485,7 +8900,7 @@ index 22e73b77..52bed25a 100644
              hasSendAsButton = true
          }
          
-@@ -2242,7 +2249,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -2242,7 +2264,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
          
          var displaySendAsAvatarButton = false
          let mediaRecordingState = interfaceState.inputTextPanelState.mediaRecordingState
@@ -8494,7 +8909,7 @@ index 22e73b77..52bed25a 100644
              menuButtonExpanded = false
              displaySendAsAvatarButton = true
              
-@@ -3771,7 +3778,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -3771,7 +3793,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
          }
          
          var hasSendAsButton = false
@@ -8503,7 +8918,7 @@ index 22e73b77..52bed25a 100644
              hasSendAsButton = true
          }
          
-@@ -4250,7 +4257,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -4250,7 +4272,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
          var isAIButtonVisible = false
          var attachmentPillHeight: CGFloat = 40.0
          let inputHasNonWhitespaceText = !(self.richTextInputNode?.inputContentIsEmptyWhitespaceTrimmed ?? true)
@@ -8512,7 +8927,7 @@ index 22e73b77..52bed25a 100644
              let threeLineHeight = self.threeLineFieldHeight(forWidth: baseWidth, node: node, metrics: metrics, bottomInset: bottomInset, textFieldInsets: textFieldInsets)
              if textInputHeight >= threeLineHeight - 0.5 {
                  isAIButtonVisible = true
-@@ -4807,6 +4814,71 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -4807,6 +4829,71 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
          parentController.present(tooltipController, in: .current)
      }
      
@@ -8584,7 +8999,7 @@ index 22e73b77..52bed25a 100644
      public func chatInputTextNodeDidUpdateText() {
          if self.ignoreChatInputTextNodeDidUpdateText {
              return
-@@ -4819,7 +4891,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -4819,7 +4906,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
              // overlays) now; the panel hands it the current theme/energy inputs and then reads interface state back.
              richTextInputNode.decorateAfterTextChange(context: context, baseFontSize: baseFontSize, textColor: presentationInterfaceState.theme.chat.inputPanel.inputTextColor, primaryTextColor: presentationInterfaceState.theme.chat.inputPanel.primaryTextColor, accentTextColor: presentationInterfaceState.theme.chat.inputPanel.panelControlAccentColor, spoilersRevealed: richTextInputNode.spoilersRevealed, fullTranslucency: fullTranslucency, availableEmojis: (self.context?.animatedEmojiStickersValue.keys).flatMap(Set.init) ?? Set(), emojiViewProvider: self.emojiViewProvider)
  
@@ -8593,7 +9008,7 @@ index 22e73b77..52bed25a 100644
              
              self.interfaceInteraction?.updateTextInputStateAndMode({ _, inputMode in return (inputTextState, inputMode) })
              self.interfaceInteraction?.updateInputLanguage({ _ in return self.richTextInputNode?.primaryLanguage })
-@@ -5717,6 +5789,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -5717,6 +5804,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
      }
      
      public func chatInputTextNodeDidChangeSelection(dueToEditing: Bool) {
@@ -8604,7 +9019,7 @@ index 22e73b77..52bed25a 100644
          if !dueToEditing && !self.updatingInputState {
              let inputTextState = self.inputTextState
              self.interfaceInteraction?.updateTextInputStateAndMode({ _, inputMode in return (inputTextState, inputMode) })
-@@ -5774,6 +5850,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -5774,6 +5865,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
      
      public var skipPresentationInterfaceStateUpdate = false
      public func chatInputTextNodeDidFinishEditing() {
@@ -8614,6 +9029,60 @@ index 22e73b77..52bed25a 100644
          guard let richTextInputNode = self.richTextInputNode else {
              return
          }
+@@ -7169,6 +7263,53 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+         })
+     }
+     
++    private func chatModsInstallQuickGesture(on view: UIView) {
++        self.chatModsQuickGestureGate.owner = self
++        let gesture = UILongPressGestureRecognizer(target: self, action: #selector(self.chatModsQuickPress(_:)))
++        gesture.delegate = self.chatModsQuickGestureGate
++        gesture.minimumPressDuration = 0.4
++        gesture.cancelsTouchesInView = true
++        view.addGestureRecognizer(gesture)
++    }
++
++    fileprivate func chatModsQuickKind(_ view: UIView) -> Bool? {
++        guard self.chatModsQuickTiles != nil, let state = self.presentationInterfaceState,
++              self.dictationStorage?.isDictating != true, state.interfaceState.mediaDraftState == nil,
++              state.inputTextPanelState.mediaRecordingState == nil,
++              state.editMessageState == nil, state.interfaceState.editMessage == nil,
++              state.slowmodeState == nil, state.chatLocation.peerId != nil,
++              view.window != nil, !view.isHidden, view.alpha > 0.1 else {
++            return nil
++        }
++        if view === self.attachmentButton {
++            guard self.customLeftAction == nil, self.attachmentButton.isEnabled,
++                  UserDefaults.standard.object(forKey: "ChatMods.quickAttach") as? Bool != false else {
++                return nil
++            }
++            return false
++        }
++        for (item, button) in self.accessoryItemButtons where button === view {
++            guard case let .input(enabled, mode) = item, enabled,
++                  UserDefaults.standard.object(forKey: "ChatMods.quickStickers") as? Bool != false else {
++                return nil
++            }
++            switch mode {
++            case .stickers, .emoji:
++                return true
++            default:
++                return nil
++            }
++        }
++        return nil
++    }
++
++    @objc private func chatModsQuickPress(_ gesture: UILongPressGestureRecognizer) {
++        guard gesture.state == .began, let view = gesture.view, let stickers = self.chatModsQuickKind(view) else {
++            return
++        }
++        self.chatModsQuickTiles?(view, stickers)
++    }
++
+     @objc func attachmentButtonPressed() {
+         if self.dictationStorage?.attachmentTapped() == true {
+             return
 diff --git a/submodules/TelegramUI/Components/ChatControllerInteraction/Sources/ChatControllerInteraction.swift b/submodules/TelegramUI/Components/ChatControllerInteraction/Sources/ChatControllerInteraction.swift
 index 8ebe8b4a..42cc740f 100644
 --- a/submodules/TelegramUI/Components/ChatControllerInteraction/Sources/ChatControllerInteraction.swift
@@ -9806,6 +10275,369 @@ index 31c41dec..b68e065f 100644
      public static let topInset: CGFloat = 8.0
      public static let headerHeight: CGFloat = 22.0
      public static let headerSpacing: CGFloat = 4.0
+diff --git a/submodules/TelegramUI/Components/PeerAllowedReactionsScreen/Sources/ChatModsReactions.swift b/submodules/TelegramUI/Components/PeerAllowedReactionsScreen/Sources/ChatModsReactions.swift
+new file mode 100644
+index 00000000..d2cf02ca
+--- /dev/null
++++ b/submodules/TelegramUI/Components/PeerAllowedReactionsScreen/Sources/ChatModsReactions.swift
+@@ -0,0 +1,71 @@
++import Foundation
++
++// Compatible with exteraGram's ReactionsEditHelper plain-text clipboard.
++enum ChatModsReactionToken: Hashable {
++    case builtin(String)
++    case custom(Int64)
++    case stars
++
++    var text: String {
++        switch self {
++        case let .builtin(value): return value
++        case let .custom(id): return "tg://emoji?id=\(id)"
++        case .stars: return "⭐"
++        }
++    }
++
++    static func parse(_ text: String, available: [String], stars: Bool) -> [ChatModsReactionToken] {
++        guard !text.isEmpty, text.utf8.count <= 65536 else { return [] }
++        var names: [String: String] = [:]
++        for name in available {
++            names[name.replacingOccurrences(of: "\u{fe0f}", with: "")] = name
++        }
++        var result: [ChatModsReactionToken] = []
++        var seen = Set<ChatModsReactionToken>()
++        func add(_ value: ChatModsReactionToken) {
++            if result.count < 100 && seen.insert(value).inserted {
++                result.append(value)
++            }
++        }
++        func addEmoji(_ fragment: Substring) {
++            for character in fragment {
++                if result.count >= 100 { break }
++                let normalized = String(character).replacingOccurrences(of: "\u{fe0f}", with: "")
++                if normalized == "⭐" {
++                    if stars { add(.stars) }
++                } else if let value = names[normalized] {
++                    add(.builtin(value))
++                }
++            }
++        }
++        guard let pattern = try? NSRegularExpression(pattern: #"tg://emoji\?id=([0-9]+)"#) else { return [] }
++        var offset = text.startIndex
++        for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
++            guard let whole = Range(match.range, in: text), let digits = Range(match.range(at: 1), in: text) else { continue }
++            addEmoji(text[offset ..< whole.lowerBound])
++            if let id = Int64(text[digits]), id > 0 {
++                add(.custom(id))
++            }
++            offset = whole.upperBound
++            if result.count >= 100 { break }
++        }
++        addEmoji(text[offset...])
++        return result
++    }
++
++    static func insert(_ incoming: [ChatModsReactionToken], into current: [ChatModsReactionToken], at selection: NSRange) -> (items: [ChatModsReactionToken], caret: Int)? {
++        guard !incoming.isEmpty, selection.location >= 0, selection.location <= current.count,
++              selection.length >= 0, selection.length <= current.count - selection.location else { return nil }
++        var items = current
++        items.removeSubrange(selection.location ..< selection.location + selection.length)
++        var seen = Set(items)
++        let additions = incoming.filter { seen.insert($0).inserted }.prefix(max(0, 100 - items.count))
++        guard !additions.isEmpty else { return nil }
++        items.insert(contentsOf: additions, at: selection.location)
++        return (items, selection.location + additions.count)
++    }
++
++    static func backupKey(account: Int64, peer: Int64) -> String {
++        return "exteraGram.reactions.v1.\(account).\(peer)"
++    }
++}
+diff --git a/submodules/TelegramUI/Components/PeerAllowedReactionsScreen/Sources/EmojiListInputComponent.swift b/submodules/TelegramUI/Components/PeerAllowedReactionsScreen/Sources/EmojiListInputComponent.swift
+index f5b7200b..f80bdd71 100644
+--- a/submodules/TelegramUI/Components/PeerAllowedReactionsScreen/Sources/EmojiListInputComponent.swift
++++ b/submodules/TelegramUI/Components/PeerAllowedReactionsScreen/Sources/EmojiListInputComponent.swift
+@@ -159,6 +159,8 @@ final class EmojiListInputComponent: Component {
+     let setCaretPosition: (Int) -> Void
+     let updateSelectedRange: (NSRange?) -> Void
+     let deleteRange: (NSRange) -> Void
++    let chatModsCopySelection: () -> Void
++    let chatModsPaste: () -> Void
+     let present: (ViewController, Any?) -> Void
+     let rootView: () -> UIView?
+     
+@@ -175,6 +177,8 @@ final class EmojiListInputComponent: Component {
+         setCaretPosition: @escaping (Int) -> Void,
+         updateSelectedRange: @escaping (NSRange?) -> Void,
+         deleteRange: @escaping (NSRange) -> Void,
++        chatModsCopySelection: @escaping () -> Void,
++        chatModsPaste: @escaping () -> Void,
+         present: @escaping (ViewController, Any?) -> Void,
+         rootView: @escaping () -> UIView?
+     ) {
+@@ -190,6 +194,8 @@ final class EmojiListInputComponent: Component {
+         self.setCaretPosition = setCaretPosition
+         self.updateSelectedRange = updateSelectedRange
+         self.deleteRange = deleteRange
++        self.chatModsCopySelection = chatModsCopySelection
++        self.chatModsPaste = chatModsPaste
+         self.present = present
+         self.rootView = rootView
+     }
+@@ -330,9 +336,13 @@ final class EmojiListInputComponent: Component {
+                     rootView: { [weak self] in
+                         return self?.component?.rootView()
+                     },
+-                    performAction: { _, _ in }
++                    performAction: { [weak self] _, action in
++                        if action == .copy {
++                            self?.component?.chatModsCopySelection()
++                        }
++                    }
+                 )
+-                textSelectionNode.enableCopy = false
++                textSelectionNode.enableCopy = true
+                 textSelectionNode.enableLookup = false
+                 textSelectionNode.enableTranslate = false
+                 textSelectionNode.enableShare = false
+@@ -399,6 +409,10 @@ final class EmojiListInputComponent: Component {
+             }
+             
+             var actions: [ContextMenuAction] = []
++            let pasteTitle = component.strings.baseLanguageCode == "ru" ? "Вставить" : "Paste"
++            actions.append(ContextMenuAction(content: .text(title: pasteTitle, accessibilityLabel: pasteTitle), action: { [weak self] in
++                self?.component?.chatModsPaste()
++            }))
+             if emojiListCaretMenuSelectRange(caretPosition: component.caretPosition, itemCount: component.reactionItems.count) != nil {
+                 actions.append(ContextMenuAction(content: .text(title: component.strings.Conversation_ContextMenuSelect, accessibilityLabel: component.strings.Conversation_ContextMenuSelect), action: { [weak self] in
+                     guard let self, let component = self.component, let range = emojiListCaretMenuSelectRange(caretPosition: component.caretPosition, itemCount: component.reactionItems.count) else {
+diff --git a/submodules/TelegramUI/Components/PeerAllowedReactionsScreen/Sources/PeerAllowedReactionsScreen.swift b/submodules/TelegramUI/Components/PeerAllowedReactionsScreen/Sources/PeerAllowedReactionsScreen.swift
+index 387b4735..9e08ece8 100644
+--- a/submodules/TelegramUI/Components/PeerAllowedReactionsScreen/Sources/PeerAllowedReactionsScreen.swift
++++ b/submodules/TelegramUI/Components/PeerAllowedReactionsScreen/Sources/PeerAllowedReactionsScreen.swift
+@@ -125,6 +125,11 @@ final class PeerAllowedReactionsScreenComponent: Component {
+         
+         private var isApplyingSettings: Bool = false
+         private var applyDisposable: Disposable?
++        private let chatModsPasteDisposable = MetaDisposable()
++        private let chatModsMenu = UIButton(type: .system)
++        private var chatModsMenuLanguage: String?
++        private var chatModsMenuHasSelection = false
++        private var chatModsMenuHasBackup = false
+         
+         private var resolveStickersBotDisposable: Disposable?
+         
+@@ -153,6 +158,7 @@ final class PeerAllowedReactionsScreenComponent: Component {
+         }
+         
+         deinit {
++            self.chatModsPasteDisposable.dispose()
+             self.emojiContentDisposable?.dispose()
+             self.applyDisposable?.dispose()
+             self.boostStatusDisposable?.dispose()
+@@ -380,6 +386,148 @@ final class PeerAllowedReactionsScreenComponent: Component {
+             return range
+         }
+         
++        private func chatModsToken(_ item: EmojiComponentReactionItem) -> ChatModsReactionToken {
++            switch item.reaction {
++            case let .builtin(emoji): return .builtin(emoji)
++            case let .custom(id): return .custom(id)
++            case .stars: return .stars
++            }
++        }
++
++        private var chatModsBackupKey: String? {
++            guard let component = self.component else { return nil }
++            return ChatModsReactionToken.backupKey(account: component.context.account.id.int64, peer: component.peerId.toInt64())
++        }
++
++        private func chatModsNotice(_ ru: String, _ en: String) {
++            guard let component = self.component else { return }
++            let strings = component.context.sharedContext.currentPresentationData.with { $0 }.strings
++            self.environment?.controller()?.present(textAlertController(context: component.context, title: nil, text: strings.baseLanguageCode == "ru" ? ru : en, actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})]), in: .window(.root))
++        }
++
++        private func chatModsCopy(cut: Bool, selectionOnly: Bool) {
++            guard !self.isApplyingSettings, let items = self.enabledReactions else { return }
++            let range = self.nonEmptySelectedReactionRange
++            guard !selectionOnly || range != nil else { return }
++            let copyRange = range ?? NSRange(location: 0, length: items.count)
++            guard copyRange.length > 0 else { return }
++            let values = items[copyRange.location ..< copyRange.location + copyRange.length].map { self.chatModsToken($0).text }
++            UIPasteboard.general.string = values.joined(separator: " ")
++            if cut {
++                self.deleteReactions(in: copyRange)
++            }
++        }
++
++        private func chatModsSaveBackup(showNotice: Bool) {
++            guard let key = self.chatModsBackupKey, let items = self.enabledReactions, !items.isEmpty else { return }
++            let text = items.map { self.chatModsToken($0).text }.joined(separator: " ")
++            UserDefaults.standard.set(text, forKey: key)
++            if showNotice {
++                self.state?.updated(transition: .immediate)
++                self.chatModsNotice("Набор сохранён для этого чата на устройстве.", "Set saved on this device for this chat.")
++            }
++        }
++
++        private func chatModsPaste(_ text: String?, replacingAll: Bool = false) {
++            guard let component = self.component, let available = self.availableReactions, let original = self.enabledReactions,
++                  !self.isApplyingSettings, self.isEnabled else { return }
++            let builtin = available.reactions.compactMap { item -> String? in
++                if item.isEnabled, case let .builtin(emoji) = item.value { return emoji }
++                return nil
++            }
++            let incoming = ChatModsReactionToken.parse(text ?? "", available: builtin, stars: component.initialContent.isStarReactionAvailable)
++            guard !incoming.isEmpty else {
++                self.chatModsNotice("В тексте нет доступных реакций.", "No available reactions in this text.")
++                return
++            }
++            let range = replacingAll ? NSRange(location: 0, length: original.count) : (self.nonEmptySelectedReactionRange ?? NSRange(location: self.caretPosition ?? original.count, length: 0))
++            let customIds = incoming.compactMap { token -> Int64? in
++                if case let .custom(id) = token { return id }
++                return nil
++            }
++            let files: Signal<[Int64: TelegramMediaFile], NoError> = customIds.isEmpty ? .single([:]) : component.context.engine.stickers.resolveInlineStickers(fileIds: customIds)
++            self.chatModsPasteDisposable.set((files |> take(1) |> deliverOnMainQueue).start(next: { [weak self] resolved in
++                guard let self, self.isEnabled, !self.isApplyingSettings, self.enabledReactions == original else { return }
++                var byToken: [ChatModsReactionToken: EmojiComponentReactionItem] = [:]
++                for item in original { byToken[self.chatModsToken(item)] = item }
++                for item in available.reactions where item.isEnabled || item.value == .stars {
++                    let entry = EmojiComponentReactionItem(reaction: item.value, file: item.selectAnimation)
++                    byToken[self.chatModsToken(entry)] = entry
++                }
++                for id in customIds {
++                    if let file = resolved[id], file.isCustomEmoji {
++                        byToken[.custom(id)] = EmojiComponentReactionItem(reaction: .custom(id), file: TelegramMediaFile.Accessor(file))
++                    }
++                }
++                let usable = incoming.filter { byToken[$0] != nil }
++                guard usable.count == incoming.count else {
++                    self.chatModsNotice("Некоторые эмодзи недоступны. Набор оставлен без изменений.", "Some emoji are unavailable. The set was left unchanged.")
++                    return
++                }
++                let previous = original.map { self.chatModsToken($0) }
++                guard let result = ChatModsReactionToken.insert(usable, into: previous, at: range) else {
++                    self.chatModsNotice("Эти реакции уже добавлены или достигнут лимит.", "Already included or the limit has been reached.")
++                    return
++                }
++                let updated = result.items.compactMap { byToken[$0] }
++                let customCount = updated.filter { if case .custom = $0.reaction { return true }; return false }.count
++                if let status = self.boostStatus, customCount > status.level {
++                    self.displayPremiumScreen(reactionCount: customCount)
++                    return
++                }
++                self.enabledReactions = updated
++                self.selectedReactionRange = nil
++                self.caretPosition = result.caret
++                self.recenterOnCaret = true
++                self.areStarsReactionsEnabled = result.items.contains(.stars)
++                self.state?.updated(transition: .spring(duration: 0.25))
++            }))
++        }
++
++        @available(iOS 14.0, *)
++        private func chatModsUpdateMenu(language: String, color: UIColor, frame: CGRect) {
++            let button = self.chatModsMenu
++            if button.superview == nil {
++                self.scrollView.addSubview(button)
++                button.setImage(UIImage(systemName: "ellipsis.circle"), for: .normal)
++                button.showsMenuAsPrimaryAction = true
++            }
++            button.isHidden = false
++            button.isEnabled = !self.isApplyingSettings
++            button.frame = frame
++            button.tintColor = color
++            let hasBackup = self.chatModsBackupKey.flatMap { UserDefaults.standard.string(forKey: $0) } != nil
++            let selected = self.nonEmptySelectedReactionRange != nil
++            guard language != self.chatModsMenuLanguage || hasBackup != self.chatModsMenuHasBackup || selected != self.chatModsMenuHasSelection else { return }
++            self.chatModsMenuLanguage = language
++            self.chatModsMenuHasBackup = hasBackup
++            self.chatModsMenuHasSelection = selected
++            let ru = language == "ru"
++            button.accessibilityLabel = ru ? "Действия с реакциями" : "Reaction actions"
++            var actions: [UIAction] = []
++            actions.append(UIAction(title: selected ? (ru ? "Копировать выделенное" : "Copy selection") : (ru ? "Копировать все" : "Copy all"), image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
++                self?.chatModsCopy(cut: false, selectionOnly: selected)
++            })
++            if selected {
++                actions.append(UIAction(title: ru ? "Вырезать" : "Cut", image: UIImage(systemName: "scissors")) { [weak self] _ in
++                    self?.chatModsCopy(cut: true, selectionOnly: true)
++                })
++            }
++            actions.append(UIAction(title: ru ? "Вставить" : "Paste", image: UIImage(systemName: "doc.on.clipboard")) { [weak self] _ in
++                self?.chatModsPaste(UIPasteboard.general.string)
++            })
++            actions.append(UIAction(title: ru ? "Запомнить набор" : "Save set", image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
++                self?.chatModsSaveBackup(showNotice: true)
++            })
++            if hasBackup {
++                actions.append(UIAction(title: ru ? "Восстановить набор" : "Restore set", image: UIImage(systemName: "arrow.counterclockwise")) { [weak self] _ in
++                    guard let self, let key = self.chatModsBackupKey else { return }
++                    self.chatModsPaste(UserDefaults.standard.string(forKey: key), replacingAll: true)
++                })
++            }
++            button.menu = UIMenu(children: actions)
++        }
++
+         private func deleteReactions(in range: NSRange) {
+             guard !self.isApplyingSettings, var enabledReactions = self.enabledReactions, range.location >= 0, range.length != 0, range.location + range.length <= enabledReactions.count else {
+                 return
+@@ -1057,6 +1205,9 @@ final class PeerAllowedReactionsScreenComponent: Component {
+                             return
+                         }
+                         if self.isEnabled != value {
++                            if !value {
++                                self.chatModsSaveBackup(showNotice: false)
++                            }
+                             self.isEnabled = value
+                             self.selectedReactionRange = nil
+                             
+@@ -1144,9 +1295,12 @@ final class PeerAllowedReactionsScreenComponent: Component {
+                         maximumNumberOfLines: 0
+                     )),
+                     environment: {},
+-                    containerSize: CGSize(width: availableSize.width - sideInset - rightSideInset - textSideInset * 2.0, height: .greatestFiniteMagnitude)
++                    containerSize: CGSize(width: max(1.0, availableSize.width - sideInset - rightSideInset - textSideInset * 2.0 - 44.0), height: .greatestFiniteMagnitude)
+                 )
+-                let reactionsTitleTextFrame = CGRect(origin: CGPoint(x: sideInset + textSideInset, y: contentHeight), size: reactionsTitleTextSize)
++                let reactionsTitleTextFrame = CGRect(origin: CGPoint(x: sideInset + textSideInset, y: contentHeight + max(0.0, floor((44.0 - reactionsTitleTextSize.height) / 2.0))), size: reactionsTitleTextSize)
++                if #available(iOS 14.0, *) {
++                    self.chatModsUpdateMenu(language: environment.strings.baseLanguageCode, color: environment.theme.list.itemAccentColor, frame: CGRect(x: availableSize.width - rightSideInset - 44.0, y: contentHeight, width: 44.0, height: 44.0))
++                }
+                 if let reactionsTitleTextView = reactionsTitleText.view {
+                     if reactionsTitleTextView.superview == nil {
+                         // A section title, read as a heading like the list's own section headers.
+@@ -1165,7 +1319,7 @@ final class PeerAllowedReactionsScreenComponent: Component {
+                         reactionsTitleTextView.bounds = CGRect(origin: CGPoint(), size: reactionsTitleTextFrame.size)
+                     }
+                 }
+-                contentHeight += reactionsTitleTextSize.height
++                contentHeight += max(44.0, reactionsTitleTextSize.height)
+                 contentHeight += 6.0
+                 
+                 let reactionInput: ComponentView<Empty>
+@@ -1225,6 +1379,12 @@ final class PeerAllowedReactionsScreenComponent: Component {
+                         deleteRange: { [weak self] range in
+                             self?.deleteReactions(in: range)
+                         },
++                        chatModsCopySelection: { [weak self] in
++                            self?.chatModsCopy(cut: false, selectionOnly: true)
++                        },
++                        chatModsPaste: { [weak self] in
++                            self?.chatModsPaste(UIPasteboard.general.string)
++                        },
+                         present: { [weak self] c, a in
+                             self?.environment?.controller()?.present(c, in: .window(.root), with: a)
+                         },
+@@ -1534,6 +1694,7 @@ final class PeerAllowedReactionsScreenComponent: Component {
+                     }
+                 }
+             } else {
++                self.chatModsMenu.isHidden = true
+                 if let reactionsTitleText = self.reactionsTitleText {
+                     self.reactionsTitleText = nil
+                     if let reactionsTitleTextView = reactionsTitleText.view {
 diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoData/Sources/PeerInfoData.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoData/Sources/PeerInfoData.swift
 index 31b6b81c..9083cc90 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoData/Sources/PeerInfoData.swift
@@ -10638,7 +11470,7 @@ index d4effd3c..9471fed2 100644
              environment: {},
              containerSize: size
 diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
-index 6444271d..cd7f50cf 100644
+index 6444271d..ded36985 100644
 --- a/submodules/TelegramUI/Sources/AppDelegate.swift
 +++ b/submodules/TelegramUI/Sources/AppDelegate.swift
 @@ -298,6 +298,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
@@ -10836,7 +11668,7 @@ index 6444271d..cd7f50cf 100644
          if response.notification.request.content.userInfo[CallUnlockVideoNotificationState.userInfoKey] != nil {
              if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
                  let _ = (self.sharedContextPromise.get()
-@@ -3469,17 +3520,25 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -3469,17 +3520,36 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
      
      @available(iOS 10.0, *)
      func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
@@ -10859,10 +11691,21 @@ index 6444271d..cd7f50cf 100644
 -                if let accountId = accountId, context.context.account.id != accountId || notification.request.content.userInfo["url"] != nil {
 -                    completionHandler([.banner, .list])
 -                }
-+            if let context = self.contextValue, let accountId, context.context.account.id != accountId || notification.request.content.userInfo["url"] != nil {
-+                completionHandler([.banner, .list])
-+            } else {
++            guard let context = self.contextValue, let accountId, context.context.account.id != accountId || notification.request.content.userInfo["url"] != nil else {
 +                completionHandler([])
++                return
++            }
++            if context.context.account.id != accountId, notification.request.trigger is UNPushNotificationTrigger {
++                let currentId = context.context.account.id.int64
++                let _ = (context.context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.inAppNotificationSettings])
++                |> take(1)
++                |> deliverOnMainQueue).startStandalone(next: { data in
++                    let settings = data.entries[ApplicationSpecificSharedDataKeys.inAppNotificationSettings]?.get(InAppNotificationSettings.self) ?? .defaultSettings
++                    let enabled = ChatModsAccountNotifications.allows(accountId.int64, primary: currentId, allAccounts: settings.displayNotificationsFromAllAccounts, muted: settings.chatModsMutedAccountIds)
++                    completionHandler(enabled ? [.banner, .list] : [])
++                })
++            } else {
++                completionHandler([.banner, .list])
              }
          })
      }
@@ -11506,6 +12349,382 @@ index 00000000..e107f51d
 +        self.present(activity, animated: true)
 +    }
 +}
+diff --git a/submodules/TelegramUI/Sources/Chat/ChatModsQuickTiles.swift b/submodules/TelegramUI/Sources/Chat/ChatModsQuickTiles.swift
+new file mode 100644
+index 00000000..965732fe
+--- /dev/null
++++ b/submodules/TelegramUI/Sources/Chat/ChatModsQuickTiles.swift
+@@ -0,0 +1,370 @@
++import Foundation
++import UIKit
++import Photos
++import AccountContext
++import TelegramCore
++import TelegramPresentationData
++import ChatPresentationInterfaceState
++import SwiftSignalKit
++import Display
++import EmojiTextAttachmentView
++import TextFormat
++import MediaPickerUI
++import ChatMediaSend
++
++extension ChatControllerImpl {
++    fileprivate func chatModsCanOpenQuickTiles(stickers: Bool) -> Bool {
++        let state = self.presentationInterfaceState
++        guard state.editMessageState == nil, state.interfaceState.editMessage == nil,
++              state.interfaceState.mediaDraftState == nil, state.inputTextPanelState.mediaRecordingState == nil,
++              state.slowmodeState == nil, let peer = state.renderedPeer?.peer,
++              self.audioRecorderValue == nil, self.videoRecorderValue == nil else {
++            return false
++        }
++        if let channel = peer as? TelegramChannel {
++            return channel.hasBannedPermission(stickers ? .banSendStickers : .banSendPhotos) == nil
++        } else if let group = peer as? TelegramGroup {
++            return !group.hasBannedPermission(stickers ? .banSendStickers : .banSendPhotos)
++        }
++        return true
++    }
++
++    func chatModsShowQuickTiles(anchor: UIView, stickers: Bool, openGallery: @escaping () -> Void) {
++        guard #available(iOS 14.0, *), let window = anchor.window, self.view.window === window,
++              !self.view.subviews.contains(where: { $0 is ChatModsQuickTiles }),
++              self.chatModsCanOpenQuickTiles(stickers: stickers) else {
++            return
++        }
++        let menu = ChatModsQuickTiles(controller: self, anchor: anchor, stickers: stickers, openGallery: openGallery)
++        menu.frame = self.view.bounds
++        menu.autoresizingMask = [.flexibleWidth, .flexibleHeight]
++        self.view.addSubview(menu)
++        menu.show()
++    }
++}
++
++// One row anchored to the composer, following exteraGram's QuickTilesMenu.
++// All sends go through the existing chat media preview or sticker interaction.
++@available(iOS 14.0, *)
++private final class ChatModsQuickTiles: UIControl {
++    private weak var controller: ChatControllerImpl?
++    private weak var anchor: UIView?
++    private let stickers: Bool
++    private let openGallery: () -> Void
++    private let ru: Bool
++    private let dark: Bool
++    private let bubble: UIVisualEffectView
++    private let openAll = UIButton(type: .system)
++    private let row = UIStackView()
++    private let work = MetaDisposable()
++    private var photoRequests: [PHImageRequestID] = []
++    private var selectingPhoto = false
++    private var didRequestAccess = false
++    private var dismissing = false
++
++    init(controller: ChatControllerImpl, anchor: UIView, stickers: Bool, openGallery: @escaping () -> Void) {
++        self.controller = controller
++        self.anchor = anchor
++        self.stickers = stickers
++        self.openGallery = openGallery
++        let state = controller.presentationInterfaceState
++        self.ru = state.strings.baseLanguageCode == "ru"
++        self.dark = state.theme.overallDarkAppearance
++        self.bubble = UIVisualEffectView(effect: UIBlurEffect(style: state.theme.overallDarkAppearance ? .systemChromeMaterialDark : .systemChromeMaterialLight))
++        super.init(frame: .zero)
++
++        self.accessibilityViewIsModal = true
++        self.backgroundColor = UIColor.black.withAlphaComponent(self.dark ? 0.32 : 0.17)
++        self.addTarget(self, action: #selector(self.cancelMenu), for: .touchUpInside)
++        self.bubble.layer.cornerRadius = 21.0
++        self.bubble.layer.cornerCurve = .continuous
++        self.bubble.clipsToBounds = true
++        self.addSubview(self.bubble)
++        self.row.axis = .horizontal
++        self.row.spacing = 5.0
++        self.row.distribution = .fillEqually
++        self.bubble.contentView.addSubview(self.row)
++        self.openAll.setTitle(stickers ? (self.ru ? "Все стикеры" : "All stickers") : (self.ru ? "Все вложения" : "All attachments"), for: .normal)
++        self.openAll.setTitleColor(state.theme.chat.inputPanel.panelControlAccentColor, for: .normal)
++        self.openAll.titleLabel?.font = UIFont.systemFont(ofSize: 15.0, weight: .semibold)
++        self.openAll.addAction(UIAction { [weak self] _ in
++            self?.openFullMenu()
++        }, for: .touchUpInside)
++        self.bubble.contentView.addSubview(self.openAll)
++        NotificationCenter.default.addObserver(self, selector: #selector(self.cancelMenu), name: UIApplication.didEnterBackgroundNotification, object: nil)
++    }
++
++    required init?(coder: NSCoder) {
++        return nil
++    }
++
++    deinit {
++        NotificationCenter.default.removeObserver(self)
++        self.work.dispose()
++        for request in self.photoRequests {
++            PHImageManager.default().cancelImageRequest(request)
++        }
++    }
++
++    override func layoutSubviews() {
++        super.layoutSubviews()
++        guard let anchor = self.anchor, anchor.window != nil else {
++            self.removeFromSuperview()
++            return
++        }
++        let source = anchor.convert(anchor.bounds, to: self)
++        let edges = self.safeAreaInsets
++        let maxWidth = max(0.0, self.bounds.width - edges.left - edges.right - 24.0)
++        let count = CGFloat(max(1, self.row.arrangedSubviews.count))
++        let side = max(1.0, min(66.0, floor((maxWidth - 16.0 - 20.0) / 5.0)))
++        let rowWidth = count * side + max(0.0, count - 1.0) * self.row.spacing
++        let width = min(maxWidth, max(168.0, rowWidth + 16.0))
++        let height = side + 54.0
++        let x = min(self.bounds.width - edges.right - width - 12.0, max(edges.left + 12.0, source.midX - width * 0.5))
++        let y = max(edges.top + 6.0, min(source.minY - height - 8.0, self.bounds.height - edges.bottom - height - 8.0))
++        self.bubble.frame = CGRect(x: floor(x), y: floor(y), width: width, height: height)
++        self.row.frame = CGRect(x: floor((width - rowWidth) / 2.0), y: 8.0, width: rowWidth, height: side)
++        self.openAll.frame = CGRect(x: 0.0, y: side + 10.0, width: width, height: 44.0)
++        self.row.layoutIfNeeded()
++        for button in self.row.arrangedSubviews {
++            if let sticker = button.layer.sublayers?.compactMap({ $0 as? InlineStickerItemLayer }).first {
++                let size = sticker.bounds.size.aspectFitted(CGSize(width: max(1.0, side - 4.0), height: max(1.0, side - 4.0)))
++                sticker.frame = CGRect(x: (side - size.width) / 2.0, y: (side - size.height) / 2.0, width: size.width, height: size.height)
++            }
++        }
++    }
++
++    func show() {
++        guard let controller = self.controller else {
++            self.removeFromSuperview()
++            return
++        }
++        UIImpactFeedbackGenerator(style: .light).impactOccurred()
++        if self.stickers {
++            self.work.set((controller.context.engine.stickers.chatModsRecentStickers()
++            |> deliverOnMainQueue).start(next: { [weak self] files in
++                guard let self, !self.dismissing, self.window != nil else { return }
++                if files.isEmpty {
++                    self.openFullMenu()
++                } else {
++                    self.showStickers(files)
++                }
++            }))
++        } else {
++            self.addCamera()
++            self.loadPhotos()
++        }
++        self.setNeedsLayout()
++        self.layoutIfNeeded()
++        self.alpha = 0.0
++        self.bubble.transform = UIAccessibility.isReduceMotionEnabled ? .identity : CGAffineTransform(scaleX: 0.94, y: 0.94).translatedBy(x: 0.0, y: 5.0)
++        UIView.animate(withDuration: 0.18, delay: 0.0, options: [.beginFromCurrentState, .curveEaseOut], animations: {
++            self.alpha = 1.0
++            self.bubble.transform = .identity
++        })
++        UIAccessibility.post(notification: .screenChanged, argument: self.openAll)
++    }
++
++    @objc private func cancelMenu() {
++        self.dismiss()
++    }
++
++    override func accessibilityPerformEscape() -> Bool {
++        self.dismiss()
++        return true
++    }
++
++    private func dismiss(_ action: (() -> Void)? = nil) {
++        guard !self.dismissing else { return }
++        self.dismissing = true
++        self.isUserInteractionEnabled = false
++        self.work.dispose()
++        for request in self.photoRequests {
++            PHImageManager.default().cancelImageRequest(request)
++        }
++        self.photoRequests.removeAll()
++        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0.0 : 0.14, animations: {
++            self.alpha = 0.0
++        }, completion: { _ in
++            let active = self.window != nil && self.anchor?.window != nil && self.controller?.view.window != nil
++            self.removeFromSuperview()
++            if active {
++                action?()
++            }
++        })
++    }
++
++    private func openFullMenu() {
++        let openGallery = self.openGallery
++        let stickers = self.stickers
++        self.dismiss { [weak controller = self.controller] in
++            guard let controller, controller.chatModsCanOpenQuickTiles(stickers: stickers) else { return }
++            if stickers {
++                controller.interfaceInteraction?.openStickers()
++            } else {
++                openGallery()
++            }
++        }
++    }
++
++    private func tile(_ title: String, icon: String? = nil) -> UIButton {
++        let button = UIButton(type: .custom)
++        button.tintColor = self.dark ? .white : .black
++        button.accessibilityLabel = title
++        button.layer.cornerRadius = 13.0
++        button.layer.cornerCurve = .continuous
++        button.clipsToBounds = true
++        if let icon {
++            button.backgroundColor = (self.dark ? UIColor.white : UIColor.black).withAlphaComponent(0.09)
++            button.setImage(UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 23.0, weight: .medium)), for: .normal)
++        }
++        self.row.addArrangedSubview(button)
++        return button
++    }
++
++    private func showStickers(_ files: [TelegramMediaFile]) {
++        guard let controller = self.controller else { return }
++        let context = controller.context
++        for (index, file) in files.prefix(5).enumerated() {
++            var displayText = ""
++            for attribute in file.attributes {
++                if case let .Sticker(text, _, _) = attribute {
++                    displayText = text
++                    break
++                }
++            }
++            let label = (self.ru ? "Стикер " : "Sticker ") + "\(index + 1) " + displayText
++            let button = self.tile(label)
++            let dimensions = file.dimensions?.cgSize ?? CGSize(width: 512.0, height: 512.0)
++            let size = dimensions.aspectFitted(CGSize(width: 62.0, height: 62.0))
++            let layer = InlineStickerItemLayer(
++                context: context,
++                userLocation: .other,
++                attemptSynchronousLoad: false,
++                emoji: ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: file.fileId.id, file: file),
++                file: file,
++                cache: context.animationCache,
++                renderer: context.animationRenderer,
++                placeholderColor: controller.presentationInterfaceState.theme.chat.inputPanel.primaryTextColor.withAlphaComponent(0.1),
++                pointSize: size,
++                dynamicColor: self.dark ? .white : .black
++            )
++            layer.bounds = CGRect(origin: .zero, size: size)
++            button.layer.addSublayer(layer)
++            layer.isVisibleForAnimations = context.sharedContext.energyUsageSettings.loopStickers && !UIAccessibility.isReduceMotionEnabled
++            button.accessibilityHint = self.ru ? "Отправить стикер" : "Send sticker"
++            button.addAction(UIAction { [weak self, weak button, weak layer] _ in
++                guard let self, !self.dismissing, let button, let controller = self.controller,
++                      controller.chatModsCanOpenQuickTiles(stickers: true) else { return }
++                let _ = controller.controllerInteraction?.sendSticker(.recentSticker(media: file), false, false, nil, false, button, button.bounds, layer, [])
++                self.dismiss()
++            }, for: .touchUpInside)
++        }
++        self.setNeedsLayout()
++    }
++
++    private func addCamera() {
++        let camera = self.tile(self.ru ? "Камера" : "Camera", icon: "camera.fill")
++        camera.addAction(UIAction { [weak self] _ in
++            guard let self else { return }
++            self.dismiss { [weak controller = self.controller] in
++                guard let controller, controller.chatModsCanOpenQuickTiles(stickers: false) else { return }
++                controller.openCamera(entry: .shortcut)
++            }
++        }, for: .touchUpInside)
++    }
++
++    private func loadPhotos() {
++        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
++        if status == .notDetermined {
++            guard !self.didRequestAccess, Bundle.main.object(forInfoDictionaryKey: "NSPhotoLibraryUsageDescription") != nil else { return }
++            self.didRequestAccess = true
++            PHPhotoLibrary.requestAuthorization(for: .readWrite) { [weak self] updated in
++                guard updated == .authorized || updated == .limited else { return }
++                DispatchQueue.main.async {
++                    guard let self, !self.dismissing, self.window != nil else { return }
++                    self.loadPhotos()
++                }
++            }
++            return
++        }
++        guard status == .authorized || status == .limited else { return }
++        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
++            let options = PHFetchOptions()
++            options.fetchLimit = 4
++            options.includeHiddenAssets = false
++            options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
++            let results = PHAsset.fetchAssets(with: .image, options: options)
++            let assets = (0 ..< min(4, results.count)).map { results.object(at: $0) }
++            DispatchQueue.main.async {
++                guard let self, !self.dismissing, self.window != nil else { return }
++                for (index, asset) in assets.enumerated() {
++                    self.addPhoto(asset, index: index)
++                }
++                self.setNeedsLayout()
++            }
++        }
++    }
++
++    private func addPhoto(_ asset: PHAsset, index: Int) {
++        let title = (self.ru ? "Недавнее фото " : "Recent photo ") + "\(index + 1)"
++        let button = self.tile(title, icon: "icloud")
++        button.accessibilityHint = self.ru ? "Предпросмотр перед отправкой" : "Preview before sending"
++        let preview = UIImageView()
++        preview.frame = button.bounds
++        preview.contentMode = .scaleAspectFill
++        preview.clipsToBounds = true
++        preview.autoresizingMask = [.flexibleWidth, .flexibleHeight]
++        button.addSubview(preview)
++        let options = PHImageRequestOptions()
++        options.isNetworkAccessAllowed = false
++        options.deliveryMode = .opportunistic
++        options.resizeMode = .fast
++        let request = PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: 198.0, height: 198.0), contentMode: .aspectFill, options: options, resultHandler: { [weak preview, weak button] image, _ in
++            guard let image else { return }
++            DispatchQueue.main.async {
++                button?.setImage(nil, for: .normal)
++                preview?.image = image
++            }
++        })
++        self.photoRequests.append(request)
++        button.addAction(UIAction { [weak self, weak button] _ in
++            guard let self, let button else { return }
++            self.previewPhoto(asset, in: button)
++        }, for: .touchUpInside)
++    }
++
++    private func previewPhoto(_ asset: PHAsset, in button: UIButton) {
++        guard !self.selectingPhoto, !self.dismissing else { return }
++        self.selectingPhoto = true
++        self.bubble.isUserInteractionEnabled = false
++        let spinner = UIActivityIndicatorView(style: .medium)
++        spinner.frame = button.bounds
++        spinner.autoresizingMask = [.flexibleWidth, .flexibleHeight]
++        spinner.backgroundColor = UIColor.black.withAlphaComponent(0.35)
++        spinner.color = .white
++        button.addSubview(spinner)
++        spinner.startAnimating()
++        let options = PHImageRequestOptions()
++        options.deliveryMode = .highQualityFormat
++        options.resizeMode = .exact
++        options.isNetworkAccessAllowed = true
++        let scale = min(1.0, 4096.0 / CGFloat(max(1, max(asset.pixelWidth, asset.pixelHeight))))
++        let size = CGSize(width: max(1.0, CGFloat(asset.pixelWidth) * scale), height: max(1.0, CGFloat(asset.pixelHeight) * scale))
++        let request = PHImageManager.default().requestImage(for: asset, targetSize: size, contentMode: .aspectFit, options: options, resultHandler: { [weak self] image, info in
++            if (info?[PHImageResultIsDegradedKey] as? Bool) == true { return }
++            DispatchQueue.main.async {
++                guard let self, !self.dismissing, self.window != nil else { return }
++                guard let image else {
++                    self.openFullMenu()
++                    return
++                }
++                self.dismiss { [weak controller = self.controller] in
++                    guard let controller, controller.chatModsCanOpenQuickTiles(stickers: false) else { return }
++                    controller.displayPasteMenu([.image(image)])
++                }
++            }
++        })
++        self.photoRequests.append(request)
++    }
++}
 diff --git a/submodules/TelegramUI/Sources/ChatController.swift b/submodules/TelegramUI/Sources/ChatController.swift
 index 51ea8df4..dd6ad209 100644
 --- a/submodules/TelegramUI/Sources/ChatController.swift
@@ -11619,7 +12838,7 @@ index 51ea8df4..dd6ad209 100644
      
          let uploadingChatWallpaper: Signal<TelegramWallpaper?, NoError>
 diff --git a/submodules/TelegramUI/Sources/ChatControllerNode.swift b/submodules/TelegramUI/Sources/ChatControllerNode.swift
-index ea9b3ab6..c7f12083 100644
+index ea9b3ab6..f3eef160 100644
 --- a/submodules/TelegramUI/Sources/ChatControllerNode.swift
 +++ b/submodules/TelegramUI/Sources/ChatControllerNode.swift
 @@ -9,6 +9,7 @@ import SideColumnLayout
@@ -11638,7 +12857,22 @@ index ea9b3ab6..c7f12083 100644
      /// False for a wallpaper its host owns (`ChatExternalWallpaper`, a profile's chat tabs): the chat only reads it
      /// (bubble and service backgrounds, content stats) and never inserts, lays out, retints, fades or animates it.
      private let ownsBackgroundNode: Bool
-@@ -2490,6 +2492,20 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+@@ -1292,6 +1294,14 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+         self.textInputPanelNode?.displayAttachmentMenu = { [weak self] in
+             self?.displayAttachmentMenu()
+         }
++        self.textInputPanelNode?.chatModsQuickTiles = { [weak self] anchor, stickers in
++            guard let self, let controller = self.controller else {
++                return
++            }
++            controller.chatModsShowQuickTiles(anchor: anchor, stickers: stickers, openGallery: { [weak self] in
++                self?.displayAttachmentMenu()
++            })
++        }
+         self.textInputPanelNode?.updateActivity = { [weak self] in
+             self?.updateTypingActivity(true)
+         }
+@@ -2490,6 +2500,20 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
              }
              self.backgroundNode.updateLayout(size: wallpaperBounds.size, displayMode: displayMode, transition: transition)
          }
@@ -11659,7 +12893,7 @@ index ea9b3ab6..c7f12083 100644
  
          transition.updateBounds(node: self.historyNodeContainer, bounds: contentBounds)
          transition.updatePosition(node: self.historyNodeContainer, position: contentBounds.center)
-@@ -3101,15 +3117,16 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+@@ -3101,15 +3125,16 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
              }
          }
          if let topBackgroundEdgeEffectNode {
@@ -11678,7 +12912,7 @@ index ea9b3ab6..c7f12083 100644
                  containerSize: wallpaperBounds.size,
                  transition: transition
              )
-@@ -4344,6 +4361,18 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+@@ -4344,6 +4369,18 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                          activate = true
                      }
                      self.searchNavigationNode = ChatSearchNavigationContentNode(context: self.context, theme: self.chatPresentationInterfaceState.theme, strings: self.chatPresentationInterfaceState.strings, chatLocation: self.chatPresentationInterfaceState.chatLocation, interaction: interfaceInteraction, presentationInterfaceState: self.chatPresentationInterfaceState)
@@ -11697,7 +12931,7 @@ index ea9b3ab6..c7f12083 100644
                  }
                  if let navigationBar = self.navigationBar {
                      navigationBar.setContentNode(self.searchNavigationNode, animated: transitionIsAnimated)
-@@ -5543,10 +5572,34 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+@@ -5543,10 +5580,34 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
          }
      }
  
@@ -11733,7 +12967,7 @@ index ea9b3ab6..c7f12083 100644
          self.historyNode.justSentTextMessage = true
          
          if let richTextInputNode = textInputPanelNode.richTextInputNode, richTextInputNode.isInputFirstResponder {
-@@ -5647,6 +5700,62 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+@@ -5647,6 +5708,62 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                  content: composeContent,
                  isNewMessage: effectivePresentationInterfaceState.interfaceState.editMessage == nil,
                  sendWithoutFormatting: sendWithoutFormatting) == .rich
@@ -11796,7 +13030,7 @@ index ea9b3ab6..c7f12083 100644
              
              var inlineStickers: [MediaId: Media] = [:]
              var firstLockedPremiumEmoji: TelegramMediaFile?
-@@ -5764,17 +5873,37 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+@@ -5764,17 +5881,37 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
              
              let trimmedInputText = effectiveInputText.string.trimmingCharacters(in: .whitespacesAndNewlines)
              let peerId = effectivePresentationInterfaceState.chatLocation.peerId
@@ -11840,7 +13074,7 @@ index ea9b3ab6..c7f12083 100644
                  }
                  mediaReference = webpage.flatMap(AnyMediaReference.standalone)
                  
-@@ -5796,8 +5925,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+@@ -5796,8 +5933,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                      var attributes: [MessageAttribute] = [RichTextMessageAttribute(instantPage: instantPage(from: composeContent), fullInstantPage: nil)]
  
                      // url-preview attribute parity (duplicated, not shared, to keep the text loop byte-identical)
@@ -11851,7 +13085,7 @@ index ea9b3ab6..c7f12083 100644
                              attributes.append(OutgoingContentInfoMessageAttribute(flags: [.disableLinkPreviews]))
                          } else {
                              attributes.append(WebpagePreviewMessageAttribute(leadingPreview: !urlPreview.positionBelowText, forceLargeMedia: urlPreview.largeMedia, isManuallyAdded: true, isSafe: false))
-@@ -5825,7 +5954,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+@@ -5825,7 +5962,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                      }
                      // Markdown conversion, trim, the 4096 split and each piece's entities:
                      // `chatComposerTextMessages` (TextFormat), shared with the composer harness's send-path oracle.
@@ -11860,7 +13094,7 @@ index ea9b3ab6..c7f12083 100644
                      for (text, entities) in textMessages.pieces {
                          do {
                              var attributes: [MessageAttribute] = []
-@@ -5833,8 +5962,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+@@ -5833,8 +5970,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                                  attributes.append(TextEntitiesMessageAttribute(entities: entities))
                              }
                              
@@ -11871,7 +13105,7 @@ index ea9b3ab6..c7f12083 100644
                                      attributes.append(OutgoingContentInfoMessageAttribute(flags: [.disableLinkPreviews]))
                                  } else {
                                      attributes.append(WebpagePreviewMessageAttribute(leadingPreview: !urlPreview.positionBelowText, forceLargeMedia: urlPreview.largeMedia, isManuallyAdded: true, isSafe: false))
-@@ -6366,7 +6495,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+@@ -6366,7 +6503,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
          self.displayVideoUnmuteTipDisposable?.dispose()
          self.displayVideoUnmuteTipDisposable = (combineLatest(queue: Queue.mainQueue(), ApplicationSpecificNotice.getVolumeButtonToUnmute(accountManager: self.context.sharedContext.accountManager), self.historyNode.hasVisiblePlayableItemNodes, self.historyNode.isInteractivelyScrolling)
          |> mapToSignal { notice, hasVisiblePlayableItemNodes, isInteractivelyScrolling -> Signal<Bool, NoError> in
@@ -13272,7 +14506,7 @@ index 65615fd4..31b48948 100644
 +    }
 +}
 diff --git a/submodules/TelegramUI/Sources/SharedAccountContext.swift b/submodules/TelegramUI/Sources/SharedAccountContext.swift
-index 6182073c..a1de3a7f 100644
+index 6182073c..7c7a7192 100644
 --- a/submodules/TelegramUI/Sources/SharedAccountContext.swift
 +++ b/submodules/TelegramUI/Sources/SharedAccountContext.swift
 @@ -408,12 +408,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
@@ -13289,7 +14523,7 @@ index 6182073c..a1de3a7f 100644
              return AuthorizationCodePushNotificationConfiguration(
                  token: hexString(data),
                  isSandbox: sandbox
-@@ -1939,12 +1934,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+@@ -1939,23 +1934,18 @@ public final class SharedAccountContextImpl: SharedAccountContext {
      }
      
      public func updateNotificationTokensRegistration() {
@@ -13302,15 +14536,80 @@ index 6182073c..a1de3a7f 100644
 +        let sandbox = ChatModsPushProfile.current.sandbox
          
          let settings = self.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.inAppNotificationSettings])
-         |> map { sharedData -> (allAccounts: Bool, includeMuted: Bool) in
-@@ -1998,6 +1988,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+-        |> map { sharedData -> (allAccounts: Bool, includeMuted: Bool) in
++        |> map { sharedData -> (allAccounts: Bool, includeMuted: Bool, mutedAccounts: [Int64]) in
+             let settings = sharedData.entries[ApplicationSpecificSharedDataKeys.inAppNotificationSettings]?.get(InAppNotificationSettings.self) ?? InAppNotificationSettings.defaultSettings
+-            return (settings.displayNotificationsFromAllAccounts, false)
++            return (settings.displayNotificationsFromAllAccounts, false, settings.chatModsMutedAccountIds)
+         }
+         |> distinctUntilChanged(isEqual: { lhs, rhs in
+             if lhs.allAccounts != rhs.allAccounts {
+                 return false
+             }
+-            if lhs.includeMuted != rhs.includeMuted {
++            if lhs.includeMuted != rhs.includeMuted || lhs.mutedAccounts != rhs.mutedAccounts {
+                 return false
+             }
+             return true
+@@ -1993,11 +1983,17 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+                 }
+             }
+             
+-            for (_, account, _) in activeAccounts {
++            let messageAccounts = activeAccounts.filter { entry in
++                return ChatModsAccountNotifications.allows(entry.0.int64, primary: primary?.account.id.int64, allAccounts: settings.allAccounts, muted: settings.mutedAccounts)
++            }
++            let messageProductionIds = messageAccounts.map({ $0.1 }).filter({ !$0.account.testingEnvironment }).map({ $0.account.peerId.id })
++            let messageTestingIds = messageAccounts.map({ $0.1 }).filter({ $0.account.testingEnvironment }).map({ $0.account.peerId.id })
++            for (recordId, account, _) in activeAccounts {
+                 let appliedAps: Signal<Bool, NoError>
                  let appliedVoip: Signal<Never, NoError>
                  
-                 if !activeProductionUserIds.contains(account.account.peerId.id) && !activeTestingUserIds.contains(account.account.peerId.id) {
+-                if !activeProductionUserIds.contains(account.account.peerId.id) && !activeTestingUserIds.contains(account.account.peerId.id) {
++                if !messageAccounts.contains(where: { $0.0 == recordId }) {
 +                    ChatModsPushRegistration.set(.inactive, for: account.account.id)
                      if let apsNotificationToken {
                          appliedAps = account.engine.accountData.unregisterNotificationToken(token: apsNotificationToken, type: .aps(encrypt: false), otherAccountUserIds: (account.account.testingEnvironment ? allTestingUserIds : allProductionUserIds).filter({ $0 != account.account.peerId.id }))
                          |> map { _ -> Bool in
+@@ -2006,7 +2002,16 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+                     } else {
+                         appliedAps = .single(true)
+                     }
+-                    
++                } else {
++                    if let apsNotificationToken {
++                        appliedAps = account.engine.accountData.registerNotificationToken(token: apsNotificationToken, type: .aps(encrypt: true), sandbox: sandbox, otherAccountUserIds: (account.account.testingEnvironment ? messageTestingIds : messageProductionIds).filter({ $0 != account.account.peerId.id }), excludeMutedChats: !settings.includeMuted)
++                    } else {
++                        appliedAps = .single(true)
++                    }
++                }
++
++                // Preserve Telegram's separate VoIP registration and call preferences.
++                if !activeProductionUserIds.contains(account.account.peerId.id) && !activeTestingUserIds.contains(account.account.peerId.id) {
+                     appliedVoip = self.voipNotificationToken
+                     |> distinctUntilChanged(isEqual: { $0 == $1 })
+                     |> mapToSignal { token -> Signal<Never, NoError> in
+@@ -2016,11 +2021,6 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+                         return account.engine.accountData.unregisterNotificationToken(token: token, type: .voip, otherAccountUserIds: (account.account.testingEnvironment ? allTestingUserIds : allProductionUserIds).filter({ $0 != account.account.peerId.id }))
+                     }
+                 } else {
+-                    if let apsNotificationToken {
+-                        appliedAps = account.engine.accountData.registerNotificationToken(token: apsNotificationToken, type: .aps(encrypt: true), sandbox: sandbox, otherAccountUserIds: (account.account.testingEnvironment ? activeTestingUserIds : activeProductionUserIds).filter({ $0 != account.account.peerId.id }), excludeMutedChats: !settings.includeMuted)
+-                    } else {
+-                        appliedAps = .single(true)
+-                    }
+                     appliedVoip = self.voipNotificationToken
+                     |> distinctUntilChanged(isEqual: { $0 == $1 })
+                     |> mapToSignal { token -> Signal<Never, NoError> in
+@@ -2031,7 +2031,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+                         |> ignoreValues
+                     }
+                 }
+-                
++
+                 appliedApsList.append(Signal<Bool?, NoError>.single(nil) |> then(appliedAps |> map(Optional.init)))
+                 appliedVoipList.append(appliedVoip)
+             }
 diff --git a/submodules/TelegramUI/Sources/SharedMediaPlayer.swift b/submodules/TelegramUI/Sources/SharedMediaPlayer.swift
 index fcfa7ce1..654021ae 100644
 --- a/submodules/TelegramUI/Sources/SharedMediaPlayer.swift
@@ -13766,9 +15065,36 @@ index 66e74ffe..d5defaa6 100644
 +        self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigation, context: self.context, chatLocation: .peer(EnginePeer(post.channel)), subject: .message(id: .id(post.id), highlight: ChatControllerSubject.MessageHighlight(quote: nil), timecode: nil, setupReply: false), useExisting: true))
 +    }
 +}
+diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAccountNotifications.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAccountNotifications.swift
+new file mode 100644
+index 00000000..f0f35c90
+--- /dev/null
++++ b/submodules/TelegramUIPreferences/Sources/ChatModsAccountNotifications.swift
+@@ -0,0 +1,21 @@
++// exteraGram's AccountNotifications policy. Use local record IDs so the
++// setting is device-specific and production and test sessions stay separate.
++public enum ChatModsAccountNotifications {
++    public static func allows(_ id: Int64, primary: Int64?, allAccounts: Bool, muted: [Int64]) -> Bool {
++        if id == primary {
++            return true
++        }
++        return allAccounts && !muted.contains(id)
++    }
++
++    public static func update(_ muted: [Int64], id: Int64, enabled: Bool, active: [Int64]) -> [Int64] {
++        let known = Set(active)
++        var result = Set(muted).intersection(known)
++        if enabled {
++            result.remove(id)
++        } else if known.contains(id) {
++            result.insert(id)
++        }
++        return result.sorted()
++    }
++}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..6c29f1ea
+index 00000000..08bab98b
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 @@ -0,0 +1,812 @@
@@ -14305,7 +15631,7 @@ index 00000000..6c29f1ea
 +                return ["feed.enabled", "feed.archived", "feed.badge", "player.colors", "player.rhythm", "player.particles", "player.rate", "player.follow", "centerTitle", "stickyAvatar", "chatThemes", "systemEmoji", "separateTitles", "md.progress", "md.sliders", "md.switches", "md.title", "md.tabs", "md.compose", "md.profile", "md.player"]
 +                    + [2, 3, 6, 10, 11, 12, 14, 16, 17, 18, 19, 20, 21].map { "appearance.\($0)" }
 +            case .chats:
-+                return ["translateDraft", "disableMarkdown", "exportPNG", "export.source", "export.authors", "export.time", "export.watermark", "reply.colors", "reply.emoji", "reply.background", "recentStickers", "hideReactions.private", "hideReactions.groups", "hideReactions.channels", "wideFeed", "wideChannels", "ai.editor", "ai.summaries", "ai.instantView", "adminShortcuts", "nextChannel", "nextTopic", "pollCounts", "menu.copy", "menu.save", "menu.savedMessages", "menu.resend", "menu.clear", "menu.history", "menu.author", "menu.report", "groupMenu"]
++                return ["translateDraft", "disableMarkdown", "exportPNG", "export.source", "export.authors", "export.time", "export.watermark", "reply.colors", "reply.emoji", "reply.background", "recentStickers", "quickAttach", "quickStickers", "hideReactions.private", "hideReactions.groups", "hideReactions.channels", "wideFeed", "wideChannels", "ai.editor", "ai.summaries", "ai.instantView", "adminShortcuts", "nextChannel", "nextTopic", "pollCounts", "menu.copy", "menu.save", "menu.savedMessages", "menu.resend", "menu.clear", "menu.history", "menu.author", "menu.report", "groupMenu"]
 +                    + [0, 1, 4, 5, 7, 8, 9, 13, 15, 22].map { "appearance.\($0)" }
 +            case .camera:
 +                return ["rememberCamera", "round60fps", "roundWide", "roundStabilization", "roundMirror", "zoomSlider", "staticZoom", "alwaysHD", "hideCameraTile", "videoQuality", "swipePiP", "volumeUnmute", "pause.video", "pause.voice", "pause.round"]
@@ -17164,6 +18490,36 @@ index 00000000..a4f4c225
 +        return ChatModsPythonPlugin.MenuItem(title: title, operation: operation, field: field, prefix: prefix, suffix: suffix, transforms: Array(transforms.reversed()))
 +    }
 +}
+diff --git a/submodules/TelegramUIPreferences/Sources/InAppNotificationSettings.swift b/submodules/TelegramUIPreferences/Sources/InAppNotificationSettings.swift
+index c555fced..05d17c0a 100644
+--- a/submodules/TelegramUIPreferences/Sources/InAppNotificationSettings.swift
++++ b/submodules/TelegramUIPreferences/Sources/InAppNotificationSettings.swift
+@@ -36,6 +36,7 @@ public struct InAppNotificationSettings: Codable, Equatable {
+     public var totalUnreadCountIncludeTags: EnginePeerSummaryCounterTags
+     public var displayNameOnLockscreen: Bool
+     public var displayNotificationsFromAllAccounts: Bool
++    public var chatModsMutedAccountIds: [Int64] = []
+     public var customSound: String?
+     
+     public static var defaultSettings: InAppNotificationSettings {
+@@ -85,6 +86,7 @@ public struct InAppNotificationSettings: Codable, Equatable {
+         self.displayNameOnLockscreen = (try container.decodeIfPresent(Int32.self, forKey: "displayNameOnLockscreen") ?? 1) != 0
+         self.displayNotificationsFromAllAccounts = (try container.decodeIfPresent(Int32.self, forKey: "displayNotificationsFromAllAccounts") ?? 1) != 0
+         
++        self.chatModsMutedAccountIds = try container.decodeIfPresent([Int64].self, forKey: "chatModsMutedAccounts") ?? []
+         self.customSound = try container.decodeIfPresent(String.self, forKey: "customSound")
+     }
+     
+@@ -99,6 +101,9 @@ public struct InAppNotificationSettings: Codable, Equatable {
+         try container.encode(self.totalUnreadCountIncludeTags.rawValue, forKey: "totalUnreadCountIncludeTags_2")
+         try container.encode((self.displayNameOnLockscreen ? 1 : 0) as Int32, forKey: "displayNameOnLockscreen")
+         try container.encode((self.displayNotificationsFromAllAccounts ? 1 : 0) as Int32, forKey: "displayNotificationsFromAllAccounts")
++        if !self.chatModsMutedAccountIds.isEmpty {
++            try container.encode(self.chatModsMutedAccountIds, forKey: "chatModsMutedAccounts")
++        }
+         try container.encodeIfPresent(self.customSound, forKey: "customSound")
+     }
+ }
 diff --git a/submodules/TelegramUIPreferences/Sources/PresentationThemeSettings.swift b/submodules/TelegramUIPreferences/Sources/PresentationThemeSettings.swift
 index ff7b0c82..f6a0b4ea 100644
 --- a/submodules/TelegramUIPreferences/Sources/PresentationThemeSettings.swift

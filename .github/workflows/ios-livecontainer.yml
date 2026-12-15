@@ -76,6 +76,12 @@ jobs:
           "${RUNNER_TEMP}/chat-mods-search-check"
           swiftc -D DEBUG "$preferences/ChatModsPushProfile.swift" checks/push/main.swift -o "${RUNNER_TEMP}/chat-mods-push"
           "${RUNNER_TEMP}/chat-mods-push"
+          swiftc "$preferences/ChatModsAccountNotifications.swift" checks/notifications/main.swift -o "$RUNNER_TEMP/chat-mods-notifications"
+          "$RUNNER_TEMP/chat-mods-notifications"
+          swiftc Telegram-iOS/submodules/TelegramCore/Sources/TelegramEngine/Peers/ChatModsFolderRoles.swift checks/folders/main.swift -o "$RUNNER_TEMP/chat-mods-folders"
+          "$RUNNER_TEMP/chat-mods-folders"
+          swiftc Telegram-iOS/submodules/TelegramUI/Components/PeerAllowedReactionsScreen/Sources/ChatModsReactions.swift checks/reactions/main.swift -o "$RUNNER_TEMP/chat-mods-reactions"
+          "$RUNNER_TEMP/chat-mods-reactions"
 
       - name: Restore Bazel build cache
         id: bazel_cache
