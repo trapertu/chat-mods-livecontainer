@@ -1983,6 +1983,449 @@ index dabc5a19..c75e4714 100644
          self.scrubberNode.layer.allowsGroupOpacity = true
          self.shimmerEffectNode = ShimmerEffectForegroundNode()
          
+diff --git a/submodules/GalleryUI/Sources/Items/ChatImageGalleryItem.swift b/submodules/GalleryUI/Sources/Items/ChatImageGalleryItem.swift
+index fb35fc97..77ebacc4 100644
+--- a/submodules/GalleryUI/Sources/Items/ChatImageGalleryItem.swift
++++ b/submodules/GalleryUI/Sources/Items/ChatImageGalleryItem.swift
+@@ -230,6 +230,8 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
+     private var sendSticker: ((FileMediaReference) -> Void)?
+     
+     private let imageNode: TransformImageNode
++    private let modsImageSearch = ChatModsImageSearch()
++    private var modsImageIsCentral = false
+     private var recognizedContentNode: RecognizedContentContainer?
+     
+     private let recognitionOverlayContentNode: ImageRecognitionOverlayContentNode
+@@ -343,6 +345,7 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
+         self.statusDisposable.dispose()
+         self.dataDisposable.dispose()
+         self.recognitionDisposable.dispose()
++        self.modsImageSearch.cancel()
+     }
+     
+     override func ready() -> Signal<Void, NoError> {
+@@ -465,6 +468,9 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
+         self.peerIsCopyProtected = peerIsCopyProtected
+         self.isSecret = isSecret
+         self.imageNode.captureProtected = message.id.peerId.namespace == Namespaces.Peer.SecretChat || message.isCopyProtected() || peerIsCopyProtected || isSecret || message.paidContent != nil
++        if !self.modsCanSearchPhoto(message) {
++            self.modsImageSearch.cancel()
++        }
+         self.updateFooter(animated: false)
+         
+         var title: String?
+@@ -494,6 +500,7 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
+     
+     fileprivate func setImage(userLocation: MediaResourceUserLocation, imageReference: ImageMediaReference) {
+         if self.contextAndMedia == nil || !self.contextAndMedia!.1.media.isEqual(to: imageReference.media) {
++            self.modsImageSearch.cancel()
+             if let largestSize = largestRepresentationForPhoto(imageReference.media, maxSize: PixelDimensions(fullScreenImageMaxSize)) {
+                 let displaySize = largestSize.dimensions.cgSize.fitted(fullScreenImageMaxSize).dividedByScreenScale().integralFloor
+                 self.imageNode.asyncLayout()(TransformImageArguments(corners: ImageCorners(), imageSize: displaySize, boundingSize: displaySize, intrinsicInsets: UIEdgeInsets()))()
+@@ -705,6 +712,30 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
+         return .single(actions)
+     }
+ 
++    private func modsCanSearchPhoto(_ message: Message) -> Bool {
++        guard UserDefaults.standard.object(forKey: "ChatMods.reverseImage") as? Bool != false,
++              message.id.namespace == Namespaces.Message.Cloud, message.id.peerId.namespace != Namespaces.Peer.SecretChat,
++              !self.peerIsCopyProtected, !self.isSecret, !self.imageNode.captureProtected, !message.isCopyProtected(),
++              !message.containsSecretMedia, !message.hasMediaViewTimer, message.paidContent == nil, message.adAttribute == nil,
++              !message.attributes.contains(where: {
++                  $0 is AutoremoveTimeoutMessageAttribute || $0 is AutoclearTimeoutMessageAttribute || $0 is RestrictedContentMessageAttribute
++              }),
++              !message.media.contains(where: {
++                  $0 is TelegramMediaExpiredContent || $0 is TelegramMediaPaidContent || $0 is TelegramMediaInvoice || $0 is TelegramMediaStory
++              }) else {
++            return false
++        }
++        return true
++    }
++
++    override func centralityUpdated(isCentral: Bool) {
++        super.centralityUpdated(isCentral: isCentral)
++        self.modsImageIsCentral = isCentral
++        if !isCentral {
++            self.modsImageSearch.cancel()
++        }
++    }
++
+     private func contextMenuMainItems() -> Signal<[ContextMenuItem], NoError> {
+         let peer: Signal<EnginePeer?, NoError>
+         if let message = self.message {
+@@ -739,6 +770,25 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
+                 })))
+                 
+                 if !message.isCopyProtected() && !message.containsSecretMedia && !self.peerIsCopyProtected && message.paidContent == nil, let media = self.contextAndMedia?.1 {
++                    if self.modsCanSearchPhoto(message), self.imageNode.image != nil, self.statusNodeContainer.isHidden, self.tilingNode == nil {
++                        let russian = self.presentationData.strings.baseLanguageCode == "ru"
++                        let messageId = message.id
++                        items.append(.action(ContextMenuActionItem(text: russian ? "Поиск по фото" : "Search by image", icon: { theme in
++                            return UIImage(systemName: "photo.badge.magnifyingglass")?.withTintColor(theme.contextMenu.primaryColor, renderingMode: .alwaysOriginal)
++                        }, action: { [weak self] controller, _ in
++                            controller?.dismiss(completion: { [weak self] in
++                                guard let self, self.modsImageIsCentral, self.message?.id == messageId else { return }
++                                self.modsImageSearch.open(host: self.view, russian: russian, image: { [weak self] in
++                                    guard let self, self.modsImageIsCentral, let current = self.message, current.id == messageId,
++                                          self.modsCanSearchPhoto(current), self.statusNodeContainer.isHidden, self.tilingNode == nil,
++                                          self.contextAndMedia?.1.media.isEqual(to: media.media) == true else { return nil }
++                                    return self.imageNode.image
++                                }, openURL: { [weak self] url in
++                                    self?.context.sharedContext.applicationBindings.openUrl(url)
++                                })
++                            })
++                        })))
++                    }
+                     items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.Gallery_CreateSticker, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Sticker"), color: theme.actionSheet.primaryTextColor) }, action: { [weak self] _, f in
+                         f(.default)
+                         guard let self else {
+@@ -897,6 +947,7 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
+     
+     func setFile(context: AccountContext, userLocation: MediaResourceUserLocation, fileReference: FileMediaReference, force: Bool = false) {
+         if self.contextAndMedia == nil || !self.contextAndMedia!.1.media.isEqual(to: fileReference.media) || force {
++            self.modsImageSearch.cancel()
+             if var largestSize = (fileReference.media.dimensions ?? self.fetchedDimensions) {
+                 var displaySize = largestSize.cgSize.dividedByScreenScale()
+                 if let previewDimensions = largestImageRepresentation(fileReference.media.previewRepresentations)?.dimensions {
+@@ -1172,6 +1223,9 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
+     
+     override func visibilityUpdated(isVisible: Bool) {
+         super.visibilityUpdated(isVisible: isVisible)
++        if !isVisible {
++            self.modsImageSearch.cancel()
++        }
+         
+         /*if let (_, mediaReference) = self.contextAndMedia, let _ = mediaReference.concrete(TelegramMediaFile.self) {
+             if isVisible {
+diff --git a/submodules/GalleryUI/Sources/Items/ChatModsImageSearch.swift b/submodules/GalleryUI/Sources/Items/ChatModsImageSearch.swift
+new file mode 100644
+index 00000000..aef4a731
+--- /dev/null
++++ b/submodules/GalleryUI/Sources/Items/ChatModsImageSearch.swift
+@@ -0,0 +1,144 @@
++import Foundation
++import UIKit
++
++final class ChatModsImageSearch {
++    private typealias Provider = ChatModsImageSearchProvider
++    private weak var host: UIView?
++    private weak var activeDialog: UIAlertController?
++    private var upload: ChatModsImageSearchUpload?
++    private var generation = 0
++    private var russian = false
++
++    deinit {
++        self.upload?.cancel()
++    }
++
++    private func tr(_ ru: String, _ en: String) -> String {
++        return self.russian ? ru : en
++    }
++
++    private var presenter: UIViewController? {
++        guard var controller = self.host?.window?.rootViewController else { return nil }
++        while let child = controller.presentedViewController {
++            guard !child.isBeingDismissed else { return nil }
++            controller = child
++        }
++        return controller
++    }
++
++    func cancel() {
++        self.generation &+= 1
++        self.upload?.cancel()
++        self.upload = nil
++        self.activeDialog?.dismiss(animated: false)
++        self.activeDialog = nil
++        self.host = nil
++    }
++
++    func open(host: UIView, russian: Bool, image: @escaping () -> UIImage?, openURL: @escaping (String) -> Void) {
++        self.cancel()
++        self.host = host
++        self.russian = russian
++        let generation = self.generation
++        guard let presenter = self.presenter else { return }
++        let dialog = UIAlertController(
++            title: self.tr("Поиск по фото", "Search by image"),
++            message: self.tr("Выберите сервис. Перед загрузкой появится подтверждение.", "Choose a service. You will be asked to confirm before uploading."),
++            preferredStyle: .alert
++        )
++        for provider in Provider.allCases {
++            let name = provider == .yandex ? self.tr("Яндекс", "Yandex") : provider.rawValue
++            dialog.addAction(UIAlertAction(title: name, style: .default) { [weak self] _ in
++                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
++                    guard let self, self.generation == generation, image() != nil else { return }
++                    self.confirm(provider: provider, generation: generation, image: image, openURL: openURL)
++                }
++            })
++        }
++        dialog.addAction(UIAlertAction(title: self.tr("Отмена", "Cancel"), style: .cancel))
++        self.activeDialog = dialog
++        presenter.present(dialog, animated: true)
++    }
++
++    private func confirm(provider: Provider, generation: Int, image: @escaping () -> UIImage?, openURL: @escaping (String) -> Void) {
++        guard let presenter = self.presenter else { return }
++        let explanation = provider == .yandex
++            ? self.tr("Копия фото будет загружена на Яндекс. Результаты откроются в браузере.", "A copy will be uploaded to Yandex. Results will open in your browser.")
++            : self.tr("Копия фото будет загружена на Яндекс. Ссылку на неё получит \(provider.rawValue). Результаты откроются в браузере.", "A copy will be uploaded to Yandex. \(provider.rawValue) will receive its URL. Results will open in your browser.")
++        let dialog = UIAlertController(title: self.tr("Отправить фото для поиска?", "Upload photo for search?"), message: explanation, preferredStyle: .alert)
++        dialog.addAction(UIAlertAction(title: self.tr("Отмена", "Cancel"), style: .cancel))
++        dialog.addAction(UIAlertAction(title: self.tr("Отправить", "Upload"), style: .default) { [weak self] _ in
++            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
++                guard let self, self.generation == generation, let photo = image(), let presenter = self.presenter else { return }
++                let progress = UIAlertController(title: self.tr("Поиск по фото…", "Searching by image…"), message: nil, preferredStyle: .alert)
++                progress.addAction(UIAlertAction(title: self.tr("Отменить поиск", "Cancel search"), style: .cancel) { [weak self] _ in
++                    self?.cancel()
++                })
++                self.activeDialog = progress
++                presenter.present(progress, animated: true)
++                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
++                    let jpeg = autoreleasepool { Self.resizedJPEG(photo) }
++                    DispatchQueue.main.async { [weak self] in
++                        guard let self, self.generation == generation else { return }
++                        guard self.host?.window != nil, image() != nil else {
++                            self.cancel()
++                            return
++                        }
++                        guard let jpeg else {
++                            self.finish(nil, generation: generation, openURL: openURL)
++                            return
++                        }
++                        let upload = ChatModsImageSearchUpload(provider: provider)
++                        self.upload = upload
++                        upload.start(jpeg: jpeg) { [weak self] url in
++                            guard let self, self.generation == generation else { return }
++                            guard image() != nil else {
++                                self.cancel()
++                                return
++                            }
++                            self.finish(url, generation: generation, openURL: openURL)
++                        }
++                    }
++                }
++            }
++        })
++        self.activeDialog = dialog
++        presenter.present(dialog, animated: true)
++    }
++
++    private func finish(_ url: URL?, generation: Int, openURL: @escaping (String) -> Void) {
++        self.upload = nil
++        guard let dialog = self.activeDialog else { return }
++        self.activeDialog = nil
++        dialog.dismiss(animated: true) { [weak self] in
++            guard let self, self.generation == generation, let presenter = self.presenter else { return }
++            if let url {
++                openURL(url.absoluteString)
++            } else {
++                let error = UIAlertController(title: self.tr("Поиск по фото", "Search by image"), message: self.tr("Не удалось получить ссылку. Проверьте подключение или попробуйте позже.", "Could not obtain a result URL. Check your connection or try again later."), preferredStyle: .alert)
++                error.addAction(UIAlertAction(title: "OK", style: .default))
++                self.activeDialog = error
++                presenter.present(error, animated: true)
++            }
++        }
++    }
++
++    private static func resizedJPEG(_ image: UIImage) -> Data? {
++        let size = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
++        let side = max(size.width, size.height)
++        guard side.isFinite, size.width > 0, size.height > 0 else { return nil }
++        let scale = min(1.0, 1280.0 / side)
++        let output = CGSize(width: max(1, floor(size.width * scale)), height: max(1, floor(size.height * scale)))
++        let format = UIGraphicsImageRendererFormat()
++        format.scale = 1.0
++        format.opaque = true
++        format.preferredRange = .standard
++        // Render only the displayed pixels. Never pass the original bytes, metadata, or filename.
++        return UIGraphicsImageRenderer(size: output, format: format).jpegData(withCompressionQuality: 0.85) { context in
++            let rect = CGRect(origin: .zero, size: output)
++            context.cgContext.setFillColor(UIColor.white.cgColor)
++            context.cgContext.fill(rect)
++            image.draw(in: rect)
++        }
++    }
++}
+diff --git a/submodules/GalleryUI/Sources/Items/ChatModsImageSearchProvider.swift b/submodules/GalleryUI/Sources/Items/ChatModsImageSearchProvider.swift
+new file mode 100644
+index 00000000..c29a1502
+--- /dev/null
++++ b/submodules/GalleryUI/Sources/Items/ChatModsImageSearchProvider.swift
+@@ -0,0 +1,70 @@
++import Foundation
++
++// The Android client obtains an image URL from Yandex before opening the selected provider.
++// This file only constructs requests and parses the response. The UI must ask before upload.
++enum ChatModsImageSearchProvider: String, CaseIterable {
++    case yandex = "Яндекс"
++    case google = "Google Lens"
++    case bing = "Bing"
++    case tineye = "TinEye"
++
++    static let maximumResponseSize = 512 * 1024
++    static let maximumJPEGSize = 4 * 1024 * 1024
++
++    static var uploadURL: URL? {
++        var components = URLComponents(string: "https://yandex.com/images/touch/search")
++        components?.queryItems = [
++            URLQueryItem(name: "rpt", value: "imageview"),
++            URLQueryItem(name: "format", value: "json"),
++            URLQueryItem(name: "request", value: #"{"blocks":[{"block":"cbir-uploader__get-cbir-id"}]}"#)
++        ]
++        return components?.url
++    }
++
++    static func uploadBody(jpeg: Data, boundary: String) -> Data? {
++        guard !jpeg.isEmpty, jpeg.count <= maximumJPEGSize, !boundary.isEmpty, boundary.count <= 70,
++              boundary.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 }) else {
++            return nil
++        }
++        var body = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"upfile\"; filename=\"image.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".utf8)
++        body.append(jpeg)
++        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
++        return body
++    }
++
++    func resultsURL(for data: Data) -> URL? {
++        guard data.count <= Self.maximumResponseSize,
++              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
++              let blocks = json["blocks"] as? [[String: Any]],
++              let params = blocks.compactMap({ $0["params"] as? [String: Any] }).first(where: { $0["cbirId"] != nil }),
++              let id = params["cbirId"] as? String, !id.isEmpty, id.utf8.count <= 1024,
++              let rawURL = params["originalImageUrl"] as? String, rawURL.utf8.count <= 4096,
++              let image = URLComponents(string: rawURL), image.scheme?.lowercased() == "https",
++              image.user == nil, image.password == nil, image.port == nil,
++              let host = image.host?.lowercased(), !image.path.isEmpty,
++              ["yandex.com", "yandex.ru", "yandex.net", "yandeximages.com", "yastatic.net"].contains(where: { host == $0 || host.hasSuffix("." + $0) }) else {
++            return nil
++        }
++        let base: String
++        let query: [(String, String)]
++        switch self {
++        case .yandex:
++            base = "https://yandex.com/images/search"
++            query = [("rpt", "imageview"), ("cbir_id", id), ("url", rawURL)]
++        case .google:
++            base = "https://lens.google.com/uploadbyurl"
++            query = [("url", rawURL)]
++        case .bing:
++            base = "https://www.bing.com/images/search"
++            query = [("view", "detailv2"), ("iss", "sbi"), ("form", "SBIVSP"), ("sbisrc", "UrlPaste"), ("q", "imgurl:" + rawURL)]
++        case .tineye:
++            base = "https://tineye.com/search"
++            query = [("url", rawURL)]
++        }
++        var components = URLComponents(string: base)
++        components?.queryItems = query.map { URLQueryItem(name: $0.0, value: $0.1) }
++        let encoded = components?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
++        components?.percentEncodedQuery = encoded
++        return components?.url
++    }
++}
+diff --git a/submodules/GalleryUI/Sources/Items/ChatModsImageSearchUpload.swift b/submodules/GalleryUI/Sources/Items/ChatModsImageSearchUpload.swift
+new file mode 100644
+index 00000000..b88ec505
+--- /dev/null
++++ b/submodules/GalleryUI/Sources/Items/ChatModsImageSearchUpload.swift
+@@ -0,0 +1,97 @@
++import Foundation
++#if canImport(FoundationNetworking)
++import FoundationNetworking
++#endif
++
++// Created only after the user confirms an upload. All calls and delegate events use the main queue.
++final class ChatModsImageSearchUpload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
++    private let provider: ChatModsImageSearchProvider
++    private var completion: ((URL?) -> Void)?
++    private var received = Data()
++    private var session: URLSession?
++    private var accepted = false
++
++    init(provider: ChatModsImageSearchProvider) {
++        self.provider = provider
++        super.init()
++    }
++
++    static func request(jpeg: Data) -> URLRequest? {
++        let boundary = "exteraGram-" + UUID().uuidString
++        guard let url = ChatModsImageSearchProvider.uploadURL,
++              let body = ChatModsImageSearchProvider.uploadBody(jpeg: jpeg, boundary: boundary) else {
++            return nil
++        }
++        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25.0)
++        request.httpMethod = "POST"
++        request.httpShouldHandleCookies = false
++        request.setValue("application/json", forHTTPHeaderField: "Accept")
++        request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
++        request.setValue("multipart/form-data; boundary=" + boundary, forHTTPHeaderField: "Content-Type")
++        request.httpBody = body
++        return request
++    }
++
++    func start(jpeg: Data, completion: @escaping (URL?) -> Void) {
++        guard self.session == nil, let request = Self.request(jpeg: jpeg) else {
++            completion(nil)
++            return
++        }
++        self.received.removeAll()
++        self.accepted = false
++        self.completion = completion
++        let config = URLSessionConfiguration.ephemeral
++        config.httpShouldSetCookies = false
++        config.httpCookieStorage = nil
++        config.urlCredentialStorage = nil
++        config.urlCache = nil
++        config.timeoutIntervalForResource = 35.0
++        let session = URLSession(configuration: config, delegate: self, delegateQueue: .main)
++        self.session = session
++        session.dataTask(with: request).resume()
++    }
++
++    func cancel() {
++        self.completion = nil
++        self.session?.invalidateAndCancel()
++        self.session = nil
++        self.received.removeAll()
++    }
++
++    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
++        // A redirect must never re-post the image to a different endpoint.
++        completionHandler(nil)
++    }
++
++    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
++        guard self.session === session, let http = response as? HTTPURLResponse, http.statusCode == 200,
++              http.url?.scheme == "https", http.url?.host == "yandex.com",
++              http.expectedContentLength <= Int64(ChatModsImageSearchProvider.maximumResponseSize) else {
++            completionHandler(.cancel)
++            return
++        }
++        self.accepted = true
++        completionHandler(.allow)
++    }
++
++    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
++        guard self.session === session, self.accepted else { return }
++        guard data.count <= ChatModsImageSearchProvider.maximumResponseSize - self.received.count else {
++            self.accepted = false
++            dataTask.cancel()
++            return
++        }
++        self.received.append(data)
++    }
++
++    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
++        guard self.session === session else { return }
++        let url = self.accepted && error == nil ? self.provider.resultsURL(for: self.received) : nil
++        let completion = self.completion
++        self.completion = nil
++        self.session = nil
++        self.received.removeAll()
++        session.finishTasksAndInvalidate()
++        completion?(url)
++    }
++}
 diff --git a/submodules/GalleryUI/Sources/Items/ChatModsVideoSubtitles.swift b/submodules/GalleryUI/Sources/Items/ChatModsVideoSubtitles.swift
 new file mode 100644
 index 00000000..9c102938
@@ -3399,10 +3842,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..b529f55b
+index 00000000..a0131a41
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2576 @@
+@@ -0,0 +1,2577 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -4657,7 +5100,7 @@ index 00000000..b529f55b
 +            "Стеклянное меню сообщения"
 +        ]),
 +        (.chats, [
-+            "Быстрые меню", "Скрепка", "Недавние стикеры",
++            "Быстрые меню", "Скрепка", "Недавние стикеры", "Поиск по фото", "Google Lens", "TinEye",
 +            "Размер стикеров",
 +            "Время на стикерах",
 +            "Ответы",
@@ -5193,7 +5636,8 @@ index 00000000..b529f55b
 +                     row("Настройки чатов", icon: "bubble.left", note: "Оформление, обои и другие настройки Telegram") { $0.show(themeSettingsController(context: $0.context)) }])
 +        section("Быстрые меню", [
 +            pref("Скрепка", "quickAttach", true, note: "Удерживайте, чтобы открыть камеру и четыре недавних фото"),
-+            pref("Стикеры", "quickStickers", true, note: "Удерживайте кнопку эмодзи, чтобы увидеть пять недавних стикеров")
++            pref("Стикеры", "quickStickers", true, note: "Удерживайте кнопку эмодзи, чтобы увидеть пять недавних стикеров"),
++            pref("Поиск по фото", "reverseImage", true, note: "Пункт в меню открытого фото. Загрузка на Яндекс только после подтверждения")
 +        ])
 +        section("Стикеры и эмодзи", [pref("Расширенные недавние стикеры", "recentStickers", note: "Хранить до 1 000 записей локально")] + group("Скрыть реакции", [("Каналы", "hideReactions.channels", false), ("Группы", "hideReactions.groups", false), ("Личные чаты", "hideReactions.private", false)]), "Настройка применяется при открытии чата.")
 +        let incoming = ChatModsMessageGestureAction.current(incoming: true)
@@ -16270,7 +16714,7 @@ index 00000000..f0f35c90
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..2ab5f6ae
+index 00000000..928a517b
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 @@ -0,0 +1,812 @@
@@ -16807,7 +17251,7 @@ index 00000000..2ab5f6ae
 +                return ["feed.enabled", "feed.archived", "feed.badge", "player.colors", "player.rhythm", "player.particles", "player.rate", "player.follow", "centerTitle", "stickyAvatar", "chatThemes", "systemEmoji", "separateTitles", "md.progress", "md.sliders", "md.switches", "md.title", "md.tabs", "md.compose", "md.profile", "md.player"]
 +                    + [2, 3, 6, 10, 11, 12, 14, 16, 17, 18, 19, 20, 21].map { "appearance.\($0)" }
 +            case .chats:
-+                return ["translateDraft", "disableMarkdown", "exportHistory", "exportPNG", "export.source", "export.authors", "export.time", "export.watermark", "reply.colors", "reply.emoji", "reply.background", "recentStickers", "quickAttach", "quickStickers", "hideReactions.private", "hideReactions.groups", "hideReactions.channels", "wideFeed", "wideChannels", "ai.editor", "ai.summaries", "ai.instantView", "adminShortcuts", "nextChannel", "nextTopic", "pollCounts", "menu.copy", "menu.save", "menu.savedMessages", "menu.resend", "menu.clear", "menu.history", "menu.author", "menu.report", "groupMenu"]
++                return ["translateDraft", "disableMarkdown", "exportHistory", "exportPNG", "export.source", "export.authors", "export.time", "export.watermark", "reply.colors", "reply.emoji", "reply.background", "recentStickers", "quickAttach", "quickStickers", "reverseImage", "hideReactions.private", "hideReactions.groups", "hideReactions.channels", "wideFeed", "wideChannels", "ai.editor", "ai.summaries", "ai.instantView", "adminShortcuts", "nextChannel", "nextTopic", "pollCounts", "menu.copy", "menu.save", "menu.savedMessages", "menu.resend", "menu.clear", "menu.history", "menu.author", "menu.report", "groupMenu"]
 +                    + [0, 1, 4, 5, 7, 8, 9, 13, 15, 22].map { "appearance.\($0)" }
 +            case .camera:
 +                return ["rememberCamera", "round60fps", "roundWide", "roundStabilization", "roundMirror", "zoomSlider", "staticZoom", "alwaysHD", "hideCameraTile", "videoQuality", "swipePiP", "volumeUnmute", "pause.video", "pause.voice", "pause.round"]

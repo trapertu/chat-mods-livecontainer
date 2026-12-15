@@ -86,6 +86,10 @@ jobs:
           "$RUNNER_TEMP/chat-mods-history"
           swiftc Telegram-iOS/submodules/BrowserUI/Sources/ChatModsPdfSearchState.swift checks/pdf/main.swift -o "$RUNNER_TEMP/chat-mods-pdf"
           "$RUNNER_TEMP/chat-mods-pdf"
+          swiftc Telegram-iOS/submodules/GalleryUI/Sources/Items/ChatModsImageSearchProvider.swift \
+            Telegram-iOS/submodules/GalleryUI/Sources/Items/ChatModsImageSearchUpload.swift \
+            checks/image-search/main.swift -o "$RUNNER_TEMP/chat-mods-image-search"
+          "$RUNNER_TEMP/chat-mods-image-search"
 
       - name: Restore Bazel build cache
         id: bazel_cache
