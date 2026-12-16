@@ -487,3 +487,25 @@ do {
     precondition(Lyrics.progress(at: 2, index: 0, in: fallback, duration: 4) == 0.5)
     print("TTML, locale, subtitle display, provider opt-in, word timing and malformed documents passed")
 }
+
+var senderChoices = 0
+for hidden in [false, true] {
+    for count in 0...5 {
+        for quick in [false, true] {
+            for available in [false, true] {
+                for slowMode in [false, true] {
+                    let result = ChatModsComposerHold.emoji(hiddenSender: hidden, senderCount: count, quickStickers: quick, stickersAvailable: available, slowMode: slowMode)
+                    if count >= 2 && hidden {
+                        precondition(result == .sendAs)
+                    } else if available && quick && !slowMode {
+                        precondition(result == .stickers)
+                    } else {
+                        precondition(result == nil)
+                    }
+                    senderChoices += 1
+                }
+            }
+        }
+    }
+}
+print("Hidden Send As and sticker menu priority, \(senderChoices) combinations passed")

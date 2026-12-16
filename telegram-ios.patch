@@ -6220,7 +6220,7 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..3e676fb8
+index 00000000..ac97c82b
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 @@ -0,0 +1,2816 @@
@@ -8294,7 +8294,7 @@ index 00000000..3e676fb8
 +            option("Запятая после упоминания", .addCommaAfterMention),
 +            pref("Перевести черновик", "translateDraft", true, note: "Удерживайте кнопку отправки и выберите перевод. Текст заменится только после подтверждения. Недоступно в секретных чатах и для сложных блоков."),
 +            pref("Отключить Markdown", "disableMarkdown", note: "Сохранять символы разметки при отправке текста. Ручное форматирование останется доступно."),
-+            option("Скрыть кнопку «Отправить как…»", .hideSendAsButton)
++            option("Скрыть кнопку «Отправить как…»", .hideSendAsButton, note: "Если доступно несколько отправителей, удерживайте кнопку эмодзи. В остальных чатах откроются быстрые стикеры, если они включены.")
 +        ]
 +        section("Чаты", chatRows)
 +        let preview = ModsPreview(.bubble, 0, height: 88)
@@ -13580,7 +13580,7 @@ index 5b255bed..6c3f7d52 100644
                  theme: SearchBarNodeTheme(
                      background: .clear,
 diff --git a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
-index 22e73b77..6e2250af 100644
+index 22e73b77..3edb5feb 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
 +++ b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
 @@ -196,6 +196,17 @@ private func makeTextInputTheme(context: AccountContext, interfaceState: ChatPre
@@ -13601,16 +13601,22 @@ index 22e73b77..6e2250af 100644
  public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDelegate, ChatInputTextNodeDelegate {
      private enum AudioRecordingRemoveAnimationState {
          case recordingToAttachButton
-@@ -317,6 +328,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -317,6 +328,14 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
      private var useInputDecEngineEditor: Bool = false
      
      public var displayAttachmentMenu: () -> Void = { }
 +    public var chatModsQuickTiles: ((UIView, Bool) -> Void)?
 +    private let chatModsQuickGestureGate = ChatModsQuickGestureGate()
++    private lazy var chatModsSenderAnchor: ContextReferenceContentNode = {
++        let node = ContextReferenceContentNode()
++        node.isUserInteractionEnabled = false
++        node.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
++        return node
++    }()
      public var sendMessage: () -> Void = { }
      public var paste: (ChatTextInputPanelPasteData) -> Void = { _ in }
      public var updateHeight: (Bool) -> Void = { _ in }
-@@ -586,6 +599,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -586,6 +605,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
      }
              
      public func updateInputTextState(_ state: ChatTextInputState, keepSendButtonEnabled: Bool, extendedSearchLayout: Bool, accessoryItems: [ChatTextInputAccessoryItem], animated: Bool) {
@@ -13622,7 +13628,7 @@ index 22e73b77..6e2250af 100644
          if self.ignoreInputStateUpdates {
              return
          }
-@@ -623,6 +641,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -623,6 +647,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                      if itemAndButton == nil {
                          let button = AccessoryItemIconButton(item: item, theme: currentState.theme, strings: currentState.strings)
                          button.addTarget(self, action: #selector(self.accessoryItemButtonPressed(_:)), for: .touchUpInside)
@@ -13630,7 +13636,7 @@ index 22e73b77..6e2250af 100644
                          itemAndButton = (item, button)
                      }
                      updatedButtons.append(itemAndButton!)
-@@ -1016,6 +1035,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -1016,6 +1041,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
          }
          
          self.attachmentButton.addTarget(self, action: #selector(self.attachmentButtonPressed), for: .touchUpInside)
@@ -13638,7 +13644,7 @@ index 22e73b77..6e2250af 100644
          self.attachmentButton.highligthedChanged = { [weak self] highlighted in
              if let self {
                  // While dictating the button shows dictation's bin over the hidden paperclip.
-@@ -1269,6 +1289,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -1269,6 +1295,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
      
      override public func didLoad() {
          super.didLoad()
@@ -13646,7 +13652,7 @@ index 22e73b77..6e2250af 100644
          
          let emptyAreaTapRecognizer = UITapGestureRecognizer(target: self, action: #selector(self.emptyAreaTap(_:)))
          emptyAreaTapRecognizer.delegate = self
-@@ -1430,6 +1451,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -1430,6 +1457,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
          richTextInputNode.canPasteMedia = { Self.pasteboardMayHoldMedia() }
          richTextInputNode.onPasteMedia = { [weak self] in self?.handlePastedMedia(perform: true) ?? false }
          richTextInputNode.pastedMarkdownFragmentParser = { [weak self] text in
@@ -13654,7 +13660,7 @@ index 22e73b77..6e2250af 100644
              guard let self, let context = self.context, let content = self.pastedMarkdownParser?(context, text) else {
                  return nil
              }
-@@ -1703,7 +1725,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -1703,7 +1731,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
          }
          
          var hasSendAsButton = false
@@ -13663,7 +13669,7 @@ index 22e73b77..6e2250af 100644
              hasSendAsButton = true
          }
          
-@@ -2242,7 +2264,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -2242,7 +2270,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
          
          var displaySendAsAvatarButton = false
          let mediaRecordingState = interfaceState.inputTextPanelState.mediaRecordingState
@@ -13672,7 +13678,7 @@ index 22e73b77..6e2250af 100644
              menuButtonExpanded = false
              displaySendAsAvatarButton = true
              
-@@ -3771,7 +3793,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -3771,7 +3799,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
          }
          
          var hasSendAsButton = false
@@ -13681,7 +13687,7 @@ index 22e73b77..6e2250af 100644
              hasSendAsButton = true
          }
          
-@@ -4250,7 +4272,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -4250,7 +4278,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
          var isAIButtonVisible = false
          var attachmentPillHeight: CGFloat = 40.0
          let inputHasNonWhitespaceText = !(self.richTextInputNode?.inputContentIsEmptyWhitespaceTrimmed ?? true)
@@ -13690,7 +13696,7 @@ index 22e73b77..6e2250af 100644
              let threeLineHeight = self.threeLineFieldHeight(forWidth: baseWidth, node: node, metrics: metrics, bottomInset: bottomInset, textFieldInsets: textFieldInsets)
              if textInputHeight >= threeLineHeight - 0.5 {
                  isAIButtonVisible = true
-@@ -4807,6 +4829,71 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -4807,6 +4835,71 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
          parentController.present(tooltipController, in: .current)
      }
      
@@ -13762,7 +13768,7 @@ index 22e73b77..6e2250af 100644
      public func chatInputTextNodeDidUpdateText() {
          if self.ignoreChatInputTextNodeDidUpdateText {
              return
-@@ -4819,7 +4906,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -4819,7 +4912,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
              // overlays) now; the panel hands it the current theme/energy inputs and then reads interface state back.
              richTextInputNode.decorateAfterTextChange(context: context, baseFontSize: baseFontSize, textColor: presentationInterfaceState.theme.chat.inputPanel.inputTextColor, primaryTextColor: presentationInterfaceState.theme.chat.inputPanel.primaryTextColor, accentTextColor: presentationInterfaceState.theme.chat.inputPanel.panelControlAccentColor, spoilersRevealed: richTextInputNode.spoilersRevealed, fullTranslucency: fullTranslucency, availableEmojis: (self.context?.animatedEmojiStickersValue.keys).flatMap(Set.init) ?? Set(), emojiViewProvider: self.emojiViewProvider)
  
@@ -13771,7 +13777,7 @@ index 22e73b77..6e2250af 100644
              
              self.interfaceInteraction?.updateTextInputStateAndMode({ _, inputMode in return (inputTextState, inputMode) })
              self.interfaceInteraction?.updateInputLanguage({ _ in return self.richTextInputNode?.primaryLanguage })
-@@ -5717,6 +5804,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -5717,6 +5810,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
      }
      
      public func chatInputTextNodeDidChangeSelection(dueToEditing: Bool) {
@@ -13782,7 +13788,7 @@ index 22e73b77..6e2250af 100644
          if !dueToEditing && !self.updatingInputState {
              let inputTextState = self.inputTextState
              self.interfaceInteraction?.updateTextInputStateAndMode({ _, inputMode in return (inputTextState, inputMode) })
-@@ -5774,6 +5865,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -5774,6 +5871,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
      
      public var skipPresentationInterfaceStateUpdate = false
      public func chatInputTextNodeDidFinishEditing() {
@@ -13792,7 +13798,7 @@ index 22e73b77..6e2250af 100644
          guard let richTextInputNode = self.richTextInputNode else {
              return
          }
-@@ -7169,6 +7263,53 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+@@ -7169,6 +7269,72 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
          })
      }
      
@@ -13805,42 +13811,61 @@ index 22e73b77..6e2250af 100644
 +        view.addGestureRecognizer(gesture)
 +    }
 +
-+    fileprivate func chatModsQuickKind(_ view: UIView) -> Bool? {
++    fileprivate func chatModsQuickKind(_ view: UIView) -> ChatModsComposerHold? {
 +        guard self.chatModsQuickTiles != nil, let state = self.presentationInterfaceState,
 +              self.dictationStorage?.isDictating != true, state.interfaceState.mediaDraftState == nil,
 +              state.inputTextPanelState.mediaRecordingState == nil,
 +              state.editMessageState == nil, state.interfaceState.editMessage == nil,
-+              state.slowmodeState == nil, state.chatLocation.peerId != nil,
++              !state.showSendAsPeers, state.chatLocation.peerId != nil,
 +              view.window != nil, !view.isHidden, view.alpha > 0.1 else {
 +            return nil
 +        }
 +        if view === self.attachmentButton {
-+            guard self.customLeftAction == nil, self.attachmentButton.isEnabled,
++            guard self.customLeftAction == nil, self.attachmentButton.isEnabled, state.slowmodeState == nil,
 +                  UserDefaults.standard.object(forKey: "ChatMods.quickAttach") as? Bool != false else {
 +                return nil
 +            }
-+            return false
++            return .attachments
 +        }
 +        for (item, button) in self.accessoryItemButtons where button === view {
-+            guard case let .input(enabled, mode) = item, enabled,
-+                  UserDefaults.standard.object(forKey: "ChatMods.quickStickers") as? Bool != false else {
-+                return nil
-+            }
++            guard case let .input(enabled, mode) = item else { return nil }
++            let stickersAvailable: Bool
 +            switch mode {
 +            case .stickers, .emoji:
-+                return true
++                stickersAvailable = enabled
++            case .keyboard:
++                guard case .media = state.inputMode else { return nil }
++                stickersAvailable = false
 +            default:
 +                return nil
 +            }
++            return ChatModsComposerHold.emoji(
++                hiddenSender: ChatModsAppearanceOption.hideSendAsButton.isEnabled,
++                senderCount: state.sendAsPeers?.count ?? 0,
++                quickStickers: UserDefaults.standard.object(forKey: "ChatMods.quickStickers") as? Bool != false,
++                stickersAvailable: stickersAvailable,
++                slowMode: state.slowmodeState != nil
++            )
 +        }
 +        return nil
 +    }
 +
 +    @objc private func chatModsQuickPress(_ gesture: UILongPressGestureRecognizer) {
-+        guard gesture.state == .began, let view = gesture.view, let stickers = self.chatModsQuickKind(view) else {
-+            return
++        guard gesture.state == .began, let view = gesture.view, let action = self.chatModsQuickKind(view) else { return }
++        switch action {
++        case .attachments, .stickers:
++            self.chatModsQuickTiles?(view, action == .stickers)
++        case .sendAs:
++            // Use a live reference on the emoji key. The regular sender
++            // avatar can have zero bounds while its button is hidden.
++            let anchor = self.chatModsSenderAnchor
++            if anchor.view.superview !== view {
++                anchor.view.removeFromSuperview()
++                view.insertSubview(anchor.view, at: 0)
++            }
++            anchor.frame = view.bounds
++            self.interfaceInteraction?.openSendAsPeer(anchor, nil)
 +        }
-+        self.chatModsQuickTiles?(view, stickers)
 +    }
 +
      @objc func attachmentButtonPressed() {
@@ -22069,10 +22094,10 @@ index 00000000..f0f35c90
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..5297671d
+index 00000000..68d10e25
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
-@@ -0,0 +1,944 @@
+@@ -0,0 +1,956 @@
 +import Foundation
 +#if canImport(CoreGraphics)
 +import CoreGraphics
@@ -22326,6 +22351,18 @@ index 00000000..5297671d
 +        case .uniform: return isRussian ? "Равномерное" : "Uniform"
 +        case .fade: return isRussian ? "Затухание" : "Fade"
 +        }
++    }
++}
++
++public enum ChatModsComposerHold: Equatable {
++    case attachments
++    case stickers
++    case sendAs
++
++    public static func emoji(hiddenSender: Bool, senderCount: Int, quickStickers: Bool, stickersAvailable: Bool, slowMode: Bool) -> Self? {
++        // Match ChatActivityEnterView: a hidden sender menu takes precedence.
++        if hiddenSender && senderCount > 1 { return .sendAs }
++        return quickStickers && stickersAvailable && !slowMode ? .stickers : nil
 +    }
 +}
 +
