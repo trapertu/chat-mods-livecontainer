@@ -6413,14 +6413,199 @@ index 00000000..194e05e1
 +        self.slider.accessibilityValue = String(radius)
 +    }
 +}
+diff --git a/submodules/SettingsUI/Sources/ChatModsSettingRows.swift b/submodules/SettingsUI/Sources/ChatModsSettingRows.swift
+new file mode 100644
+index 00000000..714b1c29
+--- /dev/null
++++ b/submodules/SettingsUI/Sources/ChatModsSettingRows.swift
+@@ -0,0 +1,177 @@
++import UIKit
++import Display
++import TelegramUIPreferences
++
++enum ChatModsRowLayout {
++    static let tint = UIColor(red: 0.13, green: 0.61, blue: 0.95, alpha: 1)
++
++    static func stack(_ axis: NSLayoutConstraint.Axis = .vertical, _ spacing: CGFloat = 0) -> UIStackView {
++        let v = UIStackView()
++        v.axis = axis
++        v.spacing = spacing
++        if axis == .horizontal { v.alignment = .center }
++        return v
++    }
++
++    static func label(_ text: String, _ size: CGFloat = 16, _ color: UIColor = .label, _ weight: UIFont.Weight = .regular) -> UILabel {
++        let v = UILabel()
++        v.font = .systemFont(ofSize: size, weight: weight)
++        v.text = text
++        v.textColor = color
++        v.numberOfLines = 0
++        return v
++    }
++
++    static func inset(_ view: UIStackView, _ y: CGFloat, _ x: CGFloat = 18) {
++        view.isLayoutMarginsRelativeArrangement = true
++        view.layoutMargins = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
++    }
++
++    static func fit(_ v: UIView, to parent: UIView) {
++        v.translatesAutoresizingMaskIntoConstraints = false
++        parent.addSubview(v)
++        NSLayoutConstraint.activate([v.topAnchor.constraint(equalTo: parent.topAnchor), v.bottomAnchor.constraint(equalTo: parent.bottomAnchor), v.leadingAnchor.constraint(equalTo: parent.leadingAnchor), v.trailingAnchor.constraint(equalTo: parent.trailingAnchor)])
++    }
++
++    static func symbol(_ name: String, _ color: UIColor = .label) -> UIImageView {
++        let highlighted = UserDefaults.standard.integer(forKey: "ChatMods.iconStyle")
++        let canStyle = !name.contains("circle") && !name.hasSuffix(".fill")
++        let alternate = canStyle && highlighted != 0 ? UIImage(systemName: name + ".fill") : nil
++        let v = UIImageView(image: ChatModsInterfaceIcons.image(.menu, key: name, side: 22) ?? alternate ?? UIImage(systemName: name))
++        v.contentMode = .scaleAspectFit
++        v.tintColor = canStyle && highlighted == 2 ? tint : color
++        v.widthAnchor.constraint(equalToConstant: 22).isActive = true
++        return v
++    }
++}
++
++/// The preview host renders the very same controls with isolated preferences.
++struct ChatModsSettingRows {
++    let page: ChatModsSettingsPage
++    let searchActive: Bool
++    let defaults: UserDefaults
++
++    private func flag(_ name: String, _ fallback: Bool) -> Bool {
++        defaults.object(forKey: "ChatMods." + name) as? Bool ?? fallback
++    }
++
++    func row(_ title: String, _ value: String = "", icon: String = "", note: String = "", accessory: UIView? = nil, selection: Bool? = nil, tap: (() -> Void)? = nil) -> UIView {
++        let line = ChatModsRowLayout.stack(.horizontal, 12)
++        ChatModsRowLayout.inset(line, 11)
++        line.heightAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true
++        if !icon.isEmpty {
++            let color: UIColor = icon == "circle" ? .tertiaryLabel : (icon.contains("circle.fill") ? ChatModsRowLayout.tint : .label)
++            line.addArrangedSubview(ChatModsRowLayout.symbol(icon, color))
++        }
++        let titleBlock = ChatModsRowLayout.stack(.vertical, 3)
++        let destination = searchActive ? nil : ChatModsSettingsLinks.find(page: page, title: title)
++        let headline = ChatModsRowLayout.label(title, 16, title == "Создать виджет" ? ChatModsRowLayout.tint : .label)
++        if !searchActive && ChatModsSettingsLinks.badge(page: page, title: title, defaults: defaults) {
++            let captions = ChatModsRowLayout.stack(.horizontal, 6)
++            captions.addArrangedSubview(headline)
++            captions.addArrangedSubview(ChatModsSettingsLinkUI.newBadge(tint: ChatModsRowLayout.tint))
++            captions.addArrangedSubview(UIView())
++            titleBlock.addArrangedSubview(captions)
++        } else {
++            titleBlock.addArrangedSubview(headline)
++        }
++        if !note.isEmpty { titleBlock.addArrangedSubview(ChatModsRowLayout.label(note, 13, .secondaryLabel)) }
++        line.addArrangedSubview(titleBlock)
++        if !value.isEmpty {
++            let text = ChatModsRowLayout.label(value, 15, ChatModsRowLayout.tint)
++            text.textAlignment = .right
++            text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
++            line.addArrangedSubview(text)
++            text.widthAnchor.constraint(lessThanOrEqualTo: line.widthAnchor, multiplier: 0.43).isActive = true
++        }
++        let holder = ChatModsRowLayout.stack(.horizontal)
++        if let tap {
++            let button = UIButton(type: .custom)
++            button.accessibilityLabel = [title, note, value].filter { !$0.isEmpty }.joined(separator: ", ")
++            if let destination { ChatModsSettingsLinkUI.attach(destination, to: button) }
++            line.isUserInteractionEnabled = false
++            ChatModsRowLayout.fit(line, to: button)
++            if let selection {
++                button.accessibilityValue = selection ? "Включено" : "Выключено"
++                if selection { button.accessibilityTraits.insert(.selected) }
++            }
++            button.addAction(UIAction { _ in tap() }, for: .touchUpInside)
++            holder.addArrangedSubview(button)
++        } else if let destination {
++            let button = UIButton(type: .custom)
++            button.accessibilityLabel = [title, note, value].filter { !$0.isEmpty }.joined(separator: ", ")
++            ChatModsSettingsLinkUI.attach(destination, to: button)
++            button.showsMenuAsPrimaryAction = true
++            line.isUserInteractionEnabled = false
++            ChatModsRowLayout.fit(line, to: button)
++            holder.addArrangedSubview(button)
++        } else {
++            holder.addArrangedSubview(line)
++        }
++        if let accessory {
++            accessory.setContentHuggingPriority(.required, for: .horizontal)
++            accessory.setContentCompressionResistancePriority(.required, for: .horizontal)
++            holder.addArrangedSubview(accessory)
++            let space = UIView()
++            space.widthAnchor.constraint(equalToConstant: 18).isActive = true
++            holder.addArrangedSubview(space)
++        }
++        return holder
++    }
++
++    func control(_ title: String, _ on: Bool, highlighted: Bool = false, _ change: @escaping (Bool) -> Void) -> UIView {
++        if flag("md.switches", true) {
++            let button = UIButton(type: .custom)
++            button.widthAnchor.constraint(equalToConstant: 46).isActive = true
++            button.heightAnchor.constraint(equalToConstant: 44).isActive = true
++            button.accessibilityLabel = title
++            button.accessibilityValue = on ? "Включено" : "Выключено"
++            button.accessibilityTraits = on ? [.button, .selected] : .button
++            let track = UIView(frame: CGRect(x: 1, y: 9, width: 44, height: 26))
++            track.layer.cornerRadius = 13
++            track.layer.borderWidth = on ? 0 : 1.6
++            track.layer.borderColor = UIColor.systemGray2.cgColor
++            track.backgroundColor = on ? (highlighted ? UIColor.black.withAlphaComponent(0.20) : ChatModsRowLayout.tint) : .systemGray5
++            track.isUserInteractionEnabled = false
++            let thumb = UIView(frame: on ? CGRect(x: 21, y: 3, width: 20, height: 20) : CGRect(x: 5, y: 6, width: 14, height: 14))
++            thumb.backgroundColor = on ? .white : .systemGray2
++            thumb.layer.cornerRadius = thumb.bounds.height / 2
++            track.addSubview(thumb)
++            button.addSubview(track)
++            button.addAction(UIAction { _ in change(!on) }, for: .touchUpInside)
++            return button
++        }
++        let toggle = UISwitch()
++        toggle.onTintColor = highlighted ? UIColor.black.withAlphaComponent(0.20) : ChatModsRowLayout.tint
++        toggle.isOn = on
++        toggle.accessibilityLabel = title
++        toggle.addAction(UIAction { [weak toggle] _ in
++            if let toggle { change(toggle.isOn) }
++        }, for: .valueChanged)
++        return toggle
++    }
++
++    func group(_ name: String, _ items: [(String, String, Bool)], open: Bool, notes: [String: String] = [:], expand: @escaping () -> Void, changed: @escaping () -> Void) -> [UIView] {
++        let count = items.filter { flag($0.1, $0.2) }.count
++        let master = control(name, count > 0) { value in
++            for item in items { defaults.set(value, forKey: "ChatMods." + item.1) }
++            changed()
++        }
++        master.accessibilityIdentifier = "exteraSettingGroup." + name
++        var rows = [row(name + "   \(count)/\(items.count)" + (open ? " ⌃" : " ⌄"), accessory: master, tap: expand)]
++        if open {
++            for (title, key, initial) in items {
++                let on = flag(key, initial)
++                let nested = ChatModsRowLayout.stack(.horizontal)
++                ChatModsRowLayout.inset(nested, 0, 0)
++                nested.layoutMargins.left = 36
++                nested.addArrangedSubview(row(title, icon: on ? "checkmark.circle.fill" : "circle", note: notes[key] ?? "", selection: on) {
++                    defaults.set(!on, forKey: "ChatMods." + key)
++                    changed()
++                })
++                rows.append(nested)
++            }
++        }
++        return rows
++    }
++}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..afb58ade
+index 00000000..849f51e8
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2917 @@
+@@ -0,0 +1,2828 @@
 +import UIKit
 +import UniformTypeIdentifiers
++import AVFoundation
++import DeviceModel
 +import UserNotifications
 +import SpeechToTextSettingsScreen
 +import AsyncDisplayKit
@@ -6526,7 +6711,7 @@ index 00000000..afb58ade
 +
 +private typealias ModsPage = ChatModsSettingsPage
 +
-+private let modsBlue = UIColor(red: 0.13, green: 0.61, blue: 0.95, alpha: 1)
++private let modsBlue = ChatModsRowLayout.tint
 +private let defaults = UserDefaults.standard
 +private func flag(_ name: String, _ fallback: Bool = false) -> Bool {
 +    defaults.object(forKey: "ChatMods." + name) as? Bool ?? fallback
@@ -6538,38 +6723,19 @@ index 00000000..afb58ade
 +    defaults.set(value, forKey: "ChatMods." + name)
 +}
 +private func stack(_ axis: NSLayoutConstraint.Axis = .vertical, _ spacing: CGFloat = 0) -> UIStackView {
-+    let v = UIStackView()
-+    v.axis = axis
-+    v.spacing = spacing
-+    if axis == .horizontal { v.alignment = .center }
-+    return v
++    ChatModsRowLayout.stack(axis, spacing)
 +}
 +private func label(_ text: String, _ size: CGFloat = 16, _ color: UIColor = .label, _ weight: UIFont.Weight = .regular) -> UILabel {
-+    let v = UILabel()
-+    v.font = .systemFont(ofSize: size, weight: weight)
-+    v.text = text
-+    v.textColor = color
-+    v.numberOfLines = 0
-+    return v
++    ChatModsRowLayout.label(text, size, color, weight)
 +}
 +private func inset(_ view: UIStackView, _ y: CGFloat, _ x: CGFloat = 18) {
-+    view.isLayoutMarginsRelativeArrangement = true
-+    view.layoutMargins = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
++    ChatModsRowLayout.inset(view, y, x)
 +}
 +private func fit(_ v: UIView, to parent: UIView) {
-+    v.translatesAutoresizingMaskIntoConstraints = false
-+    parent.addSubview(v)
-+    NSLayoutConstraint.activate([v.topAnchor.constraint(equalTo: parent.topAnchor), v.bottomAnchor.constraint(equalTo: parent.bottomAnchor), v.leadingAnchor.constraint(equalTo: parent.leadingAnchor), v.trailingAnchor.constraint(equalTo: parent.trailingAnchor)])
++    ChatModsRowLayout.fit(v, parent)
 +}
 +private func symbol(_ name: String, _ color: UIColor = .label) -> UIImageView {
-+    let highlighted = number("iconStyle", 0)
-+    let canStyle = !name.contains("circle") && !name.hasSuffix(".fill")
-+    let alternate = canStyle && highlighted != 0 ? UIImage(systemName: name + ".fill") : nil
-+    let v = UIImageView(image: ChatModsInterfaceIcons.image(.menu, key: name, side: 22) ?? alternate ?? UIImage(systemName: name))
-+    v.contentMode = .scaleAspectFit
-+    v.tintColor = canStyle && highlighted == 2 ? modsBlue : color
-+    v.widthAnchor.constraint(equalToConstant: 22).isActive = true
-+    return v
++    ChatModsRowLayout.symbol(name, color)
 +}
 +
 +private final class ModsSlider: UISlider {
@@ -6739,6 +6905,7 @@ index 00000000..afb58ade
 +        if let destination {
 +            self.searchTarget = destination.title
 +            if let group = destination.group { self.expanded.insert(group) }
++            if destination.alias == "cameraSettings" { self.expanded.insert(ChatModsRoundOptions.group) }
 +        }
 +        self.title = page.rawValue
 +        self.statusBar.statusBarStyle = .Ignore
@@ -6947,97 +7114,21 @@ index 00000000..afb58ade
 +        content.addArrangedSubview(group)
 +    }
 +
++    private var settingRows: ChatModsSettingRows {
++        return ChatModsSettingRows(page: self.page, searchActive: page == .home && !(searchField.text ?? "").isEmpty, defaults: defaults)
++    }
++
 +    private func row(_ title: String, _ value: String = "", icon: String = "", note: String = "", accessory: UIView? = nil, tap: ((ModsScreen) -> Void)? = nil) -> UIView {
-+        let line = stack(.horizontal, 12)
-+        inset(line, 11)
-+        line.heightAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true
-+        if !icon.isEmpty {
-+            let color: UIColor = icon == "circle" ? .tertiaryLabel : (icon.contains("circle.fill") ? modsBlue : .label)
-+            line.addArrangedSubview(symbol(icon, color))
++        let action: (() -> Void)? = tap.map { callback in
++            { [weak self] in if let self { callback(self) } }
 +        }
-+        let titleBlock = stack(.vertical, 3)
-+        let searchActive = page == .home && !(searchField.text ?? "").isEmpty
-+        let destination = searchActive ? nil : ChatModsSettingsLinks.find(page: page, title: title)
-+        let headline = label(title, 16, title == "Создать виджет" ? modsBlue : .label)
-+        if !searchActive && ChatModsSettingsLinks.badge(page: page, title: title) {
-+            let captions = stack(.horizontal, 6)
-+            captions.addArrangedSubview(headline)
-+            captions.addArrangedSubview(ChatModsSettingsLinkUI.newBadge(tint: modsBlue))
-+            captions.addArrangedSubview(UIView())
-+            titleBlock.addArrangedSubview(captions)
-+        } else {
-+            titleBlock.addArrangedSubview(headline)
-+        }
-+        if !note.isEmpty { titleBlock.addArrangedSubview(label(note, 13, .secondaryLabel)) }
-+        line.addArrangedSubview(titleBlock)
-+        if !value.isEmpty {
-+            let text = label(value, 15, modsBlue)
-+            text.textAlignment = .right
-+            text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-+            line.addArrangedSubview(text)
-+            text.widthAnchor.constraint(lessThanOrEqualTo: line.widthAnchor, multiplier: 0.43).isActive = true
-+        }
-+        let holder = stack(.horizontal)
-+        if let tap {
-+            let button = UIButton(type: .custom)
-+            button.accessibilityLabel = [title, note, value].filter { !$0.isEmpty }.joined(separator: ", ")
-+            if let destination { ChatModsSettingsLinkUI.attach(destination, to: button) }
-+            line.isUserInteractionEnabled = false
-+            fit(line, to: button)
-+            button.addAction(UIAction { [weak self] _ in if let self { tap(self) } }, for: .touchUpInside)
-+            holder.addArrangedSubview(button)
-+        } else if let destination {
-+            let button = UIButton(type: .custom)
-+            button.accessibilityLabel = [title, note, value].filter { !$0.isEmpty }.joined(separator: ", ")
-+            ChatModsSettingsLinkUI.attach(destination, to: button)
-+            button.showsMenuAsPrimaryAction = true
-+            line.isUserInteractionEnabled = false
-+            fit(line, to: button)
-+            holder.addArrangedSubview(button)
-+        } else {
-+            holder.addArrangedSubview(line)
-+        }
-+        if let accessory {
-+            accessory.setContentHuggingPriority(.required, for: .horizontal)
-+            accessory.setContentCompressionResistancePriority(.required, for: .horizontal)
-+            holder.addArrangedSubview(accessory)
-+            let space = UIView()
-+            space.widthAnchor.constraint(equalToConstant: 18).isActive = true
-+            holder.addArrangedSubview(space)
-+        }
-+        return holder
++        return settingRows.row(title, value, icon: icon, note: note, accessory: accessory, tap: action)
 +    }
 +
 +    private func control(_ title: String, _ on: Bool, highlighted: Bool = false, _ change: @escaping (ModsScreen, Bool) -> Void) -> UIView {
-+        if flag("md.switches", true) {
-+            let button = UIButton(type: .custom)
-+            button.widthAnchor.constraint(equalToConstant: 46).isActive = true
-+            button.heightAnchor.constraint(equalToConstant: 44).isActive = true
-+            button.accessibilityLabel = title
-+            button.accessibilityValue = on ? "Включено" : "Выключено"
-+            button.accessibilityTraits = on ? [.button, .selected] : .button
-+            let track = UIView(frame: CGRect(x: 1, y: 9, width: 44, height: 26))
-+            track.layer.cornerRadius = 13
-+            track.layer.borderWidth = on ? 0 : 1.6
-+            track.layer.borderColor = UIColor.systemGray2.cgColor
-+            track.backgroundColor = on ? (highlighted ? UIColor.black.withAlphaComponent(0.20) : modsBlue) : .systemGray5
-+            track.isUserInteractionEnabled = false
-+            let thumb = UIView(frame: on ? CGRect(x: 21, y: 3, width: 20, height: 20) : CGRect(x: 5, y: 6, width: 14, height: 14))
-+            thumb.backgroundColor = on ? .white : .systemGray2
-+            thumb.layer.cornerRadius = thumb.bounds.height / 2
-+            track.addSubview(thumb)
-+            button.addSubview(track)
-+            button.addAction(UIAction { [weak self] _ in if let self { change(self, !on) } }, for: .touchUpInside)
-+            return button
++        settingRows.control(title, on, highlighted: highlighted) { [weak self] value in
++            if let self { change(self, value) }
 +        }
-+        let toggle = UISwitch()
-+        toggle.onTintColor = highlighted ? UIColor.black.withAlphaComponent(0.20) : modsBlue
-+        toggle.isOn = on
-+        toggle.accessibilityLabel = title
-+        toggle.addAction(UIAction { [weak self, weak toggle] _ in
-+            if let self, let toggle { change(self, toggle.isOn) }
-+        }, for: .valueChanged)
-+        return toggle
 +    }
 +
 +    private func toggle(_ title: String, _ on: Bool, note: String = "", _ change: @escaping (ModsScreen, Bool) -> Void) -> UIView {
@@ -7079,28 +7170,12 @@ index 00000000..afb58ade
 +        row(page.rawValue, icon: icon, note: note) { $0.show(ModsScreen($0.context, page)) }
 +    }
 +
-+    private func group(_ name: String, _ items: [(String, String, Bool)]) -> [UIView] {
-+        let count = items.filter { flag($0.1, $0.2) }.count
-+        let open = expanded.contains(name)
-+        let master = control(name, count > 0) { screen, value in
-+            for item in items { save(item.1, value) }
-+            screen.rebuild()
-+        }
-+        var rows = [row(name + "   \(count)/\(items.count)" + (open ? " ⌃" : " ⌄"), accessory: master) { screen in screen.expand(name) }]
-+        if open {
-+            for (title, key, initial) in items {
-+                let on = flag(key, initial)
-+                let nested = stack(.horizontal)
-+                inset(nested, 0, 0)
-+                nested.layoutMargins.left = 36
-+                nested.addArrangedSubview(row(title, icon: on ? "checkmark.circle.fill" : "circle") { screen in
-+                    save(key, !on)
-+                    screen.rebuild()
-+                })
-+                rows.append(nested)
-+            }
-+        }
-+        return rows
++    private func group(_ name: String, _ items: [(String, String, Bool)], notes: [String: String] = [:]) -> [UIView] {
++        settingRows.group(name, items, open: expanded.contains(name), notes: notes, expand: { [weak self] in
++            self?.expand(name)
++        }, changed: { [weak self] in
++            self?.rebuild()
++        })
 +    }
 +
 +    private func expand(_ name: String) {
@@ -7816,6 +7891,8 @@ index 00000000..afb58ade
 +            "Тип камеры для фото",
 +            "Камера в видеосообщениях",
 +            "Запоминать последнюю камеру",
++            "Расширенные настройки",
++            "Бесшовное переключение",
 +            "Повышенная частота кадров",
 +            "Стабилизация камеры",
 +            "Зеркальный режим",
@@ -7885,6 +7962,13 @@ index 00000000..afb58ade
 +        return modernCamera && experimental.videoMessageCameraMode != .legacy
 +    }
 +
++    private static let multiCam = !DeviceModel.current.isIpad && DeviceModel.current != .iPhoneXR && AVCaptureMultiCamSession.isMultiCamSupported
++    private static let hasWideCamera = AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back) != nil
++    private var roundOptions: [ChatModsRoundOptions.Option] {
++        let modern = self.usesModernRoundCamera
++        return ChatModsRoundOptions.visible(modern: modern, multiCam: Self.multiCam, ultraWide: modern && Self.hasWideCamera)
++    }
++
 +    private func searchSettings(_ query: String) {
 +        if let link = ChatModsSettingsLinks.resolve(query) ?? ChatModsSettingsLinks.byName(query) {
 +            section("Ссылка на настройку", [
@@ -7897,6 +7981,7 @@ index 00000000..afb58ade
 +        }
 +        let terms = query.lowercased().replacingOccurrences(of: "ё", with: "е").split(whereSeparator: { $0.isWhitespace }).map { String($0) }
 +        let menu = "Меню сообщения"
++        let availableCameraOptions = self.roundOptions
 +        let details = ["Копировать фото", "Сохранить в Избранное", "Сохранить в галерею", "Повторить отправку", "Очистить", "История сообщений автора", "История правок", "Пожаловаться", "Детали"]
 +        var count = 0
 +        for (page, keywords) in Self.searchIndex {
@@ -7904,8 +7989,13 @@ index 00000000..afb58ade
 +            let entries = [page.rawValue] + keywords + (page == .chats ? details : [])
 +            for item in entries {
 +                if item == "Запоминать последнюю камеру" && ChatModsVideoCamera.selected() == .ask { continue }
-+                if ["Повышенная частота кадров", "Стабилизация камеры", "Зеркальный режим", "Теплота фронтальной вспышки", "Яркость фронтальной вспышки", "Начинать с широкоугольной камеры"].contains(item) && !usesModernRoundCamera { continue }
++                if ["Теплота фронтальной вспышки", "Яркость фронтальной вспышки"].contains(item) && !usesModernRoundCamera { continue }
++                if item == ChatModsRoundOptions.group && availableCameraOptions.isEmpty { continue }
++                let cameraOption = ChatModsRoundOptions.Option.allCases.first(where: { $0.title == item })
++                if let cameraOption, !availableCameraOptions.contains(cameraOption) { continue }
 +                var haystack = page.rawValue + " " + item
++                if cameraOption != nil || item == ChatModsRoundOptions.group { haystack += " камера кружки видеосообщения" }
++                if cameraOption == .seamless { haystack += " смена камер multicam" }
 +                if item == "Камера в видеосообщениях" { haystack += " кружки спрашивать каждый раз" }
 +                if item == "Повышенная частота кадров" { haystack += " 60 fps" }
 +                if page == .push { haystack += " push apns" }
@@ -7918,6 +8008,7 @@ index 00000000..afb58ade
 +                    screen.searchField.resignFirstResponder()
 +                    let child = ModsScreen(screen.context, page)
 +                    if page == .chats && details.contains(item) { child.expanded.insert(menu) }
++                    if page == .chats && (cameraOption != nil || item == ChatModsRoundOptions.group) { child.expanded.insert(ChatModsRoundOptions.group) }
 +                    if item != page.rawValue { child.searchTarget = item }
 +                    screen.show(child)
 +                })
@@ -7938,7 +8029,9 @@ index 00000000..afb58ade
 +        if !ChatModsSettingsLinkUI.reveal(target, in: content, scroll: scroll, tint: modsBlue) {
 +            let alternative: String
 +            switch target {
-+            case "Запоминать последнюю камеру", "Начинать с широкоугольной камеры": alternative = "Камера в видеосообщениях"
++            case "Запоминать последнюю камеру", "Начинать с широкоугольной камеры", "Бесшовное переключение",
++                 "Расширенные настройки", "Повышенная частота кадров", "Зеркальный режим", "Стабилизация камеры":
++                alternative = "Камера в видеосообщениях"
 +            case "Сдвигать экран целиком": alternative = "Боковое меню"
 +            case "Счётчик ленты", "Включать архивные каналы": alternative = "Вкладка «Лента»"
 +            case "Транслит", "Под строкой", "Подсветка строки", "Прокручивать за музыкой": alternative = "Тексты песен"
@@ -8621,22 +8714,23 @@ index 00000000..afb58ade
 +        ], "До 60 сообщений с текстом и загруженными фото. В предпросмотре можно сменить фон и скрыть текст или фото.")
 +        section("Распознавание голоса", [row("Язык распознавания", "Telegram") { $0.show(SpeechToTextSettingsScreen(context: $0.context)) }], "Выберите языки и загрузите модели для распознавания на устройстве.")
 +        let videoCamera = ChatModsVideoCamera.selected()
-+        var cameraRows = [
-+            picker("Тип камеры для фото", "photoCamera", ["Telegram", "Системная"]),
-+            select("Камера в видеосообщениях", videoCamera.title, ChatModsVideoCamera.allCases.map { $0.title }) { _, index in
-+                ChatModsVideoCamera.allCases[index].select()
-+            }
-+        ]
++        var cameraRows = [picker("Тип камеры для фото", "photoCamera", ["Telegram", "Системная"])]
++        let options = self.roundOptions
++        if !options.isEmpty {
++            let notes = Dictionary(uniqueKeysWithValues: options.map { option in
++                (option.rawValue, ChatModsRoundOptions.note(for: option, modern: self.usesModernRoundCamera, ultraWide: options.contains(.wide)))
++            })
++            cameraRows += group(ChatModsRoundOptions.group, options.map { ($0.title, $0.rawValue, $0.initial) }, notes: notes)
++        }
++        cameraRows.append(select("Камера в видеосообщениях", videoCamera.title, ChatModsVideoCamera.allCases.map { $0.title }) { _, index in
++            ChatModsVideoCamera.allCases[index].select()
++        })
 +        if videoCamera != .ask {
 +            cameraRows.append(pref("Запоминать последнюю камеру", "rememberCamera", note: "При записи видеосообщений будет выбрана последняя использованная камера."))
 +        }
 +        if usesModernRoundCamera {
-+            cameraRows.append(pref("Повышенная частота кадров", "round60fps", note: "До 60 кадров/с при поддержке камерой. Переключение камер может занять больше времени."))
-+            cameraRows.append(pref("Стабилизация камеры", "roundStabilization", true, note: "Если выбранный формат записи поддерживает стабилизацию."))
-+            cameraRows.append(pref("Зеркальный режим", "roundMirror", true, note: "Отражать изображение фронтальной камеры в предпросмотре и готовом кружке."))
 +            cameraRows.append(slider("Теплота фронтальной вспышки", "roundFlashWarmth", 0...100, number("roundFlashWarmth", 50), "Холодная", "Тёплая"))
 +            cameraRows.append(slider("Яркость фронтальной вспышки", "roundFlashIntensity", 0...100, number("roundFlashIntensity", 100), "Без подсветки", "Максимум"))
-+            cameraRows.append(pref("Начинать с широкоугольной камеры", "roundWide", note: "Для задней камеры используется объектив 0,5×, если он доступен. Переключение камер может занять больше времени."))
 +        }
 +        cameraRows.append(pref("Слайдер зума", "zoomSlider", true))
 +        cameraRows.append(pref("Статичный зум", "staticZoom"))
@@ -17014,11 +17108,31 @@ index 73d5fa38..53556c0e 100644
      /// The read-only Translation sheet (a message, a bio, a caption): it opens with the language last picked in its "To"
      /// menu (`TranslationSettings.translateToLanguage`) and stores a new pick. Translating text being written (the
      /// composer's input, the editor's Translate tab) leaves that language alone: it is the reader's, not the recipient's.
+diff --git a/submodules/TelegramUI/Components/VideoMessageCameraScreen/BUILD b/submodules/TelegramUI/Components/VideoMessageCameraScreen/BUILD
+index 60699294..1f95a833 100644
+--- a/submodules/TelegramUI/Components/VideoMessageCameraScreen/BUILD
++++ b/submodules/TelegramUI/Components/VideoMessageCameraScreen/BUILD
+@@ -15,6 +15,7 @@ swift_library(
+         "//submodules/AsyncDisplayKit",
+         "//submodules/Display",
+         "//submodules/TelegramCore",
++        "//submodules/TelegramUIPreferences:TelegramUIPreferences",
+         "//submodules/SSignalKit/SwiftSignalKit",
+         "//submodules/ComponentFlow",
+         "//submodules/Components/ViewControllerComponent",
 diff --git a/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift b/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift
-index e18edc04..d2bf5e24 100644
+index e18edc04..9e96c8b1 100644
 --- a/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift
 +++ b/submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift
-@@ -51,6 +51,22 @@ private func storeUneditedVideoMessage(
+@@ -7,6 +7,7 @@ import SwiftSignalKit
+ import ViewControllerComponent
+ import ComponentDisplayAdapters
+ import TelegramPresentationData
++import TelegramUIPreferences
+ import AccountContext
+ import TelegramCore
+ import PresentationDataUtils
+@@ -51,6 +52,22 @@ private func storeUneditedVideoMessage(
      return id
  }
  
@@ -17041,7 +17155,7 @@ index e18edc04..d2bf5e24 100644
  struct CameraState: Equatable {
      enum Recording: Equatable {
          case none
-@@ -395,7 +411,9 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
+@@ -395,7 +412,9 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
              if isFrontCamera && isFlashOn {
                  if self.initialBrightness == nil {
                      self.initialBrightness = mainWindowScreen.brightness
@@ -17052,7 +17166,7 @@ index e18edc04..d2bf5e24 100644
                      self.animateBrightnessChange()
                  }
              } else {
-@@ -619,10 +637,7 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
+@@ -619,10 +638,7 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
          }
          
          func updateZoom(fraction: CGFloat) {
@@ -17064,7 +17178,7 @@ index e18edc04..d2bf5e24 100644
          }
      }
      
-@@ -696,7 +711,7 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
+@@ -696,7 +712,7 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
                          height: max(abs(frontFlashPosition.y), abs(context.availableSize.height - frontFlashPosition.y)) * 2.0
                      )
                      let frontFlash = frontFlash.update(
@@ -17073,7 +17187,7 @@ index e18edc04..d2bf5e24 100644
                          availableSize: frontFlashSize,
                          transition: .easeInOut(duration: 0.2)
                      )
-@@ -1004,7 +1019,6 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -1004,7 +1020,6 @@ public class VideoMessageCameraScreen: ViewController {
          private let context: AccountContext
          private let cameraImpl: CameraImpl
          fileprivate var camera: CameraProtocol?
@@ -17081,7 +17195,7 @@ index e18edc04..d2bf5e24 100644
          private let updateState: ActionSlot<CameraState>
          
          fileprivate var liveUploadInterface: LegacyLiveUploadInterface?
-@@ -1014,6 +1028,7 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -1014,6 +1029,7 @@ public class VideoMessageCameraScreen: ViewController {
          fileprivate let backgroundView: UIVisualEffectView
          fileprivate let containerView: UIView
          fileprivate let componentHost: ComponentView<ViewControllerComponentContainer.Environment>
@@ -17089,16 +17203,18 @@ index e18edc04..d2bf5e24 100644
          fileprivate let previewContainerView: UIView
          fileprivate let previewContainerContentView: UIView
          private var previewSnapshotView: UIView?
-@@ -1115,7 +1130,7 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -1114,8 +1130,8 @@ public class VideoMessageCameraScreen: ViewController {
+             self.previewContainerContentView.clipsToBounds = true
              self.previewContainerView.addSubview(self.previewContainerContentView)
                          
-             let isDualCameraEnabled = cameraImpl.isDualCameraSupported(forRoundVideo: true)
+-            let isDualCameraEnabled = cameraImpl.isDualCameraSupported(forRoundVideo: true)
 -            let isFrontPosition = "".isEmpty
++            let isDualCameraEnabled = ChatModsRoundOptions.useDualCapture(supported: cameraImpl.isDualCameraSupported(forRoundVideo: true))
 +            let isFrontPosition = controller.initialFront
              
              self.mainPreviewView = cameraImpl.makeCameraSimplePreviewView(frame: .zero, main: true, roundVideo: true)
              self.additionalPreviewView = cameraImpl.makeCameraSimplePreviewView(frame: .zero, main: false, roundVideo: true)
-@@ -1256,6 +1271,10 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -1256,6 +1272,10 @@ public class VideoMessageCameraScreen: ViewController {
                  guard let self else {
                      return
                  }
@@ -17109,7 +17225,7 @@ index e18edc04..d2bf5e24 100644
                  self.cameraState = self.cameraState.updatedPosition(position).updatedFlashMode(flashMode)
                  
                  if !self.cameraState.isDualCameraEnabled {
-@@ -1275,29 +1294,35 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -1275,29 +1295,35 @@ public class VideoMessageCameraScreen: ViewController {
              }
          }
          
@@ -17163,7 +17279,7 @@ index e18edc04..d2bf5e24 100644
              default:
                  break
              }
-@@ -1497,6 +1522,7 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -1497,6 +1523,7 @@ public class VideoMessageCameraScreen: ViewController {
          
          override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
              let result = super.hitTest(point, with: event)
@@ -17171,7 +17287,7 @@ index e18edc04..d2bf5e24 100644
              
              // The preview is claimed by its *bounding square*, while only the inscribed circle is
              // visible - `previewContainerContentView` clips to a corner radius. The component host is a
-@@ -1837,6 +1863,32 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -1837,6 +1864,32 @@ public class VideoMessageCameraScreen: ViewController {
                  transition.setFrame(view: componentView, frame: componentFrame)
              }
              
@@ -17204,7 +17320,7 @@ index e18edc04..d2bf5e24 100644
              if let previewState = self.previewState {
                  if previewState.composition !== self.resultPreviewView?.composition {
                      self.resultPreviewView?.removeFromSuperview()
-@@ -2033,9 +2085,12 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -2033,9 +2086,12 @@ public class VideoMessageCameraScreen: ViewController {
      }
      
      fileprivate weak var chatNode: ASDisplayNode?
@@ -17217,7 +17333,7 @@ index e18edc04..d2bf5e24 100644
          updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?,
          allowLiveUpload: Bool,
          viewOnceAvailable: Bool,
-@@ -2044,6 +2099,7 @@ public class VideoMessageCameraScreen: ViewController {
+@@ -2044,6 +2100,7 @@ public class VideoMessageCameraScreen: ViewController {
          completion: @escaping (EnqueueMessage?, Bool?, Int32?, Int32?) -> Void
      ) {
          self.context = context
@@ -22853,10 +22969,10 @@ index 00000000..f0f35c90
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..2de975ac
+index 00000000..0a7b5cf8
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
-@@ -0,0 +1,1023 @@
+@@ -0,0 +1,1089 @@
 +import Foundation
 +#if canImport(CoreGraphics)
 +import CoreGraphics
@@ -22888,6 +23004,72 @@ index 00000000..2de975ac
 +    public static func remember(front: Bool, in defaults: UserDefaults = .standard) {
 +        guard defaults.bool(forKey: "ChatMods.rememberCamera"), selected(in: defaults) != .ask else { return }
 +        defaults.set(front, forKey: "ChatMods.lastFront")
++    }
++}
++
++/// Mirrors the visible children of ChatsPreferencesActivity.cameraSettings.
++/// Keep user intent while the selected format or power mode limits MultiCam.
++public enum ChatModsRoundOptions {
++    public static let group = "Расширенные настройки"
++    public enum Option: String, CaseIterable {
++        case seamless = "roundSeamless"
++        case highRate = "round60fps"
++        case stabilization = "roundStabilization"
++        case mirror = "roundMirror"
++        case wide = "roundWide"
++
++        public var title: String {
++            switch self {
++            case .seamless: return "Бесшовное переключение"
++            case .highRate: return "Повышенная частота кадров"
++            case .stabilization: return "Стабилизация камеры"
++            case .mirror: return "Зеркальный режим"
++            case .wide: return "Начинать с широкоугольной камеры"
++            }
++        }
++
++        public var initial: Bool {
++            switch self {
++            case .seamless, .stabilization, .mirror: return true
++            case .highRate, .wide: return false
++            }
++        }
++
++        public func enabled(in defaults: UserDefaults = .standard) -> Bool {
++            return defaults.object(forKey: "ChatMods." + self.rawValue) as? Bool ?? self.initial
++        }
++    }
++
++    public static func visible(modern: Bool, multiCam: Bool, ultraWide: Bool) -> [Option] {
++        return Option.allCases.filter { option in
++            switch option {
++            case .seamless: return multiCam
++            case .wide: return modern && ultraWide
++            default: return modern
++            }
++        }
++    }
++
++    public static func useDualCapture(supported: @autoclosure () -> Bool, defaults: UserDefaults = .standard) -> Bool {
++        return Option.seamless.enabled(in: defaults) && supported()
++    }
++
++    public static func note(for option: Option, modern: Bool, ultraWide: Bool, defaults: UserDefaults = .standard) -> String {
++        switch option {
++        case .seamless:
++            if modern && Option.seamless.enabled(in: defaults) {
++                let conflicts = [Option.highRate.enabled(in: defaults) ? "60 кадров/с" : nil,
++                                 ultraWide && Option.wide.enabled(in: defaults) ? "0,5×" : nil].compactMap { $0 }
++                if !conflicts.isEmpty {
++                    return "Приостановлено. Отключите " + conflicts.joined(separator: " и ") + ", чтобы использовать обе камеры."
++                }
++            }
++            return "Для быстрой смены камеры во время записи кружка. Зависит от устройства и режима съёмки."
++        case .highRate: return "До 60 кадров/с, если камера поддерживает этот режим."
++        case .stabilization: return "Стабилизация для совместимых форматов записи."
++        case .mirror: return "Отражать фронтальную камеру в предпросмотре и готовом кружке."
++        case .wide: return "Начинать запись с задней камеры на 0,5×, если она выбрана."
++        }
 +    }
 +}
 +
@@ -23458,7 +23640,7 @@ index 00000000..2de975ac
 +                return ["translateDraft", "disableMarkdown", "exportHistory", "exportPNG", "export.source", "export.authors", "export.time", "export.watermark", "reply.colors", "reply.emoji", "reply.background", "recentStickers", "quickAttach", "quickStickers", "reverseImage", "hideReactions.private", "hideReactions.groups", "hideReactions.channels", "wideFeed", "wideChannels", "ai.editor", "ai.summaries", "ai.instantView", "adminShortcuts", "nextChannel", "nextTopic", "pollCounts", "menu.copy", "menu.save", "menu.savedMessages", "menu.resend", "menu.clear", "menu.history", "menu.author", "menu.report", "groupMenu"]
 +                    + [0, 1, 4, 5, 7, 8, 9, 13, 15, 22].map { "appearance.\($0)" }
 +            case .camera:
-+                return ["rememberCamera", "round60fps", "roundWide", "roundStabilization", "roundMirror", "zoomSlider", "staticZoom", "alwaysHD", "hideCameraTile", "videoQuality", "swipePiP", "volumeUnmute", "pause.video", "pause.voice", "pause.round"]
++                return ["rememberCamera", "roundSeamless", "round60fps", "roundWide", "roundStabilization", "roundMirror", "zoomSlider", "staticZoom", "alwaysHD", "hideCameraTile", "videoQuality", "swipePiP", "volumeUnmute", "pause.video", "pause.voice", "pause.round"]
 +            case .calculation:
 +                return ["calc", "calc.math", "calc.money", "calc.units", "calc.time", "calc.groups"]
 +            }
@@ -27111,10 +27293,10 @@ index 00000000..3b3c0fa9
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsSettingsLinks.swift b/submodules/TelegramUIPreferences/Sources/ChatModsSettingsLinks.swift
 new file mode 100644
-index 00000000..6cf121c7
+index 00000000..751651e5
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsSettingsLinks.swift
-@@ -0,0 +1,241 @@
+@@ -0,0 +1,246 @@
 +import Foundation
 +
 +public enum ChatModsSettingsPage: String {
@@ -27228,7 +27410,12 @@ index 00000000..6cf121c7
 +        Destination("aiFeatures", .chats, "ИИ-функции"),
 +        Destination("quickTransitions", .chats, "Быстрый переход свайпом"),
 +        Destination("messageMenu", .chats, "Меню сообщения"),
-+        Destination("cameraSettings", .chats, "Камера"),
++        Destination("cameraSettings", .chats, "Расширенные настройки"),
++        Destination("seamlessSwitching", .chats, "Бесшовное переключение", group: "Расширенные настройки"),
++        Destination("extendedFramesPerSecond", .chats, "Повышенная частота кадров", group: "Расширенные настройки"),
++        Destination("cameraStabilization", .chats, "Стабилизация камеры", group: "Расширенные настройки"),
++        Destination("cameraMirrorMode", .chats, "Зеркальный режим", group: "Расширенные настройки"),
++        Destination("Camera-ExtendedSettings-StartWithWideAngle", .chats, "Начинать с широкоугольной камеры", group: "Расширенные настройки"),
 +        Destination("pauseOnMinimize", .chats, "Автопауза"),
 +        Destination("stickerSize", .chats, "Размер стикеров"),
 +        Destination("stickerTime", .chats, "Время на стикерах"),

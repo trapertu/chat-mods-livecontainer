@@ -35,6 +35,11 @@ for url in [
 }
 precondition(Links.resolve(prefix + "feedWidePosts")?.group == "Широкие посты")
 precondition(Links.resolve(prefix + "videoMessagesCamera")?.page == .chats)
+let cameraGroup = Links.resolve(prefix + "cameraSettings")!
+precondition(cameraGroup.title == "Расширенные настройки")
+for child in ["seamlessSwitching", "extendedFramesPerSecond", "cameraStabilization", "cameraMirrorMode", "Camera-ExtendedSettings-StartWithWideAngle"] {
+    precondition(Links.resolve(prefix + child)?.group == cameraGroup.title)
+}
 let day = Date(timeIntervalSince1970: 1_800_000_000)
 for alias in Links.newAliases {
     precondition(Links.isNew(alias, now: day, defaults: defaults))

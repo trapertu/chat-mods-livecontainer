@@ -199,6 +199,7 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         try await self.checkSettingsLinks(host)
         try await self.checkRegistrationDates(host)
         try await self.checkDirectConnection()
+        try await self.checkRoundOptions(host)
         try await self.checkLocalImageRules()
     }
 
@@ -929,6 +930,106 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
             }
             try self.assertUI(rules.isEmpty, "Dismissing the network prompt does not enable a direct connection")
         }
+    }
+
+    private func checkRoundOptions(_ host: UIView) async throws {
+        typealias Camera = ChatModsRoundOptions
+        let suite = "org.exteragram.camera." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure("No camera suite") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let rows = ChatModsSettingRows(page: .chats, searchActive: false, defaults: defaults)
+        let canvas = UIView(frame: host.bounds)
+        canvas.overrideUserInterfaceStyle = .light
+        canvas.backgroundColor = .systemGroupedBackground
+        host.addSubview(canvas)
+        defer { canvas.removeFromSuperview() }
+        let title = ChatModsRowLayout.label("Камера", 14, ChatModsRowLayout.tint, .semibold)
+        title.frame = CGRect(x: 28, y: host.safeAreaInsets.top + 16, width: canvas.bounds.width - 56, height: 24)
+        canvas.addSubview(title)
+        let stack = ChatModsRowLayout.stack()
+        stack.backgroundColor = .secondarySystemGroupedBackground
+        stack.layer.cornerRadius = 20
+        stack.layer.cornerCurve = .continuous
+        stack.clipsToBounds = true
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        canvas.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 8),
+            stack.leadingAnchor.constraint(equalTo: canvas.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: canvas.trailingAnchor, constant: -16)
+        ])
+        var expanded = false
+        var changed = 0
+        func render(multi: Bool = true, wide: Bool = true) {
+            for v in stack.arrangedSubviews { v.removeFromSuperview() }
+            let options = Camera.visible(modern: true, multiCam: multi, ultraWide: wide)
+            let notes = Dictionary(uniqueKeysWithValues: options.map { option in
+                (option.rawValue, Camera.note(for: option, modern: true, ultraWide: wide, defaults: defaults))
+            })
+            let group = rows.group(Camera.group, options.map { ($0.title, $0.rawValue, $0.initial) }, open: expanded, notes: notes, expand: { expanded.toggle() }, changed: { changed += 1 })
+            for (index, item) in group.enumerated() {
+                if index > 0 {
+                    let divider = UIView()
+                    divider.backgroundColor = .separator
+                    divider.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
+                    stack.addArrangedSubview(divider)
+                }
+                stack.addArrangedSubview(item)
+            }
+            canvas.layoutIfNeeded()
+        }
+        func controls(_ view: UIView) -> [UIControl] {
+            if let control = view as? UIControl { return [control] }
+            return view.subviews.flatMap { controls($0) }
+        }
+        func control(_ name: String, master: Bool = false) throws -> UIControl {
+            let id = (master ? "exteraSettingGroup." : "exteraSetting.") + name
+            guard let c = controls(stack).first(where: { $0.accessibilityIdentifier == id }) else { throw Failure("Camera control missing: " + name) }
+            return c
+        }
+        func verify(_ count: String, children: Int) throws {
+            let header = try control(Camera.group)
+            let items = controls(stack)
+            try self.assertUI(header.accessibilityLabel?.contains(count) == true && items.count == children + 2, "Camera group reports " + count)
+            guard stack.frame.maxY < canvas.bounds.height - host.safeAreaInsets.bottom else { throw Failure("Camera content exceeds sample") }
+            for item in items {
+                let rect = item.convert(item.bounds, to: stack)
+                guard rect.width >= 42, rect.height >= 30, rect.minX >= -1, rect.maxX <= stack.bounds.width + 1 else { throw Failure("Camera control clipped") }
+            }
+        }
+        render()
+        try verify("3/5", children: 0)
+        try control(Camera.group).sendActions(for: .touchUpInside)
+        render()
+        try verify("3/5", children: 5)
+        try self.assertUI(expanded && changed == 0, "Opening camera options preserves preferences")
+        try await self.capture("40-camera")
+        try control(Camera.Option.highRate.title).sendActions(for: .touchUpInside)
+        render()
+        try control(Camera.Option.wide.title).sendActions(for: .touchUpInside)
+        render()
+        try verify("5/5", children: 5)
+        let note = try control(Camera.Option.seamless.title).accessibilityLabel ?? ""
+        try self.assertUI(changed == 2 && note.contains("60 кадров/с и 0,5×") && Camera.Option.seamless.enabled(in: defaults), "Both conflicting formats are explained without losing the MultiCam preference")
+        try await self.capture("41-formats")
+        try control(Camera.group, master: true).sendActions(for: .touchUpInside)
+        canvas.overrideUserInterfaceStyle = .dark
+        render()
+        try verify("0/5", children: 5)
+        try self.assertUI(changed == 3 && Camera.Option.allCases.allSatisfy { !$0.enabled(in: defaults) }, "Camera master clears the visible options")
+        try await self.capture("42-disabled")
+        defaults.set(false, forKey: "ChatMods.md.switches")
+        render(multi: false, wide: false)
+        guard let master = try control(Camera.group, master: true) as? UISwitch else { throw Failure("Native switch missing") }
+        master.isOn = true
+        master.sendActions(for: .valueChanged)
+        render(multi: false, wide: false)
+        try verify("3/3", children: 3)
+        try self.assertUI(changed == 4 && !Camera.Option.wide.enabled(in: defaults) && !Camera.Option.seamless.enabled(in: defaults), "Native master leaves absent lenses unchanged")
+        try await self.capture("43-single")
+        try control(Camera.group).sendActions(for: .touchUpInside)
+        render(multi: false, wide: false)
+        try verify("3/3", children: 0)
     }
 
     private func drawerTable(_ view: UIView) -> UITableView? {

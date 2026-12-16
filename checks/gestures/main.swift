@@ -96,6 +96,52 @@ private func checkVideoCamera() {
 checkVideoCamera()
 print("Round video camera selection and ask mode checks passed")
 
+do {
+    typealias Options = ChatModsRoundOptions
+    let suite = "org.exteragram.camera.options." + UUID().uuidString
+    let d = UserDefaults(suiteName: suite)!
+    defer { d.removePersistentDomain(forName: suite) }
+    let bits = [false, true]
+    var probes = 0
+    var checks = 0
+    func supported(_ allowed: Bool) -> Bool {
+        probes += 1
+        return allowed
+    }
+    precondition(Options.Option.allCases.map { $0.enabled(in: d) } == [true, false, true, true, false])
+    for modern in bits {
+        for dual in bits {
+            for ultra in bits {
+                let shown = Options.visible(modern: modern, multiCam: dual, ultraWide: ultra)
+                precondition(shown.contains(.seamless) == dual)
+                precondition(shown.contains(.wide) == (ultra && modern))
+                precondition(shown.count == (dual ? 1 : 0) + (modern ? 3 : 0) + (modern && ultra ? 1 : 0))
+                for seamless in bits {
+                    for high in bits {
+                        for wide in bits {
+                            d.set(seamless, forKey: "ChatMods.roundSeamless")
+                            d.set(high, forKey: "ChatMods.round60fps")
+                            d.set(wide, forKey: "ChatMods.roundWide")
+                            let previous = probes
+                            let blocked = modern && (high || (ultra && wide))
+                            let allowed = Options.useDualCapture(supported: supported(dual && !blocked), defaults: d)
+                            precondition(allowed == (seamless && dual && !blocked))
+                            precondition(probes - previous == (seamless ? 1 : 0))
+                            let message = Options.note(for: .seamless, modern: modern, ultraWide: ultra, defaults: d)
+                            precondition(message.contains("Приостановлено") == (seamless && blocked))
+                            precondition(message.contains("60 кадров/с") == (seamless && modern && high))
+                            precondition(message.contains("0,5×") == (seamless && modern && ultra && wide))
+                            precondition(Options.Option.seamless.enabled(in: d) == seamless)
+                            checks += 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+    print("Round video group, 8 device profiles and \(checks) dual-camera combinations passed")
+}
+
 private func checkSettingsArchive() {
     typealias Archive = ChatModsSettingsArchive
     let name = "ChatMods.BackupTests." + UUID().uuidString
@@ -105,6 +151,7 @@ private func checkSettingsArchive() {
     d.set("PRIVATE_VALUE", forKey: "ChatMods.push.token")
     d.set("PRIVATE_VALUE", forKey: "ChatMods.pills.custom")
     d.set(true, forKey: "ChatMods.round60fps")
+    d.set(false, forKey: "ChatMods.roundSeamless")
     d.set(false, forKey: "ChatMods.roundMirror")
     d.set(2, forKey: "ChatMods.camera")
     d.set(25, forKey: "ChatMods.roundFlashWarmth")
@@ -129,6 +176,7 @@ private func checkSettingsArchive() {
     precondition(d.integer(forKey: "ChatMods.roundFlashWarmth") == 25)
     precondition(d.object(forKey: "ChatMods.roundFlashIntensity") as? Int == 0)
     precondition(d.object(forKey: "ChatMods.roundMirror") as? Bool == false)
+    precondition(d.object(forKey: "ChatMods.roundSeamless") as? Bool == false)
     precondition(d.object(forKey: "ChatMods.roundWide") == nil && d.object(forKey: "ChatMods.lastFront") == nil)
     precondition(d.integer(forKey: "ChatMods.appearance.avatarRadius") == 5 && d.bool(forKey: "ChatMods.seconds"))
     precondition(d.string(forKey: "ChatMods.interfaceIconPack") == "PRIVATE_VALUE")
