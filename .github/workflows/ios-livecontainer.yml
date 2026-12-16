@@ -90,6 +90,10 @@ jobs:
             Telegram-iOS/submodules/GalleryUI/Sources/Items/ChatModsImageSearchUpload.swift \
             checks/image-search/main.swift -o "$RUNNER_TEMP/chat-mods-image-search"
           "$RUNNER_TEMP/chat-mods-image-search"
+          swiftc Telegram-iOS/submodules/Display/Source/ChatModsInterfaceIcons.swift \
+            Telegram-iOS/submodules/SettingsUI/Sources/ChatModsIconArchive.swift \
+            checks/icons/main.swift -o "$RUNNER_TEMP/chat-mods-icons"
+          "$RUNNER_TEMP/chat-mods-icons"
 
       - name: Restore Bazel build cache
         id: bazel_cache

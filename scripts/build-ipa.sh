@@ -106,6 +106,9 @@ app = Path(sys.argv[1])
 info = plistlib.loads((app / "Info.plist").read_bytes())
 assert info.get("ChatModsLoginMode") == os.environ.get("CHAT_MODS_LOGIN_MODE", "registered-app")
 catalog = json.loads((app / "ExteraIcons.json").read_text(encoding="utf-8"))
+interface_icons = plistlib.loads((app / "ExteraInterfaceIcons.plist").read_bytes())
+assert len(interface_icons["masks"]) == 997
+assert set(interface_icons["aliases"]) == {"solar", "remix"}
 assert info["CFBundleDisplayName"] == "exteraGram" and (app / "ExteraPreview.png").is_file()
 for device in ("CFBundleIcons", "CFBundleIcons~ipad"):
     group = info[device]

@@ -111,6 +111,9 @@ private func checkSettingsArchive() {
     d.set(0, forKey: "ChatMods.roundFlashIntensity")
     d.set(20, forKey: "ChatMods.seek")
     d.set(24, forKey: "ChatMods.appearance.avatarRadius")
+    d.set(2, forKey: "ChatMods.interfaceIconBase")
+    d.set(3, forKey: "ChatMods.tabIcons")
+    d.set("PRIVATE_VALUE", forKey: "ChatMods.interfaceIconPack")
     d.set(true, forKey: "ChatMods.seconds")
     let data = try! Archive(sections: [.camera, .appearance], defaults: d).data()
     let text = String(decoding: data, as: UTF8.self)
@@ -128,6 +131,13 @@ private func checkSettingsArchive() {
     precondition(d.object(forKey: "ChatMods.roundMirror") as? Bool == false)
     precondition(d.object(forKey: "ChatMods.roundWide") == nil && d.object(forKey: "ChatMods.lastFront") == nil)
     precondition(d.integer(forKey: "ChatMods.appearance.avatarRadius") == 5 && d.bool(forKey: "ChatMods.seconds"))
+    precondition(d.string(forKey: "ChatMods.interfaceIconPack") == "PRIVATE_VALUE")
+    decoded.restore([.appearance], defaults: d)
+    precondition(d.string(forKey: "ChatMods.interfaceIconPack") == "base.remix")
+    precondition(d.integer(forKey: "ChatMods.tabIcons") == 3)
+    Archive.clear([.appearance], defaults: d)
+    precondition(d.object(forKey: "ChatMods.interfaceIconPack") == nil)
+    precondition(d.object(forKey: "ChatMods.tabIcons") == nil)
     precondition(Archive(data: Data(repeating: 0, count: Archive.maxBytes + 1)) == nil)
     for invalid in [
         #"{"version":2,"sections":["camera"],"toggles":{},"numbers":{}}"#,

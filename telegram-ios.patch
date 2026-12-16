@@ -1,5 +1,5 @@
 diff --git a/Telegram/BUILD b/Telegram/BUILD
-index 50927814..4ab1e690 100644
+index 50927814..d5e1bf2c 100644
 --- a/Telegram/BUILD
 +++ b/Telegram/BUILD
 @@ -105,6 +105,11 @@ config_setting(
@@ -93,7 +93,7 @@ index 50927814..4ab1e690 100644
      <key>CFBundlePackageType</key>
      <string>APPL</string>
      <key>CFBundleSignature</key>
-@@ -2048,14 +2098,18 @@ ios_application(
+@@ -2048,14 +2098,19 @@ ios_application(
          ":VersionInfoPlist",
          ":RequiredDeviceCapabilitiesPlist",
          ":UrlTypesInfoPlist",
@@ -112,6 +112,7 @@ index 50927814..4ab1e690 100644
 -        #":DefaultAppIcon",
 +        "Telegram-iOS/ExteraPreview.png",
 +        "Telegram-iOS/ExteraIcons.json",
++        "Telegram-iOS/ExteraInterfaceIcons.plist",
      ] + ([":WidgetRuntimeExtension_ExtensionPoint"] if telegram_has_widget_runtime_extension else []),
      frameworks = [
          ":MtProtoKitFramework",
@@ -1957,6 +1958,348 @@ index 3f74df21..76911b1f 100644
              switch component.params {
              case let.sendMessage(sendMessage):
                  if !reminders {
+diff --git a/submodules/Display/Source/ChatModsInterfaceIcons.swift b/submodules/Display/Source/ChatModsInterfaceIcons.swift
+new file mode 100644
+index 00000000..8b822006
+--- /dev/null
++++ b/submodules/Display/Source/ChatModsInterfaceIcons.swift
+@@ -0,0 +1,336 @@
++import Foundation
++#if canImport(UIKit)
++import UIKit
++#endif
++
++public enum ChatModsInterfaceIcons {
++    public enum Area: String, CaseIterable {
++        case tab = "Вкладки"
++        case menu = "Меню exteraGram"
++        case message = "Меню сообщения"
++    }
++
++    public struct Target {
++        public let area: Area
++        public let key: String
++        public let title: String
++        public let resource: String
++
++        fileprivate init(_ area: Area, _ key: String, _ title: String, _ resource: String) {
++            self.area = area
++            self.key = key
++            self.title = title
++            self.resource = resource
++        }
++    }
++
++    public static let targets: [Target] = [
++        Target(.tab, "TabContacts", "Контакты", "tabs_contacts_24"),
++        Target(.tab, "TabCalls", "Звонки", "tabs_calls_24"),
++        Target(.tab, "TabChats", "Чаты", "tabs_chats_24"),
++        Target(.tab, "TabNews", "Лента", "ic_feed"),
++        Target(.tab, "TabSettings", "Настройки", "outline_profile_settings"),
++        Target(.tab, "TabContacts.active", "Контакты · выбрано", "tabs_contact_active_24"),
++        Target(.tab, "TabCalls.active", "Звонки · выбрано", "tabs_calls_active_24"),
++        Target(.tab, "TabChats.active", "Чаты · выбрано", "tabs_chats_active_24"),
++        Target(.tab, "TabNews.active", "Лента · выбрано", "ic_feed_filled"),
++        Target(.tab, "TabSettings.active", "Настройки · выбрано", "filled_profile_settings"),
++        Target(.menu, "archivebox", "Архив", "msg_archive"),
++        Target(.menu, "arrow.clockwise", "Обновить", "msg_retry"),
++        Target(.menu, "arrow.counterclockwise", "Сброс", "msg_reset"),
++        Target(.menu, "bell", "Уведомления", "msg_notifications"),
++        Target(.menu, "bell.badge", "Проверка уведомлений", "msg2_notifications"),
++        Target(.menu, "bell.slash", "Без звука", "msg_mute"),
++        Target(.menu, "bubble.left", "Чаты", "msg_message"),
++        Target(.menu, "clock.arrow.circlepath", "История", "msg_recent"),
++        Target(.menu, "doc.on.doc", "Копирование", "msg_copy"),
++        Target(.menu, "externaldrive", "Память", "files_storage"),
++        Target(.menu, "eyedropper", "Цвета", "msg_colors"),
++        Target(.menu, "folder", "Папки", "files_folder"),
++        Target(.menu, "gearshape", "Настройки", "msg_settings"),
++        Target(.menu, "globe", "Язык", "msg_language"),
++        Target(.menu, "link", "Ссылки", "msg_link"),
++        Target(.menu, "magnifyingglass", "Поиск", "msg_search"),
++        Target(.menu, "music.note", "Музыка", "files_music"),
++        Target(.menu, "paintbrush", "Кисть", "photo_paint_brush"),
++        Target(.menu, "paintpalette", "Оформление", "msg_palette"),
++        Target(.menu, "person.2", "Участники", "msg_contacts"),
++        Target(.menu, "person.2.badge.gearshape", "Администраторы", "msg_admins"),
++        Target(.menu, "plus.circle.fill", "Добавить", "msg_add"),
++        Target(.menu, "plus.forwardslash.minus", "Калькулятор", "msg_calculator"),
++        Target(.menu, "puzzlepiece.extension", "Модули", "msg_plugins"),
++        Target(.menu, "rectangle.portrait.and.arrow.right", "Навигация", "tabs_reorder"),
++        Target(.menu, "square.and.arrow.down", "Загрузить", "msg_download"),
++        Target(.menu, "square.and.arrow.up", "Поделиться", "msg_share"),
++        Target(.menu, "square.grid.2x2", "Интерфейс", "msg_customize"),
++        Target(.menu, "star", "Избранное", "msg_fave"),
++        Target(.menu, "arrow.left", "Назад", "msg_arrow_back"),
++        Target(.menu, "xmark", "Закрыть", "msg_cancel"),
++        Target(.menu, "square.and.pencil", "Редактор", "msg_edit"),
++        Target(.menu, "paintbrush.pointed", "Наборы иконок", "filter_palette"),
++        Target(.menu, "tray.and.arrow.down", "Импорт", "menu_storage_path"),
++        Target(.message, "AddCircle", "Добавить", "msg_add"),
++        Target(.message, "Back", "Назад", "msg_arrow_back"),
++        Target(.message, "Calendar", "Календарь", "msg_calendar"),
++        Target(.message, "Channels", "Каналы", "msg_channel"),
++        Target(.message, "Clear", "Очистить", "msg_clear"),
++        Target(.message, "Copy", "Копировать", "msg_copy"),
++        Target(.message, "Customize", "Оформление", "msg_customize"),
++        Target(.message, "Delete", "Удалить", "msg_delete"),
++        Target(.message, "DownloadTone", "Сохранить звук", "msg_tone_add"),
++        Target(.message, "Draw", "Рисовать", "msg_header_draw"),
++        Target(.message, "Edit", "Изменить", "msg_edit"),
++        Target(.message, "Fave", "В избранное", "msg_fave"),
++        Target(.message, "Forward", "Переслать", "msg_forward"),
++        Target(.message, "Gift", "Подарок", "gift"),
++        Target(.message, "GoToMessage", "Перейти к сообщению", "msg_viewchats"),
++        Target(.message, "Info", "Информация", "msg_info"),
++        Target(.message, "Link", "Ссылка", "msg_link"),
++        Target(.message, "Message", "Сообщение", "msg_message"),
++        Target(.message, "Pin", "Закрепить", "msg_pin"),
++        Target(.message, "Reactions", "Реакции", "msg_reactions"),
++        Target(.message, "Read", "Прочитано", "msg_markread"),
++        Target(.message, "Reload", "Повторить", "msg_retry"),
++        Target(.message, "Replies", "Ответы", "msg_viewreplies"),
++        Target(.message, "Reply", "Ответить", "input_reply"),
++        Target(.message, "Report", "Пожаловаться", "msg_report"),
++        Target(.message, "Resend", "Отправить ещё раз", "msg_repeat"),
++        Target(.message, "Restrict", "Ограничить", "msg_block"),
++        Target(.message, "Save", "Сохранить", "msg_saved"),
++        Target(.message, "Schedule", "Запланировать", "msg_calendar2"),
++        Target(.message, "Select", "Выбрать", "msg_select"),
++        Target(.message, "Speed", "Скорость", "msg_speed"),
++        Target(.message, "Statistics", "Статистика", "msg_stats"),
++        Target(.message, "Sticker", "Стикер", "msg_sticker"),
++        Target(.message, "StopPoll", "Остановить опрос", "msg_pollstop"),
++        Target(.message, "ThumbsDown", "Не нравится", "msg_rate_down"),
++        Target(.message, "ThumbsUp", "Нравится", "msg_rate_up"),
++        Target(.message, "Time", "Время", "menu_premium_clock"),
++        Target(.message, "Translate", "Перевести", "msg_translate"),
++        Target(.message, "Unfave", "Из избранного", "msg_unfave"),
++        Target(.message, "Unpin", "Открепить", "msg_unpin"),
++        Target(.message, "Unvote", "Отменить голос", "msg_unvote"),
++        Target(.message, "User", "Пользователь", "msg_contacts"),
++    ]
++
++    private static let byKey = Dictionary(uniqueKeysWithValues: targets.map { ($0.area.rawValue + "/" + $0.key, $0) })
++    public static let resources = Set(targets.map(\.resource))
++    public static let didChange = Notification.Name("ChatMods.tabIcons.changed")
++    public static let selectionKey = "ChatMods.interfaceIconPack"
++    public static let customLimit = 12 * 1024 * 1024
++
++    public static func target(_ area: Area, _ key: String) -> Target? {
++        return byKey[area.rawValue + "/" + key]
++    }
++
++    public struct Catalog: Decodable {
++        public let revision: String
++        public let masks: [String: Data]
++        public let aliases: [String: [String: String]]
++
++        public func mask(_ key: String, family: String) -> Data? {
++            guard let name = self.aliases[family]?[key] else { return nil }
++            return self.masks[name]
++        }
++
++        public func names(family: String, query: String) -> [String] {
++            let tokens = query.lowercased().split(whereSeparator: { $0.isWhitespace }).map(String.init)
++            let suffix = "_" + family
++            return self.masks.keys.filter { name in
++                name.hasSuffix(suffix) && tokens.allSatisfy { name.contains($0) }
++            }.sorted()
++        }
++    }
++
++    public static let catalog: Catalog? = {
++        guard let url = Bundle.main.url(forResource: "ExteraInterfaceIcons", withExtension: "plist"),
++              let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
++        return try? PropertyListDecoder().decode(Catalog.self, from: data)
++    }()
++
++    public struct Pack: Codable, Equatable {
++        public let id: String
++        public var name: String
++        public var author: String
++        public var base: String
++        public var replacements: [String: String]
++        public var custom: [String: Data]
++
++        public var isBuiltin: Bool { return self.id.hasPrefix("base.") }
++        public var modifiedCount: Int { return Set(self.replacements.keys).union(self.custom.keys).count }
++
++        private init(id: String, name: String, author: String, base: String, replacements: [String: String], custom: [String: Data]) {
++            self.id = id
++            self.name = name
++            self.author = author
++            self.base = base
++            self.replacements = replacements
++            self.custom = custom
++        }
++
++        public init(name: String, author: String = "", base: String = "", replacements: [String: String] = [:], custom: [String: Data] = [:]) {
++            self.init(id: UUID().uuidString.lowercased(), name: name, author: author, base: base, replacements: replacements, custom: custom)
++        }
++
++        public static let solar = Pack(id: "base.solar", name: "Solar", author: "exteraGram", base: "solar", replacements: [:], custom: [:])
++        public static let remix = Pack(id: "base.remix", name: "Remix", author: "exteraGram", base: "remix", replacements: [:], custom: [:])
++        public static let builtins: [Pack] = [.solar, .remix]
++
++        public func copy(name: String) -> Pack {
++            return Pack(name: name, author: self.isBuiltin ? "" : self.author, base: self.base, replacements: self.replacements, custom: self.custom)
++        }
++
++        public func isModified(_ resource: String) -> Bool {
++            return self.custom[resource] != nil || self.replacements[resource] != nil
++        }
++
++        public func data(_ resource: String, catalog: Catalog?) -> Data? {
++            if let data = self.custom[resource] { return data }
++            if let name = self.replacements[resource], let data = catalog?.masks[name] { return data }
++            return catalog?.mask(resource, family: self.base)
++        }
++
++        public mutating func replace(_ resource: String, with name: String?) {
++            self.custom.removeValue(forKey: resource)
++            self.replacements[resource] = name
++        }
++
++        public mutating func replace(_ resource: String, png: Data) {
++            self.replacements.removeValue(forKey: resource)
++            self.custom[resource] = png
++        }
++
++        public func isValid(catalog: Catalog?) -> Bool {
++            guard UUID(uuidString: self.id) != nil, !self.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
++                  self.name.count <= 64, self.author.count <= 64, ["", "solar", "remix"].contains(self.base),
++                  self.custom.keys.allSatisfy({ ChatModsInterfaceIcons.resources.contains($0) }),
++                  self.replacements.allSatisfy({ ChatModsInterfaceIcons.resources.contains($0.key) && catalog?.masks[$0.value] != nil }),
++                  Set(self.custom.keys).isDisjoint(with: self.replacements.keys) else { return false }
++            return self.custom.values.allSatisfy { ChatModsInterfaceIcons.isTemplate($0) }
++        }
++    }
++
++    // Only 84×84 template images generated by the importer may enter saved packs.
++    public static func isTemplate(_ data: Data) -> Bool {
++        guard data.count >= 33, data.count <= 128 * 1024 else { return false }
++        let header: [UInt8] = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 84, 0, 0, 0, 84]
++        return data.starts(with: header)
++    }
++
++    public struct Store {
++        public let directory: URL
++        public let catalog: Catalog?
++        public init(directory: URL, catalog: Catalog?) {
++            self.directory = directory
++            self.catalog = catalog
++        }
++
++        public func load(_ id: String) -> Pack? {
++            guard UUID(uuidString: id) != nil else { return nil }
++            let url = self.directory.appendingPathComponent(id).appendingPathExtension("plist")
++            guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey]),
++                  values.isRegularFile == true, values.isSymbolicLink != true, let size = values.fileSize, size > 0, size <= customLimit,
++                  let data = try? Data(contentsOf: url), data.count == size,
++                  let value = try? PropertyListDecoder().decode(Pack.self, from: data),
++                  value.id == id, value.isValid(catalog: self.catalog) else { return nil }
++            return value
++        }
++
++        public func packs() -> [Pack] {
++            let urls = (try? FileManager.default.contentsOfDirectory(at: self.directory, includingPropertiesForKeys: nil)) ?? []
++            return urls.filter { $0.pathExtension == "plist" }.compactMap { self.load($0.deletingPathExtension().lastPathComponent) }.sorted {
++                $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
++            }
++        }
++
++        public func save(_ pack: Pack) throws {
++            guard pack.isValid(catalog: self.catalog) else { throw CocoaError(.fileWriteInvalidFileName) }
++            let encoder = PropertyListEncoder()
++            encoder.outputFormat = .binary
++            let data = try encoder.encode(pack)
++            guard data.count <= customLimit else { throw CocoaError(.fileWriteOutOfSpace) }
++            try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
++            try data.write(to: self.directory.appendingPathComponent(pack.id).appendingPathExtension("plist"), options: .atomic)
++        }
++
++        public func remove(_ id: String) throws {
++            guard UUID(uuidString: id) != nil else { throw CocoaError(.fileWriteInvalidFileName) }
++            try FileManager.default.removeItem(at: self.directory.appendingPathComponent(id).appendingPathExtension("plist"))
++        }
++    }
++
++    private static var store: Store? {
++        guard let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
++        return Store(directory: url.appendingPathComponent("exteraGram/InterfaceIcons", isDirectory: true), catalog: self.catalog)
++    }
++
++    public static var packs: [Pack] { return Pack.builtins + (self.store?.packs() ?? []) }
++
++    private final class Active {
++        let lock = NSLock()
++        var id = ""
++        var pack: Pack?
++    }
++    private static let cache = Active()
++
++    public static var current: Pack? {
++        let id = UserDefaults.standard.string(forKey: self.selectionKey) ?? ""
++        guard !id.isEmpty else { return nil }
++        self.cache.lock.lock()
++        defer { self.cache.lock.unlock() }
++        if self.cache.id != id {
++            self.cache.id = id
++            self.cache.pack = Pack.builtins.first(where: { $0.id == id }) ?? self.store?.load(id)
++        }
++        return self.cache.pack
++    }
++
++    public static func select(_ pack: Pack?) {
++        self.cache.lock.lock()
++        self.cache.pack = pack
++        self.cache.id = pack?.id ?? ""
++        self.cache.lock.unlock()
++        UserDefaults.standard.set(pack?.id ?? "", forKey: self.selectionKey)
++        let base = pack?.id == "base.solar" ? 1 : (pack?.id == "base.remix" ? 2 : 0)
++        UserDefaults.standard.set(base, forKey: "ChatMods.interfaceIconBase")
++        #if canImport(UIKit)
++        self.images.removeAllObjects()
++        #endif
++        NotificationCenter.default.post(name: self.didChange, object: nil)
++    }
++
++    public static func save(_ pack: Pack) throws {
++        guard let store else { throw CocoaError(.fileWriteUnknown) }
++        try store.save(pack)
++        if self.current?.id == pack.id { self.select(pack) }
++    }
++
++    public static func remove(_ pack: Pack) throws {
++        guard let store else { throw CocoaError(.fileWriteUnknown) }
++        let selected = self.current?.id == pack.id
++        try store.remove(pack.id)
++        if selected { self.select(nil) }
++    }
++
++    #if canImport(UIKit)
++    private static let images: NSCache<NSString, UIImage> = {
++        let cache = NSCache<NSString, UIImage>()
++        cache.countLimit = 192
++        return cache
++    }()
++
++    public static func image(_ area: Area, key: String, side: CGFloat = 24.0) -> UIImage? {
++        guard let pack = self.current, let slot = self.target(area, key) else { return nil }
++        return self.image(pack, resource: slot.resource, side: side)
++    }
++
++    public static func image(_ pack: Pack, resource: String, side: CGFloat = 24.0) -> UIImage? {
++        guard let data = pack.data(resource, catalog: self.catalog), side > 0 else { return nil }
++        let key = "\(pack.id)/\(resource)/\(side)/\(data.hashValue)" as NSString
++        if let result = self.images.object(forKey: key) { return result }
++        guard let image = UIImage(data: data, scale: 84.0 / side)?.withRenderingMode(.alwaysTemplate) else { return nil }
++        self.images.setObject(image, forKey: key)
++        return image
++    }
++    #endif
++}
 diff --git a/submodules/Display/Source/HapticFeedback.swift b/submodules/Display/Source/HapticFeedback.swift
 index 9b585969..82bf706d 100644
 --- a/submodules/Display/Source/HapticFeedback.swift
@@ -3432,6 +3775,18 @@ index 00000000..33a6e17c
 +        })
 +    }))
 +}
+diff --git a/submodules/SettingsUI/BUILD b/submodules/SettingsUI/BUILD
+index 026ef03b..9b410a9e 100644
+--- a/submodules/SettingsUI/BUILD
++++ b/submodules/SettingsUI/BUILD
+@@ -15,6 +15,7 @@ swift_library(
+         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
+         "//submodules/AsyncDisplayKit:AsyncDisplayKit",
+         "//submodules/Display:Display",
++        "//submodules/Svg",
+         "//submodules/TelegramCore:TelegramCore",
+         "//submodules/MtProtoKit:MtProtoKit",
+         "//submodules/TelegramPresentationData:TelegramPresentationData",
 diff --git a/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift
 new file mode 100644
 index 00000000..407b00f0
@@ -3698,6 +4053,627 @@ index 00000000..56f731a0
 +    }
 +    return controller
 +}
+diff --git a/submodules/SettingsUI/Sources/ChatModsIconArchive.swift b/submodules/SettingsUI/Sources/ChatModsIconArchive.swift
+new file mode 100644
+index 00000000..223793af
+--- /dev/null
++++ b/submodules/SettingsUI/Sources/ChatModsIconArchive.swift
+@@ -0,0 +1,222 @@
++import Foundation
++#if canImport(Compression)
++import Compression
++#endif
++#if canImport(Display)
++import Display
++#endif
++
++/// exteraGram's .icons format. Read members in memory, never extract paths from the archive.
++enum ChatModsIconArchive {
++    typealias Icons = ChatModsInterfaceIcons
++    static let maxArchive = 32 * 1024 * 1024
++    static let maxIcon = 10 * 1024 * 1024
++    static let maxMetadata = 256 * 1024
++    static let maxExpanded = 100 * 1024 * 1024
++
++    enum Issue: Error { case invalid, unsupported, empty, size, damaged }
++
++    private struct Metadata: Codable {
++        let schemaVersion: Int?
++        let packId: String
++        let packName: String
++        let author: String?
++        let version: String?
++        let icons: [String: String]
++    }
++
++    struct Preview {
++        let pack: Icons.Pack
++        let skipped: Int
++    }
++
++    static func encode(_ pack: Icons.Pack, catalog: Icons.Catalog?) throws -> Data {
++        var items: [String: Data] = [:]
++        var mapping: [String: String] = [:]
++        for resource in Icons.resources.sorted() {
++            if let png = pack.data(resource, catalog: catalog), Icons.isTemplate(png) {
++                let name = resource + ".png"
++                mapping[resource] = name
++                items[name] = png
++            }
++        }
++        guard !items.isEmpty else { throw Issue.empty }
++        let id = pack.isBuiltin ? UUID().uuidString.lowercased() : pack.id
++        let metadata = Metadata(schemaVersion: 1, packId: id, packName: pack.name, author: pack.author, version: "1.0", icons: mapping)
++        let encoder = JSONEncoder()
++        encoder.outputFormatting = [.sortedKeys]
++        items["metadata.json"] = try encoder.encode(metadata)
++        return try zip(items)
++    }
++
++    static func decode(_ data: Data, convert: (Data, String) -> Data?) throws -> Preview {
++        let archive = try Reader(data)
++        let metadataData = try archive.read("metadata.json", limit: maxMetadata)
++        let meta = try JSONDecoder().decode(Metadata.self, from: metadataData)
++        let name = meta.packName.trimmingCharacters(in: .whitespacesAndNewlines)
++        let author = (meta.author ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
++        guard meta.schemaVersion == nil || meta.schemaVersion == 1, !name.isEmpty, name.count <= 64,
++              author.count <= 64, !name.contains(where: { $0.isNewline }), !author.contains(where: { $0.isNewline }),
++              !meta.packId.isEmpty, meta.packId.utf8.count <= 255, validName(meta.packId),
++              meta.icons.count <= 3000 else { throw Issue.invalid }
++        var images: [String: Data] = [:]
++        var processed: [String: Data] = [:]
++        var readSize = 0
++        for key in meta.icons.keys.sorted() where Icons.resources.contains(key) {
++            guard let path = meta.icons[key], validName(path) else { throw Issue.invalid }
++            if let png = processed[path] {
++                images[key] = png
++                continue
++            }
++            guard archive.contains(path) else { continue }
++            let bytes = try archive.read(path, limit: maxIcon)
++            readSize += bytes.count
++            guard readSize <= maxExpanded else { throw Issue.size }
++            if let png = convert(bytes, (path as NSString).pathExtension.lowercased()), Icons.isTemplate(png) {
++                processed[path] = png
++                images[key] = png
++            }
++        }
++        guard !images.isEmpty else { throw Issue.empty }
++        // Never use an imported ID as a file name or overwrite an installed pack.
++        let pack = Icons.Pack(name: name, author: author, custom: images)
++        return Preview(pack: pack, skipped: meta.icons.count - images.count)
++    }
++
++    private static func validName(_ path: String) -> Bool {
++        guard !path.isEmpty, path.utf8.count <= 512, !path.hasPrefix("/"), !path.contains("\\"),
++              !path.contains(":"), !path.contains("\0") else { return false }
++        return path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
++    }
++
++    private static let table: [UInt32] = (0 ..< 256).map { value in
++        var crc = UInt32(value)
++        for _ in 0 ..< 8 { crc = crc & 1 == 1 ? (crc >> 1) ^ 0xedb88320 : (crc >> 1) }
++        return crc
++    }
++
++    private static func crc32(_ data: Data) -> UInt32 {
++        var crc = UInt32.max
++        for byte in data { crc = table[Int((crc ^ UInt32(byte)) & 255)] ^ (crc >> 8) }
++        return crc ^ UInt32.max
++    }
++
++    // Android writes these packs with compression disabled.
++    static func zip(_ items: [String: Data]) throws -> Data {
++        guard !items.isEmpty, items.count <= 3000 else { throw Issue.size }
++        var output = Data()
++        var directory = Data()
++        func word(_ n: Int) -> Data {
++            return Data([UInt8(truncatingIfNeeded: n), UInt8(truncatingIfNeeded: n >> 8)])
++        }
++        func dword(_ n: Int) -> Data { return word(n) + word(n >> 16) }
++        for name in items.keys.sorted() {
++            guard validName(name), let bytes = items[name], bytes.count <= maxIcon else { throw Issue.invalid }
++            let offset = output.count
++            let key = Data(name.utf8)
++            let fields = [word(20), word(0x0800), word(0), word(0), word(33), dword(Int(crc32(bytes))), dword(bytes.count), dword(bytes.count), word(key.count), word(0)]
++            output += dword(0x04034b50)
++            directory += dword(0x02014b50) + word(20)
++            for field in fields { output += field; directory += field }
++            output += key
++            output += bytes
++            directory += word(0) + word(0) + word(0) + dword(0) + dword(offset)
++            directory += key
++            guard output.count + directory.count + 22 <= maxArchive else { throw Issue.size }
++        }
++        let offset = output.count
++        output += directory
++        output += dword(0x06054b50) + word(0) + word(0)
++        output += word(items.count) + word(items.count)
++        output += dword(directory.count) + dword(offset) + word(0)
++        return output
++    }
++
++    private struct Reader {
++        private struct Entry {
++            let method: Int
++            let start: Int
++            let packed: Int
++            let size: Int
++            let crc: UInt32
++        }
++        private let data: Data
++        private let entries: [String: Entry]
++
++        init(_ content: Data) throws {
++            guard content.count >= 22, content.count <= maxArchive else { throw Issue.size }
++            let data = Data(content)
++            func word(_ i: Int) -> Int { return Int(data[i]) | (Int(data[i + 1]) << 8) }
++            func dword(_ i: Int) -> Int { return word(i) | (word(i + 2) << 16) }
++            let tail = data.count - 22
++            guard let end = stride(from: tail, through: max(0, tail - 65535), by: -1).first(where: {
++                dword($0) == 0x06054b50 && $0 + 22 + word($0 + 20) == data.count
++            }), dword(end + 4) == 0, word(end + 8) == word(end + 10) else { throw Issue.invalid }
++            let count = word(end + 10)
++            let directory = dword(end + 16)
++            guard (1...3000).contains(count), directory + dword(end + 12) == end else { throw Issue.invalid }
++            var entries: [String: Entry] = [:]
++            var cursor = directory
++            var expanded = 0
++            for _ in 0 ..< count {
++                guard cursor + 46 <= end, dword(cursor) == 0x02014b50 else { throw Issue.invalid }
++                let flags = word(cursor + 8)
++                let method = word(cursor + 10)
++                let packed = dword(cursor + 20)
++                let size = dword(cursor + 24)
++                let nameStart = cursor + 46
++                let nameLength = word(cursor + 28)
++                let next = nameStart + nameLength + word(cursor + 30) + word(cursor + 32)
++                let local = dword(cursor + 42)
++                guard next <= end, nameLength > 0, nameLength <= 512, flags & 0x2041 == 0,
++                      method == 0 || method == 8, size <= maxIcon, size <= max(1, packed) * 250,
++                      local + 30 <= directory, dword(local) == 0x04034b50,
++                      word(local + 6) == flags, word(local + 8) == method, word(local + 26) == nameLength,
++                      let name = String(data: data.subdata(in: nameStart ..< (nameStart + nameLength)), encoding: .utf8) else { throw Issue.invalid }
++                let start = local + 30 + nameLength + word(local + 28)
++                guard start + packed <= directory,
++                      data[(local + 30) ..< (local + 30 + nameLength)].elementsEqual(data[nameStart ..< (nameStart + nameLength)]) else { throw Issue.invalid }
++                expanded += size
++                guard expanded <= maxExpanded else { throw Issue.size }
++                if !name.hasSuffix("/") {
++                    guard validName(name), entries[name] == nil else { throw Issue.invalid }
++                    entries[name] = Entry(method: method, start: start, packed: packed, size: size, crc: UInt32(dword(cursor + 16)))
++                }
++                cursor = next
++            }
++            guard cursor == end else { throw Issue.invalid }
++            self.data = data
++            self.entries = entries
++        }
++
++        func contains(_ key: String) -> Bool { return self.entries[key] != nil }
++
++        func read(_ key: String, limit: Int) throws -> Data {
++            guard let entry = self.entries[key], entry.size > 0, entry.size <= limit else { throw Issue.invalid }
++            let bytes = self.data.subdata(in: entry.start ..< (entry.start + entry.packed))
++            let result: Data
++            if entry.method == 0 {
++                guard entry.size == bytes.count else { throw Issue.invalid }
++                result = bytes
++            } else {
++                #if canImport(Compression)
++                let capacity = entry.size + 1
++                var output = Data(count: capacity)
++                let count = output.withUnsafeMutableBytes { destination in
++                    bytes.withUnsafeBytes { source -> Int in
++                        guard let dst = destination.bindMemory(to: UInt8.self).baseAddress, let src = source.bindMemory(to: UInt8.self).baseAddress else { return 0 }
++                        return compression_decode_buffer(dst, capacity, src, source.count, nil, COMPRESSION_ZLIB)
++                    }
++                }
++                guard count == entry.size else { throw Issue.damaged }
++                output.removeLast()
++                result = output
++                #else
++                throw Issue.unsupported
++                #endif
++            }
++            guard crc32(result) == entry.crc else { throw Issue.damaged }
++            return result
++        }
++    }
++}
+diff --git a/submodules/SettingsUI/Sources/ChatModsIconEditor.swift b/submodules/SettingsUI/Sources/ChatModsIconEditor.swift
+new file mode 100644
+index 00000000..a11d8610
+--- /dev/null
++++ b/submodules/SettingsUI/Sources/ChatModsIconEditor.swift
+@@ -0,0 +1,387 @@
++import Foundation
++import UIKit
++import ImageIO
++import UniformTypeIdentifiers
++import Display
++import Svg
++
++private typealias IconSet = ChatModsInterfaceIcons
++
++enum ChatModsIconFile {
++    static func read(_ url: URL, maxBytes: Int) -> Data? {
++        guard url.isFileURL else { return nil }
++        let scoped = url.startAccessingSecurityScopedResource()
++        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
++        var error: NSError?
++        var data: Data?
++        NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: url, options: [], error: &error) { file in
++            guard let info = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
++                  info.isRegularFile == true, let count = info.fileSize, count > 0, count <= maxBytes,
++                  let handle = try? FileHandle(forReadingFrom: file) else { return }
++            defer { try? handle.close() }
++            if let bytes = try? handle.read(upToCount: maxBytes + 1), bytes.count == count {
++                data = bytes
++            }
++        }
++        return error == nil ? data : nil
++    }
++
++    static func template(_ data: Data, extension ext: String) -> Data? {
++        return autoreleasepool {
++            guard !data.isEmpty, data.count <= ChatModsIconArchive.maxIcon else { return nil }
++            let side: CGFloat = 84
++            let size = CGSize(width: side, height: side)
++            let image: UIImage
++            if ext == "svg" {
++                guard data.count <= 512 * 1024, let xml = String(data: data, encoding: .utf8) else { return nil }
++                let normalized = xml.lowercased()
++                guard normalized.contains("<svg"), !["<!entity", "<!doctype", "<script", "<image", "href=", "url("].contains(where: { normalized.contains($0) }),
++                      let rendered = drawSvgImage(data: data, size: size, backgroundColor: nil, foregroundColor: .white, scale: 1.0, opaque: false) else { return nil }
++                image = rendered
++            } else {
++                guard ["png", "jpg", "jpeg", "webp", "heic", "heif"].contains(ext),
++                      let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
++                      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
++                      let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int,
++                      (1...8192).contains(width), (1...8192).contains(height), width * height <= 32000000 else { return nil }
++                let options: [CFString: Any] = [
++                    kCGImageSourceCreateThumbnailFromImageAlways: true,
++                    kCGImageSourceCreateThumbnailWithTransform: true,
++                    kCGImageSourceThumbnailMaxPixelSize: 168
++                ]
++                guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
++                image = UIImage(cgImage: thumbnail)
++            }
++            guard image.size.width > 0, image.size.height > 0 else { return nil }
++            let ratio = side / max(image.size.width, image.size.height)
++            let width = image.size.width * ratio
++            let height = image.size.height * ratio
++            let format = UIGraphicsImageRendererFormat()
++            format.scale = 1.0
++            format.opaque = false
++            format.preferredRange = .standard
++            let rect = CGRect(origin: .zero, size: size)
++            let rendered = UIGraphicsImageRenderer(size: size, format: format).image { context in
++                image.draw(in: CGRect(x: (side - width) / 2, y: (side - height) / 2, width: width, height: height))
++                context.cgContext.setFillColor(UIColor.white.cgColor)
++                context.cgContext.setBlendMode(.sourceIn)
++                context.cgContext.fill(rect)
++            }
++            // Opaque photos would tint as a solid square. Only accept usable masks.
++            guard let cg = rendered.cgImage else { return nil }
++            var pixels = [UInt8](repeating: 0, count: 84 * 84 * 4)
++            let valid = pixels.withUnsafeMutableBytes { raw -> Bool in
++                guard let bitmap = CGContext(data: raw.baseAddress, width: 84, height: 84, bitsPerComponent: 8, bytesPerRow: 84 * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
++                bitmap.draw(cg, in: rect)
++                return true
++            }
++            let alpha = stride(from: 3, to: pixels.count, by: 4)
++            guard valid, alpha.contains(where: { pixels[$0] > 32 }), alpha.contains(where: { pixels[$0] < 224 }) else { return nil }
++            return rendered.pngData()
++        }
++    }
++}
++
++final class ChatModsIconEditor: UITableViewController, UISearchResultsUpdating, UISearchBarDelegate {
++    private var draft: ChatModsInterfaceIcons.Pack
++    private let original: ChatModsInterfaceIcons.Pack
++    private let onSave: () -> Void
++    private let search = UISearchController(searchResultsController: nil)
++    private var groups: [(String, [ChatModsInterfaceIcons.Target])] = []
++
++    init(pack: ChatModsInterfaceIcons.Pack, onSave: @escaping () -> Void) {
++        self.original = pack
++        self.draft = pack
++        self.onSave = onSave
++        super.init(style: .insetGrouped)
++    }
++
++    required init?(coder: NSCoder) { fatalError() }
++
++    override func viewDidLoad() {
++        super.viewDidLoad()
++        self.title = self.draft.name
++        self.navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(self.cancel))
++        self.navigationItem.rightBarButtonItems = [
++            UIBarButtonItem(barButtonSystemItem: .save, target: self, action: #selector(self.save)),
++            UIBarButtonItem(image: UIImage(systemName: "pencil"), style: .plain, target: self, action: #selector(self.rename))
++        ]
++        self.navigationItem.rightBarButtonItems?.last?.accessibilityLabel = "Название и автор"
++        self.search.obscuresBackgroundDuringPresentation = false
++        self.search.searchResultsUpdater = self
++        self.search.searchBar.placeholder = "Название или код иконки"
++        self.search.searchBar.scopeButtonTitles = ["Все", "Заменены", "Исходные"]
++        self.search.searchBar.delegate = self
++        self.navigationItem.searchController = self.search
++        self.navigationItem.hidesSearchBarWhenScrolling = false
++        self.definesPresentationContext = true
++        self.tableView.register(UITableViewCell.self, forCellReuseIdentifier: "icon")
++        self.tableView.keyboardDismissMode = .onDrag
++        self.refresh()
++    }
++
++    private func refresh() {
++        self.title = self.draft.name
++        self.navigationController?.isModalInPresentation = self.draft != self.original
++        let query = (self.search.searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
++        let scope = self.search.searchBar.selectedScopeButtonIndex
++        self.groups = IconSet.Area.allCases.compactMap { area in
++            let rows = IconSet.targets.filter { target in
++                guard target.area == area else { return false }
++                let modified = self.draft.isModified(target.resource)
++                if (scope == 1 && !modified) || (scope == 2 && modified) { return false }
++                return query.isEmpty || [target.title, target.resource, target.key, area.rawValue].contains(where: { $0.localizedCaseInsensitiveContains(query) })
++            }
++            return rows.isEmpty ? nil : (area.rawValue, rows)
++        }
++        self.tableView.backgroundView = self.groups.isEmpty ? emptyIconLabel("Значков по этому фильтру нет") : nil
++        self.tableView.reloadData()
++    }
++
++    func updateSearchResults(for searchController: UISearchController) { self.refresh() }
++    func searchBar(_ searchBar: UISearchBar, selectedScopeButtonIndexDidChange selectedScope: Int) { self.refresh() }
++
++    @objc private func cancel() {
++        if self.draft == self.original {
++            self.navigationController?.dismiss(animated: true)
++            return
++        }
++        let alert = UIAlertController(title: "Закрыть без сохранения?", message: "Правки этого набора будут потеряны.", preferredStyle: .alert)
++        alert.addAction(UIAlertAction(title: "Продолжить", style: .cancel))
++        alert.addAction(UIAlertAction(title: "Закрыть", style: .destructive) { [weak self] _ in self?.navigationController?.dismiss(animated: true) })
++        self.present(alert, animated: true)
++    }
++
++    @objc private func save() {
++        do {
++            try IconSet.save(self.draft)
++            IconSet.select(self.draft)
++            self.onSave()
++            self.navigationController?.dismiss(animated: true)
++        } catch {
++            self.iconError("Не удалось сохранить набор. Проверьте название и свободное место.")
++        }
++    }
++
++    @objc private func rename() {
++        let alert = UIAlertController(title: "О наборе", message: "До 64 символов в каждом поле. Автор попадёт в экспортируемый файл.", preferredStyle: .alert)
++        alert.addTextField { field in field.placeholder = "Название"; field.text = self.draft.name }
++        alert.addTextField { field in field.placeholder = "Автор, необязательно"; field.text = self.draft.author }
++        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
++        alert.addAction(UIAlertAction(title: "Готово", style: .default) { [weak self, weak alert] _ in
++            guard let self, let fields = alert?.textFields, fields.count == 2 else { return }
++            let name = (fields[0].text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
++            let author = (fields[1].text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
++            guard !name.isEmpty, name.count <= 64, author.count <= 64 else {
++                self.iconError("Нужно название. Длина названия и имени автора ограничена 64 символами.")
++                return
++            }
++            self.draft.name = name
++            self.draft.author = author
++            self.refresh()
++        })
++        self.present(alert, animated: true)
++    }
++
++    override func numberOfSections(in tableView: UITableView) -> Int { return self.groups.count }
++    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { return self.groups[section].1.count }
++    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? { return self.groups[section].0 }
++    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
++        return section == 0 ? "Изменено значков — \(self.draft.modifiedCount). Если один ресурс используется в нескольких меню, он изменится во всех. Сохранение применит набор." : nil
++    }
++
++    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
++        let cell = tableView.dequeueReusableCell(withIdentifier: "icon", for: indexPath)
++        let target = self.groups[indexPath.section].1[indexPath.row]
++        var config = cell.defaultContentConfiguration()
++        config.text = target.title
++        config.secondaryText = target.resource
++        config.secondaryTextProperties.color = .secondaryLabel
++        config.secondaryTextProperties.font = .preferredFont(forTextStyle: .caption1)
++        config.image = IconSet.image(self.draft, resource: target.resource) ?? UIImage(systemName: "square.dashed")
++        config.imageProperties.tintColor = self.draft.isModified(target.resource) ? .systemBlue : .label
++        config.imageProperties.reservedLayoutSize = CGSize(width: 30, height: 30)
++        cell.contentConfiguration = config
++        cell.accessoryType = .disclosureIndicator
++        cell.accessibilityValue = self.draft.isModified(target.resource) ? "Заменено" : "По умолчанию"
++        return cell
++    }
++
++    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
++        tableView.deselectRow(at: indexPath, animated: true)
++        let target = self.groups[indexPath.section].1[indexPath.row]
++        let picker = ChatModsGlyphPicker(target: target, draft: self.draft) { [weak self] draft in
++            self?.draft = draft
++            self?.refresh()
++        }
++        self.navigationController?.pushViewController(picker, animated: true)
++    }
++}
++
++private func emptyIconLabel(_ value: String) -> UILabel {
++    let label = UILabel()
++    label.text = value
++    label.numberOfLines = 0
++    label.font = .preferredFont(forTextStyle: .body)
++    label.textColor = .secondaryLabel
++    label.textAlignment = .center
++    return label
++}
++
++private extension UIViewController {
++    func iconError(_ value: String) {
++        let alert = UIAlertController(title: "Наборы иконок", message: value, preferredStyle: .alert)
++        alert.addAction(UIAlertAction(title: "ОК", style: .default))
++        self.present(alert, animated: true)
++    }
++}
++
++
++private final class ChatModsGlyphCell: UICollectionViewCell {
++    let glyph = UIImageView()
++
++    override init(frame: CGRect) {
++        super.init(frame: frame)
++        self.contentView.layer.cornerRadius = 14
++        self.contentView.layer.cornerCurve = .continuous
++        self.glyph.contentMode = .center
++        self.glyph.autoresizingMask = [.flexibleWidth, .flexibleHeight]
++        self.glyph.frame = self.contentView.bounds
++        self.contentView.addSubview(self.glyph)
++        self.isAccessibilityElement = true
++    }
++
++    required init?(coder: NSCoder) { fatalError() }
++}
++
++private final class ChatModsGlyphPicker: UICollectionViewController, UISearchResultsUpdating, UISearchBarDelegate, UIDocumentPickerDelegate {
++    private let target: IconSet.Target
++    private var draft: IconSet.Pack
++    private let changed: (IconSet.Pack) -> Void
++    private let search = UISearchController(searchResultsController: nil)
++    private let layout = UICollectionViewFlowLayout()
++    private var names: [String] = []
++    private var currentWidth: CGFloat = 0
++
++    init(target: IconSet.Target, draft: IconSet.Pack, changed: @escaping (IconSet.Pack) -> Void) {
++        self.target = target
++        self.draft = draft
++        self.changed = changed
++        super.init(collectionViewLayout: self.layout)
++    }
++
++    required init?(coder: NSCoder) { fatalError() }
++
++    override func viewDidLoad() {
++        super.viewDidLoad()
++        self.title = self.target.title
++        self.navigationItem.rightBarButtonItems = [
++            UIBarButtonItem(image: UIImage(systemName: "folder"), style: .plain, target: self, action: #selector(self.importIcon)),
++            UIBarButtonItem(image: UIImage(systemName: "arrow.counterclockwise"), style: .plain, target: self, action: #selector(self.reset))
++        ]
++        self.navigationItem.rightBarButtonItems?.first?.accessibilityLabel = "Выбрать файл"
++        self.navigationItem.rightBarButtonItems?.last?.accessibilityLabel = "Сбросить значок"
++        self.navigationItem.rightBarButtonItems?.last?.isEnabled = self.draft.isModified(self.target.resource)
++        self.collectionView.backgroundColor = .systemGroupedBackground
++        self.collectionView.register(ChatModsGlyphCell.self, forCellWithReuseIdentifier: "glyph")
++        self.collectionView.keyboardDismissMode = .onDrag
++        self.layout.minimumInteritemSpacing = 8.0
++        self.layout.minimumLineSpacing = 8.0
++        self.layout.sectionInset = UIEdgeInsets(top: 12, left: 16, bottom: 24, right: 16)
++        self.search.obscuresBackgroundDuringPresentation = false
++        self.search.searchResultsUpdater = self
++        self.search.searchBar.placeholder = "Код значка, например chat"
++        self.search.searchBar.scopeButtonTitles = ["Solar", "Remix"]
++        self.search.searchBar.delegate = self
++        self.search.searchBar.selectedScopeButtonIndex = self.draft.base == "remix" ? 1 : 0
++        self.search.searchBar.showsScopeBar = true
++        self.navigationItem.searchController = self.search
++        self.navigationItem.hidesSearchBarWhenScrolling = false
++        self.definesPresentationContext = true
++        self.refresh()
++    }
++
++    override func viewDidLayoutSubviews() {
++        super.viewDidLayoutSubviews()
++        let width = self.collectionView.bounds.width - self.collectionView.adjustedContentInset.left - self.collectionView.adjustedContentInset.right
++        guard width >= 100, self.currentWidth != width else { return }
++        self.currentWidth = width
++        let columns = max(1, floor((width - 24.0) / 62.0))
++        let side = floor((width - 32.0 - (columns - 1.0) * 8.0) / columns)
++        self.layout.itemSize = CGSize(width: side, height: side)
++    }
++
++    private func refresh() {
++        let family = self.search.searchBar.selectedScopeButtonIndex == 1 ? "remix" : "solar"
++        let query = self.search.searchBar.text ?? ""
++        self.names = IconSet.catalog?.names(family: family, query: query) ?? []
++        if query.isEmpty, let first = IconSet.catalog?.aliases[family]?[self.target.resource], let index = self.names.firstIndex(of: first) {
++            self.names.remove(at: index)
++            self.names.insert(first, at: 0)
++        }
++        self.collectionView.backgroundView = self.names.isEmpty ? emptyIconLabel("Ничего не найдено") : nil
++        self.collectionView.reloadData()
++        self.collectionView.setContentOffset(CGPoint(x: 0, y: -self.collectionView.adjustedContentInset.top), animated: false)
++    }
++
++    func updateSearchResults(for searchController: UISearchController) { self.refresh() }
++    func searchBar(_ searchBar: UISearchBar, selectedScopeButtonIndexDidChange selectedScope: Int) { self.refresh() }
++
++    private func finish() {
++        self.changed(self.draft)
++        self.navigationController?.popViewController(animated: true)
++    }
++
++    @objc private func reset() {
++        self.draft.replace(self.target.resource, with: nil)
++        self.finish()
++    }
++
++    @objc private func importIcon() {
++        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.image, .svg], asCopy: false)
++        picker.delegate = self
++        self.present(picker, animated: true)
++    }
++
++    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
++        guard let url = urls.first else { return }
++        self.navigationItem.rightBarButtonItems?.first?.isEnabled = false
++        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
++            let png = ChatModsIconFile.read(url, maxBytes: ChatModsIconArchive.maxIcon).flatMap {
++                ChatModsIconFile.template($0, extension: url.pathExtension.lowercased())
++            }
++            DispatchQueue.main.async { [weak self] in
++                guard let self, self.navigationController?.topViewController === self else { return }
++                self.navigationItem.rightBarButtonItems?.first?.isEnabled = true
++                guard let png else {
++                    self.iconError("Выберите значок на прозрачном фоне. Подойдут PNG, WebP или простой SVG без внешних изображений.")
++                    return
++                }
++                self.draft.replace(self.target.resource, png: png)
++                self.finish()
++            }
++        }
++    }
++
++    override func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { return self.names.count }
++    override func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
++        let rawCell = collectionView.dequeueReusableCell(withReuseIdentifier: "glyph", for: indexPath)
++        guard let cell = rawCell as? ChatModsGlyphCell else { return rawCell }
++        let name = self.names[indexPath.item]
++        let current = self.draft.replacements[self.target.resource] ?? IconSet.catalog?.aliases[self.draft.base]?[self.target.resource]
++        let selected = self.draft.custom[self.target.resource] == nil && current == name
++        cell.glyph.image = IconSet.catalog?.masks[name].flatMap { UIImage(data: $0, scale: 3.0)?.withRenderingMode(.alwaysTemplate) }
++        cell.contentView.backgroundColor = selected ? .systemBlue : .secondarySystemGroupedBackground
++        cell.glyph.tintColor = selected ? .white : .label
++        cell.accessibilityLabel = name.replacingOccurrences(of: "_", with: " ")
++        cell.accessibilityTraits = selected ? [.button, .selected] : .button
++        return cell
++    }
++
++    override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
++        let name = self.names[indexPath.item]
++        let base = IconSet.catalog?.aliases[self.draft.base]?[self.target.resource]
++        self.draft.replace(self.target.resource, with: name == base ? nil : name)
++        self.finish()
++    }
++}
 diff --git a/submodules/SettingsUI/Sources/ChatModsRadiusItem.swift b/submodules/SettingsUI/Sources/ChatModsRadiusItem.swift
 new file mode 100644
 index 00000000..194e05e1
@@ -3842,10 +4818,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..a0131a41
+index 00000000..958b0212
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2577 @@
+@@ -0,0 +1,2720 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -4008,7 +4984,7 @@ index 00000000..a0131a41
 +    let highlighted = number("iconStyle", 0)
 +    let canStyle = !name.contains("circle") && !name.hasSuffix(".fill")
 +    let alternate = canStyle && highlighted != 0 ? UIImage(systemName: name + ".fill") : nil
-+    let v = UIImageView(image: alternate ?? UIImage(systemName: name))
++    let v = UIImageView(image: ChatModsInterfaceIcons.image(.menu, key: name, side: 22) ?? alternate ?? UIImage(systemName: name))
 +    v.contentMode = .scaleAspectFit
 +    v.tintColor = canStyle && highlighted == 2 ? modsBlue : color
 +    v.widthAnchor.constraint(equalToConstant: 22).isActive = true
@@ -4155,6 +5131,7 @@ index 00000000..a0131a41
 +    private let chrome = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
 +    private let back = UIButton(type: .system)
 +    private let searchField = UISearchTextField()
++    private var readingIcons = false
 +    private var searchTarget: String?
 +    private let heading = UILabel()
 +    private var expanded = Set<String>()
@@ -4185,7 +5162,7 @@ index 00000000..a0131a41
 +
 +    override func viewWillAppear(_ animated: Bool) {
 +        super.viewWillAppear(animated)
-+        if (page == .home || page == .appearance || page == .chats || page == .pills) && self.isNodeLoaded { rebuild() }
++        if (page == .home || page == .appearance || page == .chats || page == .pills || page == .icons) && self.isNodeLoaded { rebuild() }
 +    }
 +
 +    override func loadDisplayNode() {
@@ -4213,7 +5190,6 @@ index 00000000..a0131a41
 +        root.addSubview(back)
 +        back.backgroundColor = .secondarySystemGroupedBackground
 +        back.layer.cornerRadius = 22
-+        back.setImage(UIImage(systemName: page == .home ? "xmark" : "arrow.left"), for: .normal)
 +        back.tintColor = .label
 +        back.accessibilityLabel = presentation.strings.Common_Back
 +        back.addAction(UIAction { [weak self] _ in self?.dismiss() }, for: .touchUpInside)
@@ -4529,6 +5505,8 @@ index 00000000..a0131a41
 +    }
 +
 +    private func rebuild() {
++        let backName = page == .home ? "xmark" : "arrow.left"
++        back.setImage(ChatModsInterfaceIcons.image(.menu, key: backName, side: 20) ?? UIImage(systemName: backName), for: .normal)
 +        for view in content.arrangedSubviews { view.removeFromSuperview() }
 +        switch page {
 +        case .home: home()
@@ -4685,6 +5663,9 @@ index 00000000..a0131a41
 +                NotificationCenter.default.post(name: ChatModsAppearanceOption.chatListDidChange, object: nil)
 +                NotificationCenter.default.post(name: ChatModsAppearanceOption.navigationDidChange, object: nil)
 +                NotificationCenter.default.post(name: ChatModsFolderBadgeMode.didChange, object: nil)
++                if selection.contains(.appearance) {
++                    NotificationCenter.default.post(name: ChatModsInterfaceIcons.didChange, object: nil)
++                }
 +                NotificationCenter.default.post(name: Notification.Name("ChatMods.feed.changed"), object: nil)
 +                self.endBackupImport()
 +                self.choose("Готово. Для применения всех изменений перезапустите приложение.", [])
@@ -5185,7 +6166,7 @@ index 00000000..a0131a41
 +            "Ayu",
 +            "Темы, акценты и обои"
 +        ]),
-+        (.icons, []),
++        (.icons, ["Наборы интерфейса", "Solar", "Remix", "Создать набор", "Редактировать набор", "Импортировать .icons", "Нижняя панель"]),
 +        (.player, ["Цвета из обложки", "Ритмический фон", "Частицы", "Скорость для всех треков", "Тексты песен", "Искать текст в сети", "LRCLIB", "LrcMux", "Прокручивать за музыкой"]),
 +        (.launcher, []),
 +        (.incoming, []),
@@ -5507,7 +6488,141 @@ index 00000000..a0131a41
 +        return line
 +    }
 +
++    private func iconPackPreview(_ pack: ChatModsInterfaceIcons.Pack, selected: Bool) -> UIView {
++        let line = stack(.horizontal, 7)
++        inset(line, 0, 14)
++        line.addArrangedSubview(row(pack.name, icon: selected ? "checkmark.circle.fill" : "circle", note: pack.author))
++        for name in ["tabs_chats_24", "tabs_calls_24", "tabs_contacts_24", "msg_settings"] {
++            let item = UIImageView(image: ChatModsInterfaceIcons.image(pack, resource: name, side: 21) ?? UIImage(systemName: "square.dashed"))
++            item.contentMode = .scaleAspectFit
++            item.tintColor = selected ? modsBlue : .secondaryLabel
++            item.widthAnchor.constraint(equalToConstant: 21).isActive = true
++            line.addArrangedSubview(item)
++        }
++        let button = UIButton(type: .custom)
++        button.accessibilityLabel = [pack.name, pack.author].filter { !$0.isEmpty }.joined(separator: ", ")
++        if selected { button.accessibilityTraits.insert(.selected) }
++        line.isUserInteractionEnabled = false
++        fit(line, to: button)
++        button.addAction(UIAction { [weak self] _ in
++            ChatModsInterfaceIcons.select(pack)
++            self?.rebuild()
++        }, for: .touchUpInside)
++        return button
++    }
++
++    private func editIcons(_ pack: ChatModsInterfaceIcons.Pack) {
++        guard let presenter = widgetPresenter else { return }
++        let editor = ChatModsIconEditor(pack: pack, onSave: { [weak self] in self?.rebuild() })
++        let navigation = UINavigationController(rootViewController: editor)
++        navigation.overrideUserInterfaceStyle = self.view.overrideUserInterfaceStyle
++        navigation.modalPresentationStyle = .pageSheet
++        presenter.present(navigation, animated: true)
++    }
++
++    private func exportIcons(_ pack: ChatModsInterfaceIcons.Pack) {
++        let anchor = self.heading
++        guard let presenter = widgetPresenter else { return }
++        do {
++            let data = try ChatModsIconArchive.encode(pack, catalog: ChatModsInterfaceIcons.catalog)
++            let url = FileManager.default.temporaryDirectory.appendingPathComponent("exteraGram-" + UUID().uuidString + ".icons")
++            try data.write(to: url, options: .atomic)
++            let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
++            share.popoverPresentationController?.sourceView = anchor
++            share.popoverPresentationController?.sourceRect = anchor.bounds
++            share.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: url) }
++            presenter.present(share, animated: true)
++        } catch {
++            choose("Не удалось экспортировать набор. Сначала добавьте хотя бы один значок.", [])
++        }
++    }
++
++    private func previewIconPack(_ url: URL) {
++        guard url.isFileURL, url.pathExtension.lowercased() == "icons" else {
++            choose("Выберите архив exteraGram с расширением .icons.", [])
++            return
++        }
++        guard !self.readingIcons else { return }
++        self.readingIcons = true
++        self.rebuild()
++        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
++            let preview = ChatModsIconFile.read(url, maxBytes: ChatModsIconArchive.maxArchive).flatMap { bytes in
++                try? ChatModsIconArchive.decode(bytes, convert: { data, ext in
++                    return ChatModsIconFile.template(data, extension: ext)
++                })
++            }
++            DispatchQueue.main.async { [weak self] in
++                guard let self else { return }
++                self.readingIcons = false
++                self.rebuild()
++                guard self.view.window != nil else { return }
++                guard let preview else {
++                    self.choose("Не удалось импортировать .icons. Проверьте размер архива до 32 МБ, metadata.json и наличие подходящих значков.", [])
++                    return
++                }
++                let description = [
++                    preview.pack.name,
++                    preview.pack.author.isEmpty ? nil : "Автор — " + preview.pack.author,
++                    "Поддерживается значков — \(preview.pack.modifiedCount)",
++                    preview.skipped == 0 ? nil : "Пропущено — \(preview.skipped)",
++                    "Проверьте значки в редакторе и нажмите «Сохранить», чтобы применить новый набор."
++                ].compactMap { $0 }.joined(separator: "\n")
++                self.choose(description, [TextAlertAction(type: .defaultAction, title: "Открыть в редакторе", action: { [weak self] in
++                    self?.editIcons(preview.pack)
++                })])
++            }
++        }
++    }
++
 +    private func iconPacks() {
++        let active = ChatModsInterfaceIcons.current
++        var rows: [UIView] = [
++            row("Telegram", icon: active == nil ? "checkmark.circle.fill" : "circle", note: "Системные варианты меню и вкладок") { screen in
++                ChatModsInterfaceIcons.select(nil)
++                screen.rebuild()
++            }
++        ]
++        for pack in ChatModsInterfaceIcons.packs {
++            rows.append(iconPackPreview(pack, selected: active?.id == pack.id))
++        }
++        section("Наборы интерфейса", rows, "Выберите набор для меню exteraGram, вкладок и действий над сообщениями. Аватары аккаунтов сохраняются.")
++        var actions: [UIView] = [
++            row("Создать набор", icon: "plus.circle.fill", note: "Копия выбранного набора или чистый набор") { screen in
++                screen.editIcons(active?.copy(name: "Мой набор") ?? ChatModsInterfaceIcons.Pack(name: "Мой набор"))
++            },
++            row(self.readingIcons ? "Чтение файла…" : "Импортировать .icons", icon: "tray.and.arrow.down", note: "Архив exteraGram до 32 МБ") { screen in
++                guard !screen.readingIcons, let presenter = screen.widgetPresenter else { return }
++                let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: false)
++                picker.delegate = screen
++                presenter.present(picker, animated: true)
++            }
++        ]
++        if let active {
++            actions.append(row(active.isBuiltin ? "Изменить копию" : "Редактировать набор", icon: "square.and.pencil", note: active.name) { screen in
++                screen.editIcons(active.isBuiltin ? active.copy(name: active.name + " · Мой") : active)
++            })
++            actions.append(row("Поделиться набором", icon: "square.and.arrow.up", note: "Файл .icons с названием, автором и поддерживаемыми значками") { screen in
++                screen.exportIcons(active)
++            })
++            if !active.isBuiltin {
++                actions.append(row("Удалить набор", icon: "trash", note: active.name) { screen in
++                    screen.choose("Удалить набор «\(active.name)» с этого устройства?", [TextAlertAction(type: .destructiveAction, title: "Удалить", action: { [weak screen] in
++                        do {
++                            try ChatModsInterfaceIcons.remove(active)
++                            screen?.rebuild()
++                        } catch {
++                            screen?.choose("Не удалось удалить набор.", [])
++                        }
++                    })])
++                })
++            }
++        }
++        section("Управление", actions, "Встроенные наборы сохраняются. Собственные файлы значков хранятся на устройстве. Иконка на экране «Домой» настраивается отдельно.")
++        guard active == nil else { return }
++        self.systemIconPacks()
++    }
++
++    private func systemIconPacks() {
 +        let menuPreview = stack(.horizontal, 12)
 +        menuPreview.distribution = .equalSpacing
 +        inset(menuPreview, 16)
@@ -5586,7 +6701,7 @@ index 00000000..a0131a41
 +        section("", [
 +            link(.navigation, "rectangle.portrait.and.arrow.right", "Настройки нижней панели"),
 +            launcherRow(),
-+            link(.icons, "square.grid.2x2", "Меню exteraGram и нижняя панель"),
++            link(.icons, "square.grid.2x2", "Solar, Remix, редактор и импорт .icons"),
 +            link(.player, "music.note", "Обложка, фон, скорость и тексты песен"),
 +            link(.pills, "magnifyingglass", "Интерактивные виджеты в поле поиска")
 +        ])
@@ -6221,6 +7336,10 @@ index 00000000..a0131a41
 +    }
 +
 +    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
++        if page == .icons {
++            if let url = urls.first { self.previewIconPack(url) }
++            return
++        }
 +        let isBackup = page == .backup
 +        let limit = isBackup ? ChatModsSettingsArchive.maxBytes : ChatModsPills.fileLimit
 +        if isBackup && urls.first?.pathExtension.lowercased() != "json" {
@@ -12115,7 +13234,7 @@ index 06ae9389..dd9e0e15 100644
          XCTAssertEqual(self.rows(f, in: .support), [.askQuestion, .faq, .features])
      }
 diff --git a/submodules/TelegramUI/Components/TabBarComponent/Sources/TabBarComponent.swift b/submodules/TelegramUI/Components/TabBarComponent/Sources/TabBarComponent.swift
-index 82ac96d6..f43a7747 100644
+index 82ac96d6..a93942e3 100644
 --- a/submodules/TelegramUI/Components/TabBarComponent/Sources/TabBarComponent.swift
 +++ b/submodules/TelegramUI/Components/TabBarComponent/Sources/TabBarComponent.swift
 @@ -498,6 +498,7 @@ public final class TabBarComponent: Component {
@@ -12191,7 +13310,7 @@ index 82ac96d6..f43a7747 100644
  
              var size = tabsSize
  
-@@ -1251,6 +1258,30 @@ private final class ItemComponent: Component {
+@@ -1251,6 +1258,36 @@ private final class ItemComponent: Component {
              super.init(frame: frame)
  
              self.addSubview(self.contextContainerView)
@@ -12202,8 +13321,14 @@ index 82ac96d6..f43a7747 100644
 +            self.state?.updated(transition: .immediate, isLocal: true)
 +        }
 +
-+        private func modsTabImage(_ name: String?) -> UIImage? {
++        private func modsTabImage(_ name: String?, selected: Bool) -> UIImage? {
 +            guard let name else { return nil }
++            if selected, let image = ChatModsInterfaceIcons.image(.tab, key: name + ".active", side: 26.0) {
++                return image
++            }
++            if let image = ChatModsInterfaceIcons.image(.tab, key: name, side: 26.0) {
++                return image
++            }
 +            let style = UserDefaults.standard.integer(forKey: "ChatMods.tabIcons")
 +            guard (1...3).contains(style) else { return nil }
 +            let base: String
@@ -12222,17 +13347,17 @@ index 82ac96d6..f43a7747 100644
          }
  
          required init?(coder: NSCoder) {
-@@ -1368,7 +1399,8 @@ private final class ItemComponent: Component {
+@@ -1368,7 +1405,8 @@ private final class ItemComponent: Component {
                  title = tabBarItem.title ?? " "
                  badgeValue = tabBarItem.badgeValue
  
 -                if let animationName = tabBarItem.animationName {
-+                let customImage = self.modsTabImage(tabBarItem.animationName)
++                let customImage = self.modsTabImage(tabBarItem.animationName, selected: component.isSelected)
 +                if let animationName = tabBarItem.animationName, customImage == nil {
                      if let imageIcon = self.imageIcon {
                          self.imageIcon = nil
                          imageIcon.view?.removeFromSuperview()
-@@ -1429,7 +1461,7 @@ private final class ItemComponent: Component {
+@@ -1429,7 +1467,7 @@ private final class ItemComponent: Component {
                          self.imageIcon = imageIcon
                      }
  
@@ -15026,10 +16151,10 @@ index 8ca5944c..fb9a9f39 100644
                  if case let .customChatContents(customChatContents) = strongSelf.subject, let messageLimit = customChatContents.messageLimit {
                      hasReachedLimits = transition.historyView.originalView.entries.count >= messageLimit
 diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
-index 43adb0dd..67e913d5 100644
+index 43adb0dd..d09f5b0a 100644
 --- a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
 +++ b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
-@@ -419,7 +419,7 @@ private func ephemeralReplacementContextMenuItems(chatPresentationInterfaceState
+@@ -419,10 +419,10 @@ private func ephemeralReplacementContextMenuItems(chatPresentationInterfaceState
          actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Chat_EphemeralMessage_AnchoredInfo, textFont: .small, icon: { _ in return nil }, action: noAction)))
          actions.append(.separator)
          
@@ -15037,7 +16162,38 @@ index 43adb0dd..67e913d5 100644
 +        let hasCopyableContent = !message.text.isEmpty || richMessageInstantPage != nil || diceEmoji != nil || (resourceAvailable && imageResource != nil && UserDefaults.standard.object(forKey: "ChatMods.menu.copy") as? Bool != false)
          if hasCopyableContent && !isCopyProtected && !isExpired && !isPoll {
              actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopy, icon: { theme in
-                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor)
+-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor)
++                return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Copy") ?? UIImage(bundleImageName: "Chat/Context Menu/Copy")), color: theme.contextMenu.primaryColor)
+             }, action: { _, f in
+                 let copyText = {
+                     if let richMessageInstantPage {
+@@ -464,7 +464,7 @@ private func ephemeralReplacementContextMenuItems(chatPresentationInterfaceState
+             let isForwardingDisabled = (replacementMessage.attributes.first(where: { $0 is EphemeralMessageAttribute }) as? EphemeralMessageAttribute)?.isForwardingDisabled ?? false
+             if !isForwardingDisabled && !isCopyProtected && !replacementMessage.containsSecretMedia && !replacementMessage.media.contains(where: { $0 is TelegramMediaAction || $0 is TelegramMediaExpiredContent }) {
+                 actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuForward, icon: { theme in
+-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.actionSheet.primaryTextColor)
++                    return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Forward") ?? UIImage(bundleImageName: "Chat/Context Menu/Forward")), color: theme.actionSheet.primaryTextColor)
+                 }, action: { _, f in
+                     interfaceInteraction.forwardMessages([replacementMessage])
+                     f(.dismissWithoutContent)
+@@ -472,7 +472,7 @@ private func ephemeralReplacementContextMenuItems(chatPresentationInterfaceState
+             }
+ 
+             actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuReport, icon: { theme in
+-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Report"), color: theme.contextMenu.primaryColor)
++                return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Report") ?? UIImage(bundleImageName: "Chat/Context Menu/Report")), color: theme.contextMenu.primaryColor)
+             }, action: { controller, _ in
+                 interfaceInteraction.reportMessages([replacementMessage], controller)
+             })))
+@@ -481,7 +481,7 @@ private func ephemeralReplacementContextMenuItems(chatPresentationInterfaceState
+         let subtitleFont = Font.regular(presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0)
+         let revertSubtitle = NSAttributedString(string: presentationData.strings.Chat_EphemeralMessage_RevertInfo, font: subtitleFont, textColor: presentationData.theme.contextMenu.destructiveColor)
+         actions.append(.action(ContextMenuActionItem(text: presentationData.strings.Chat_EphemeralMessage_Revert, textColor: .destructive, textLayout: .secondLineWithAttributedValue(revertSubtitle), icon: { theme in
+-            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Reload"), color: theme.contextMenu.destructiveColor, flipHorizontally: true)
++            return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Reload") ?? UIImage(bundleImageName: "Chat/Context Menu/Reload")), color: theme.contextMenu.destructiveColor, flipHorizontally: true)
+         }, action: { _, f in
+             f(.default)
+             let _ = context.engine.messages.revertAnchoredEphemeralMessage(messageId: message.id).startStandalone()
 @@ -491,7 +491,86 @@ private func ephemeralReplacementContextMenuItems(chatPresentationInterfaceState
      }
  }
@@ -15126,7 +16282,84 @@ index 43adb0dd..67e913d5 100644
      guard let interfaceInteraction = interfaceInteraction, let controllerInteraction = controllerInteraction else {
          return .single(ContextController.Items(content: .list([])))
      }
-@@ -960,9 +1039,17 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -537,12 +616,12 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+         
+         if adAttribute.sponsorInfo != nil || adAttribute.additionalInfo != nil {
+             actions.append(.action(ContextMenuActionItem(text: presentationData.strings.Chat_ContextMenu_AdSponsorInfo, textColor: .primary, icon: { theme in
+-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Channels"), color: theme.actionSheet.primaryTextColor)
++                return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Channels") ?? UIImage(bundleImageName: "Chat/Context Menu/Channels")), color: theme.actionSheet.primaryTextColor)
+             }, iconSource: nil, action: { [controllerInteraction] c, _ in
+                 var subItems: [ContextMenuItem] = []
+                 
+                 subItems.append(.action(ContextMenuActionItem(text: presentationData.strings.Common_Back, textColor: .primary, icon: { theme in
+-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Back"), color: theme.actionSheet.primaryTextColor)
++                    return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Back") ?? UIImage(bundleImageName: "Chat/Context Menu/Back")), color: theme.actionSheet.primaryTextColor)
+                 }, iconSource: nil, iconPosition: .left, action: { c, _ in
+                     c?.popItems()
+                 })))
+@@ -581,14 +660,14 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+         
+         if adAttribute.canReport {
+             actions.append(.action(ContextMenuActionItem(text: presentationData.strings.Chat_ContextMenu_AboutAd, textColor: .primary, textLayout: .twoLinesMax, textFont: .custom(font: Font.regular(presentationData.listsFontSize.baseDisplaySize - 1.0), height: nil, verticalOffset: nil), badge: nil, icon: { theme in
+-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Info"), color: theme.actionSheet.primaryTextColor)
++                return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Info") ?? UIImage(bundleImageName: "Chat/Context Menu/Info")), color: theme.actionSheet.primaryTextColor)
+             }, iconSource: nil, action: { _, f in
+                 f(.dismissWithoutContent)
+                 controllerInteraction.navigationController()?.pushViewController(AdsInfoScreen(context: context, mode: .channel))
+             })))
+             
+             actions.append(.action(ContextMenuActionItem(text: presentationData.strings.Chat_ContextMenu_ReportAd, textColor: .primary, textLayout: .twoLinesMax, textFont: .custom(font: Font.regular(presentationData.listsFontSize.baseDisplaySize - 1.0), height: nil, verticalOffset: nil), badge: nil, icon: { theme in
+-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Restrict"), color: theme.actionSheet.primaryTextColor)
++                return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Restrict") ?? UIImage(bundleImageName: "Chat/Context Menu/Restrict")), color: theme.actionSheet.primaryTextColor)
+             }, iconSource: nil, action: { _, f in
+                 f(.default)
+                 
+@@ -619,7 +698,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+             actions.append(.separator)
+                            
+             actions.append(.action(ContextMenuActionItem(text: presentationData.strings.Chat_ContextMenu_RemoveAd, textColor: .primary, textLayout: .twoLinesMax, textFont: .custom(font: Font.regular(presentationData.listsFontSize.baseDisplaySize - 1.0), height: nil, verticalOffset: nil), badge: nil, icon: { theme in
+-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Clear"), color: theme.actionSheet.primaryTextColor)
++                return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Clear") ?? UIImage(bundleImageName: "Chat/Context Menu/Clear")), color: theme.actionSheet.primaryTextColor)
+             }, iconSource: nil, action: { c, _ in
+                 c?.dismiss(completion: {
+                     controllerInteraction.openNoAdsDemo()
+@@ -627,7 +706,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+             })))
+         } else {
+             actions.append(.action(ContextMenuActionItem(text: presentationData.strings.SponsoredMessageMenu_Info, textColor: .primary, textLayout: .twoLinesMax, textFont: .custom(font: Font.regular(presentationData.listsFontSize.baseDisplaySize - 1.0), height: nil, verticalOffset: nil), badge: nil, icon: { theme in
+-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Info"), color: theme.actionSheet.primaryTextColor)
++                return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Info") ?? UIImage(bundleImageName: "Chat/Context Menu/Info")), color: theme.actionSheet.primaryTextColor)
+             }, iconSource: nil, action: { _, f in
+                 f(.dismissWithoutContent)
+                 controllerInteraction.navigationController()?.pushViewController(AdInfoScreen(context: context, forceDark: false))
+@@ -636,7 +715,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+             let premiumConfiguration = PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
+             if !chatPresentationInterfaceState.isPremium && !premiumConfiguration.isPremiumDisabled {
+                 actions.append(.action(ContextMenuActionItem(text: presentationData.strings.SponsoredMessageMenu_Hide, textColor: .primary, textLayout: .twoLinesMax, textFont: .custom(font: Font.regular(presentationData.listsFontSize.baseDisplaySize - 1.0), height: nil, verticalOffset: nil), badge: nil, icon: { theme in
+-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Clear"), color: theme.actionSheet.primaryTextColor)
++                    return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Clear") ?? UIImage(bundleImageName: "Chat/Context Menu/Clear")), color: theme.actionSheet.primaryTextColor)
+                 }, iconSource: nil, action: { c, _ in
+                     c?.dismiss(completion: {
+                         var replaceImpl: ((ViewController) -> Void)?
+@@ -657,7 +736,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+             if chatPresentationInterfaceState.copyProtectionEnabled {
+             } else {
+                 actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopy, icon: { theme in
+-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor)
++                    return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Copy") ?? UIImage(bundleImageName: "Chat/Context Menu/Copy")), color: theme.actionSheet.primaryTextColor)
+                 }, action: { _, f in
+                     var messageEntities: [MessageTextEntity]?
+                     var restrictedText: String?
+@@ -698,7 +777,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+             if let author = message.author, let addressName = author.addressName {
+                 let link = "https://t.me/\(addressName)"
+                 actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopyLink, icon: { theme in
+-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Link"), color: theme.actionSheet.primaryTextColor)
++                    return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Link") ?? UIImage(bundleImageName: "Chat/Context Menu/Link")), color: theme.actionSheet.primaryTextColor)
+                 }, action: { _, f in
+                     UIPasteboard.general.string = link
+                     
+@@ -960,16 +1039,24 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          return (data, updatingMessageMedia, infoSummaryData, appConfig, isMessageRead, messageViewsPrivacyTips, availableReactions, translationSettings, loggingSettings, notificationSoundList, accountPeer)
      }
      
@@ -15146,16 +16379,89 @@ index 43adb0dd..67e913d5 100644
          let isPremium = accountPeer?.isPremium ?? false
  
          var actions: [ContextMenuItem] = []
-@@ -1193,7 +1280,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+ 
+         if isSharedMediaPolls && messages.count == 1 {
+             actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.SharedMedia_ViewInChat, icon: { theme in
+-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/GoToMessage"), color: theme.actionSheet.primaryTextColor)
++                return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "GoToMessage") ?? UIImage(bundleImageName: "Chat/Context Menu/GoToMessage")), color: theme.actionSheet.primaryTextColor)
+             }, action: { c, _ in
+                 c?.dismiss(completion: {
+                     guard let navigationController = controllerInteraction.navigationController() else {
+@@ -1009,7 +1096,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+             }
+             if !isPremiumSticker || chatPresentationInterfaceState.isPremium {
+                 actions.append(.action(ContextMenuActionItem(text: starStatus ? chatPresentationInterfaceState.strings.Stickers_RemoveFromFavorites : chatPresentationInterfaceState.strings.Stickers_AddToFavorites, icon: { theme in
+-                    return generateTintedImage(image: starStatus ? UIImage(bundleImageName: "Chat/Context Menu/Unfave") : UIImage(bundleImageName: "Chat/Context Menu/Fave"), color: theme.actionSheet.primaryTextColor)
++                    return generateTintedImage(image: starStatus ? (ChatModsInterfaceIcons.image(.message, key: "Unfave") ?? UIImage(bundleImageName: "Chat/Context Menu/Unfave")) : (ChatModsInterfaceIcons.image(.message, key: "Fave") ?? UIImage(bundleImageName: "Chat/Context Menu/Fave")), color: theme.actionSheet.primaryTextColor)
+                 }, action: { _, f in
+                     interfaceInteraction.toggleMessageStickerStarred(messages[0].id)
+                     f(.default)
+@@ -1040,7 +1127,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+                             }
+                             
+                             actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Call_ShareStats, icon: { theme in
+-                                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.actionSheet.primaryTextColor)
++                                return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Forward") ?? UIImage(bundleImageName: "Chat/Context Menu/Forward")), color: theme.actionSheet.primaryTextColor)
+                             }, action: { _, f in
+                                 f(.dismissWithoutContent)
+                                 
+@@ -1116,7 +1203,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+                     if !isAlreadyAdded {
+                         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                         actions.append(.action(ContextMenuActionItem(text: presentationData.strings.Chat_SaveForNotifications, icon: { theme in
+-                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/DownloadTone"), color: theme.actionSheet.primaryTextColor)
++                            return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "DownloadTone") ?? UIImage(bundleImageName: "Chat/Context Menu/DownloadTone")), color: theme.actionSheet.primaryTextColor)
+                         }, action: { _, f in
+                             f(.default)
+                             
+@@ -1169,7 +1256,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+             }
+             if isLargeFile {
+                 actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_IncreaseSpeed, icon: { theme in
+-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Speed"), color: theme.actionSheet.primaryTextColor)
++                    return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Speed") ?? UIImage(bundleImageName: "Chat/Context Menu/Speed")), color: theme.actionSheet.primaryTextColor)
+                 }, action: { _, f in
+                     let context = context
+                     var replaceImpl: ((ViewController) -> Void)?
+@@ -1193,8 +1280,8 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          }
          
          if !isPinnedMessages, !isReplyThreadHead, data.canReply {
 -            actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuReply, icon: { theme in
+-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Reply"), color: theme.actionSheet.primaryTextColor)
 +            actions.append(.action(ContextMenuActionItem(id: ChatModsMessageGestureAction.reply, text: chatPresentationInterfaceState.strings.Conversation_ContextMenuReply, icon: { theme in
-                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Reply"), color: theme.actionSheet.primaryTextColor)
++                return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Reply") ?? UIImage(bundleImageName: "Chat/Context Menu/Reply")), color: theme.actionSheet.primaryTextColor)
              }, action: { c, _ in
                  interfaceInteraction.setupReplyMessage(messages[0].id, nil, { transition, completed in
-@@ -1368,11 +1455,205 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+                     c?.dismiss(result: .custom(transition), completion: {
+@@ -1232,7 +1319,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+                 sendGiftTitle = chatPresentationInterfaceState.strings.Conversation_ContextMenuSendAnotherGift
+             }
+             actions.append(.action(ContextMenuActionItem(text: sendGiftTitle, icon: { theme in
+-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Gift"), color: theme.actionSheet.primaryTextColor)
++                return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Gift") ?? UIImage(bundleImageName: "Chat/Context Menu/Gift")), color: theme.actionSheet.primaryTextColor)
+             }, action: { _, f in
+                 let _ = controllerInteraction.sendGift(message.id.peerId)
+                 f(.dismissWithoutContent)
+@@ -1264,7 +1351,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+         
+         if data.messageActions.options.contains(.sendScheduledNow) {
+             actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.ScheduledMessages_SendNow, icon: { theme in
+-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Resend"), color: theme.actionSheet.primaryTextColor)
++                return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Resend") ?? UIImage(bundleImageName: "Chat/Context Menu/Resend")), color: theme.actionSheet.primaryTextColor)
+             }, action: { c, _ in
+                 if messages.contains(where: { $0.pendingProcessingAttribute != nil }) {
+                     c?.dismiss(completion: {
+@@ -1292,7 +1379,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+         
+         if data.messageActions.options.contains(.editScheduledTime) {
+             actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.ScheduledMessages_EditTime, icon: { theme in
+-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Schedule"), color: theme.actionSheet.primaryTextColor)
++                return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Schedule") ?? UIImage(bundleImageName: "Chat/Context Menu/Schedule")), color: theme.actionSheet.primaryTextColor)
+             }, action: { _, f in
+                 controllerInteraction.editScheduledMessagesTime(selectAll ? messages.map { $0.id } : [message.id])
+                 f(.dismissWithoutContent)
+@@ -1368,12 +1455,206 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          }
          
          let isCopyProtected = chatPresentationInterfaceState.copyProtectionEnabled || message.isCopyProtected()
@@ -15246,7 +16552,7 @@ index 43adb0dd..67e913d5 100644
 +            let isRussian = strings.baseLanguageCode == "ru"
 +            let title = isRussian ? "Сведения о сообщении" : "Message Details"
 +            actions.append(.action(ContextMenuActionItem(text: title, icon: { theme in
-+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Info"), color: theme.actionSheet.primaryTextColor)
++                return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Info") ?? UIImage(bundleImageName: "Chat/Context Menu/Info")), color: theme.actionSheet.primaryTextColor)
 +            }, action: { controller, _ in
 +                controller?.dismiss(completion: {
 +                    let formatter = DateFormatter()
@@ -15345,7 +16651,7 @@ index 43adb0dd..67e913d5 100644
 +        if chatModsCanExportMessages(exportMessages, copyProtected: chatPresentationInterfaceState.copyProtectionEnabled) {
 +            let title = chatPresentationInterfaceState.strings.baseLanguageCode == "ru" ? "Сохранить в HTML" : "Save as HTML"
 +            actions.append(.action(ContextMenuActionItem(text: title, icon: { theme in
-+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Save"), color: theme.actionSheet.primaryTextColor)
++                return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Save") ?? UIImage(bundleImageName: "Chat/Context Menu/Save")), color: theme.actionSheet.primaryTextColor)
 +            }, action: { controller, _ in
 +                controller?.dismiss(completion: {
 +                    chatModsExportMessages(context: context, messages: exportMessages.sorted { $0.index < $1.index }, present: { child in
@@ -15359,10 +16665,12 @@ index 43adb0dd..67e913d5 100644
                  if !isPoll {
                      if !isCopyProtected {
 -                        actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopy, icon: { theme in
+-                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor)
 +                        actions.append(.action(ContextMenuActionItem(id: ChatModsMessageGestureAction.copy, text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopy, icon: { theme in
-                             return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor)
++                            return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Copy") ?? UIImage(bundleImageName: "Chat/Context Menu/Copy")), color: theme.actionSheet.primaryTextColor)
                          }, action: { _, f in
                              if let diceEmoji = diceEmoji {
+                                 UIPasteboard.general.string = diceEmoji
 @@ -1426,7 +1707,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                                          controllerInteraction.displayUndo(content)
                                      })
@@ -15410,7 +16718,7 @@ index 43adb0dd..67e913d5 100644
 +                    for plugin in ChatModsMessagePlugin.allCases where plugin.isEnabled {
 +                        let title = plugin.title(languageCode: languageCode)
 +                        actions.append(.action(ContextMenuActionItem(text: title, icon: { theme in
-+                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Statistics"), color: theme.actionSheet.primaryTextColor)
++                            return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Statistics") ?? UIImage(bundleImageName: "Chat/Context Menu/Statistics")), color: theme.actionSheet.primaryTextColor)
 +                        }, action: { controller, _ in
 +                            controller?.dismiss(completion: {
 +                                controllerInteraction.presentController(textAlertController(
@@ -15429,51 +16737,238 @@ index 43adb0dd..67e913d5 100644
                  var showTranslateIfTopical = false
                  if let peer = chatPresentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramChannel, !(peer.addressName ?? "").isEmpty {
                      showTranslateIfTopical = true
-@@ -1494,7 +1784,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -1494,8 +1784,8 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      canTranslate = false
                  }
                  if canTranslate {
 -                    actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuTranslate, icon: { theme in
+-                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.actionSheet.primaryTextColor)
 +                    actions.append(.action(ContextMenuActionItem(id: ChatModsMessageGestureAction.translate, text: chatPresentationInterfaceState.strings.Conversation_ContextMenuTranslate, icon: { theme in
-                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.actionSheet.primaryTextColor)
++                        return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Translate") ?? UIImage(bundleImageName: "Chat/Context Menu/Translate")), color: theme.actionSheet.primaryTextColor)
                      }, action: { _, f in
                          if let richTranslationPage {
-@@ -1551,7 +1841,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+                             controllerInteraction.translateRichMessage(message.id, richTranslationPage, !isCopyProtected)
+@@ -1517,7 +1807,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+                 
+                 if isSpeakSelectionEnabled() && !messageText.isEmpty {
+                     actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuSpeak, icon: { theme in
+-                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Message"), color: theme.actionSheet.primaryTextColor)
++                        return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Message") ?? UIImage(bundleImageName: "Chat/Context Menu/Message")), color: theme.actionSheet.primaryTextColor)
+                     }, action: { _, f in
+                         var text = messageText
+                         
+@@ -1551,9 +1841,9 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      break
                  }
              }
 -            if let mediaReference = mediaReference {
 +            if let mediaReference = mediaReference, UserDefaults.standard.object(forKey: "ChatMods.menu.save") as? Bool != false {
                  actions.append(.action(ContextMenuActionItem(text: isVideo ? chatPresentationInterfaceState.strings.Gallery_SaveVideo : chatPresentationInterfaceState.strings.Gallery_SaveImage, icon: { theme in
-                     return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Save"), color: theme.actionSheet.primaryTextColor)
+-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Save"), color: theme.actionSheet.primaryTextColor)
++                    return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Save") ?? UIImage(bundleImageName: "Chat/Context Menu/Save")), color: theme.actionSheet.primaryTextColor)
                  }, action: { _, f in
-@@ -1670,7 +1960,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+                     let _ = (saveToCameraRoll(context: context, userLocation: .peer(message.id.peerId), mediaReference: mediaReference)
+                              |> deliverOnMainQueue).startStandalone(completed: {
+@@ -1587,7 +1877,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+                 if let file = media as? TelegramMediaFile {
+                     if file.isMusic {
+                         actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_SaveToFiles, icon: { theme in
+-                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Save"), color: theme.actionSheet.primaryTextColor)
++                            return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Save") ?? UIImage(bundleImageName: "Chat/Context Menu/Save")), color: theme.actionSheet.primaryTextColor)
+                         }, action: { _, f in
+                             controllerInteraction.saveMediaToFiles(message.id)
+                             f(.default)
+@@ -1600,7 +1890,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+         
+         if (loggingSettings.logToFile || loggingSettings.logToConsole) && !downloadableMediaResourceInfos.isEmpty {
+             actions.append(.action(ContextMenuActionItem(text: "Send Logs", icon: { theme in
+-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Message"), color: theme.actionSheet.primaryTextColor)
++                return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Message") ?? UIImage(bundleImageName: "Chat/Context Menu/Message")), color: theme.actionSheet.primaryTextColor)
+             }, action: { _, f in
+                 triggerDebugSendLogsUI(context: context, additionalInfo: "User has requested download logs for \(downloadableMediaResourceInfos)", pushController: { c in
+                     controllerInteraction.navigationController()?.pushViewController(c)
+@@ -1642,7 +1932,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+                 text = chatPresentationInterfaceState.strings.Conversation_ContextViewThread
+             }
+             actions.append(.action(ContextMenuActionItem(text: text, icon: { theme in
+-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Replies"), color: theme.actionSheet.primaryTextColor)
++                return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Replies") ?? UIImage(bundleImageName: "Chat/Context Menu/Replies")), color: theme.actionSheet.primaryTextColor)
+             }, action: { c, _ in
+                 c?.dismiss(completion: {
+                     controllerInteraction.openMessageReplies(messages[0].id, true, true)
+@@ -1670,8 +1960,8 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
          }
          
          if data.canEdit && !isPinnedMessages && !isMigrated {
 -            actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_MessageDialogEdit, icon: { theme in
+-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Edit"), color: theme.actionSheet.primaryTextColor)
 +            actions.append(.action(ContextMenuActionItem(id: ChatModsMessageGestureAction.edit, text: chatPresentationInterfaceState.strings.Conversation_MessageDialogEdit, icon: { theme in
-                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Edit"), color: theme.actionSheet.primaryTextColor)
++                return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Edit") ?? UIImage(bundleImageName: "Chat/Context Menu/Edit")), color: theme.actionSheet.primaryTextColor)
              }, action: { c, f in
                  if let _ = activeTodo {
-@@ -1991,7 +2281,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+                     interfaceInteraction.editTodoMessage(messages[0].id, nil, false)
+@@ -1695,14 +1985,14 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+             if canSuggestPost {
+                 if message.attributes.contains(where: { $0 is SuggestedPostMessageAttribute }) {
+                     actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Chat_ContextMenu_SuggestedPost_EditMessage, icon: { theme in
+-                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Edit"), color: theme.actionSheet.primaryTextColor)
++                        return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Edit") ?? UIImage(bundleImageName: "Chat/Context Menu/Edit")), color: theme.actionSheet.primaryTextColor)
+                     }, action: { c, _ in
+                         c?.dismiss(completion: {
+                             interfaceInteraction.openSuggestPost(message, .editMessage)
+                         })
+                     })))
+                     actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Chat_ContextMenu_SuggestedPost_EditTime, icon: { theme in
+-                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Calendar"), color: theme.actionSheet.primaryTextColor)
++                        return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Calendar") ?? UIImage(bundleImageName: "Chat/Context Menu/Calendar")), color: theme.actionSheet.primaryTextColor)
+                     }, action: { c, _ in
+                         c?.dismiss(completion: {
+                             interfaceInteraction.openSuggestPost(message, .editTime)
+@@ -1717,7 +2007,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+                     })))
+                 } else {
+                     actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Chat_ContextMenu_SuggestedPost_Create, icon: { theme in
+-                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Customize"), color: theme.actionSheet.primaryTextColor)
++                        return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Customize") ?? UIImage(bundleImageName: "Chat/Context Menu/Customize")), color: theme.actionSheet.primaryTextColor)
+                     }, action: { c, _ in
+                         c?.dismiss(completion: {
+                             interfaceInteraction.openSuggestPost(message, .default)
+@@ -1736,7 +2026,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+             }
+             if hasSelected, !activePoll.revotingDisabled {
+                 actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_UnvotePoll, icon: { theme in
+-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Unvote"), color: theme.actionSheet.primaryTextColor)
++                    return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Unvote") ?? UIImage(bundleImageName: "Chat/Context Menu/Unvote")), color: theme.actionSheet.primaryTextColor)
+                 }, action: { _, f in
+                     interfaceInteraction.requestUnvoteInMessage(messages[0].id)
+                     f(.default)
+@@ -1758,7 +2048,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+             }
+             if canAppend {
+                 actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Chat_Todo_ContextMenu_AddTask, icon: { theme in
+-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/AddCircle"), color: theme.actionSheet.primaryTextColor)
++                    return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "AddCircle") ?? UIImage(bundleImageName: "Chat/Context Menu/AddCircle")), color: theme.actionSheet.primaryTextColor)
+                 }, action: { _, f in
+                     interfaceInteraction.editTodoMessage(messages[0].id, nil, true)
+                     f(.dismissWithoutContent)
+@@ -1787,13 +2077,13 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+             
+             if let pinnedSelectedMessageId = pinnedSelectedMessageId {
+                 actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_Unpin, icon: { theme in
+-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Unpin"), color: theme.actionSheet.primaryTextColor)
++                    return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Unpin") ?? UIImage(bundleImageName: "Chat/Context Menu/Unpin")), color: theme.actionSheet.primaryTextColor)
+                 }, action: { c, _ in
+                     interfaceInteraction.unpinMessage(pinnedSelectedMessageId, false, c)
+                 })))
+             } else {
+                 actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_Pin, icon: { theme in
+-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Pin"), color: theme.actionSheet.primaryTextColor)
++                    return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Pin") ?? UIImage(bundleImageName: "Chat/Context Menu/Pin")), color: theme.actionSheet.primaryTextColor)
+                 }, action: { c, _ in
+                     interfaceInteraction.pinMessage(messages[0].id, c)
+                 })))
+@@ -1834,7 +2124,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+                     stopPollAction = chatPresentationInterfaceState.strings.Conversation_StopQuiz
+                 }
+                 actions.append(.action(ContextMenuActionItem(text: stopPollAction, icon: { theme in
+-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/StopPoll"), color: theme.actionSheet.primaryTextColor)
++                    return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "StopPoll") ?? UIImage(bundleImageName: "Chat/Context Menu/StopPoll")), color: theme.actionSheet.primaryTextColor)
+                 }, action: { _, f in
+                     interfaceInteraction.requestStopPollInMessage(messages[0].id)
+                     f(.dismissWithoutContent)
+@@ -1844,7 +2134,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+         
+         if let message = messages.first, let copyLinkKind = chatMessageCopyLinkKind(message: message), let channel = message.peers[message.id.peerId] as? TelegramChannel, !isReplyThreadHead, !isMigrated {
+             actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopyLink, icon: { theme in
+-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Link"), color: theme.actionSheet.primaryTextColor)
++                return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Link") ?? UIImage(bundleImageName: "Chat/Context Menu/Link")), color: theme.actionSheet.primaryTextColor)
+             }, action: { _, f in
+                 var threadMessageId: EngineMessage.Id?
+                 // A direct-messages conversation is a sublist keyed by the user's peer id, not a reply thread.
+@@ -1925,7 +2215,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+                         if file.isVideo {
+                             if file.isAnimated && !file.isVideoSticker {
+                                 actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_SaveGif, icon: { theme in
+-                                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Save"), color: theme.actionSheet.primaryTextColor)
++                                    return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Save") ?? UIImage(bundleImageName: "Chat/Context Menu/Save")), color: theme.actionSheet.primaryTextColor)
+                                 }, action: { _, f in
+                                     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                                     let _ = (toggleGifSaved(account: context.account, fileReference: .message(message: MessageReference(message), media: file), saved: true)
+@@ -1973,7 +2263,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+         }
+         if let editStickerFile {
+             actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Stickers_EditSticker, icon: { theme in
+-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Draw"), color: theme.actionSheet.primaryTextColor)
++                return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Draw") ?? UIImage(bundleImageName: "Chat/Context Menu/Draw")), color: theme.actionSheet.primaryTextColor)
+             }, action: { _, f in
+                 f(.dismissWithoutContent)
+                 interfaceInteraction.editSticker(editStickerFile)
+@@ -1982,7 +2272,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+         
+         if data.messageActions.options.contains(.viewStickerPack) {
+             actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.StickerPack_ViewPack, icon: { theme in
+-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Sticker"), color: theme.actionSheet.primaryTextColor)
++                return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Sticker") ?? UIImage(bundleImageName: "Chat/Context Menu/Sticker")), color: theme.actionSheet.primaryTextColor)
+             }, action: { _, f in
+                 let _ = controllerInteraction.openMessage(message, OpenMessageParams(mode: .default))
+                 f(.dismissWithoutContent)
+@@ -1991,8 +2281,8 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
  
          if data.messageActions.options.contains(.forward) {
              if !isCopyProtected {
 -                actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuForward, icon: { theme in
+-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.actionSheet.primaryTextColor)
 +                actions.append(.action(ContextMenuActionItem(id: ChatModsMessageGestureAction.forward, text: chatPresentationInterfaceState.strings.Conversation_ContextMenuForward, icon: { theme in
-                     return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.actionSheet.primaryTextColor)
++                    return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Forward") ?? UIImage(bundleImageName: "Chat/Context Menu/Forward")), color: theme.actionSheet.primaryTextColor)
                  }, action: { _, f in
                      interfaceInteraction.forwardMessages(selectAll || isImage ? messages : [message])
-@@ -2000,7 +2290,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+                     f(.dismissWithoutContent)
+@@ -2000,15 +2290,15 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
              }
          }
          
 -        if data.messageActions.options.contains(.report) {
 +        if data.messageActions.options.contains(.report), UserDefaults.standard.object(forKey: "ChatMods.menu.report") as? Bool != false {
              actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuReport, icon: { theme in
-                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Report"), color: theme.actionSheet.primaryTextColor)
+-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Report"), color: theme.actionSheet.primaryTextColor)
++                return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Report") ?? UIImage(bundleImageName: "Chat/Context Menu/Report")), color: theme.actionSheet.primaryTextColor)
              }, action: { controller, f in
+                 interfaceInteraction.reportMessages(messages, controller)
+             })))
+         } else if message.id.peerId.isReplies {
+             actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuBlock, textColor: .destructive, icon: { theme in
+-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Restrict"), color: theme.actionSheet.destructiveActionTextColor)
++                return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Restrict") ?? UIImage(bundleImageName: "Chat/Context Menu/Restrict")), color: theme.actionSheet.destructiveActionTextColor)
+             }, action: { controller, f in
+                 interfaceInteraction.blockMessageAuthor(message, controller)
+             })))
+@@ -2030,7 +2320,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+             
+             if infoSummaryData.canViewStats, forwards >= 1 || views >= 100 {
+                 actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextViewStats, icon: { theme in
+-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Statistics"), color: theme.actionSheet.primaryTextColor)
++                    return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Statistics") ?? UIImage(bundleImageName: "Chat/Context Menu/Statistics")), color: theme.actionSheet.primaryTextColor)
+                 }, action: { c, _ in
+                     c?.dismiss(completion: {
+                         controllerInteraction.openMessageStats(messages[0].id)
+@@ -2046,7 +2336,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+             for media in message.media {
+                 if let poll = media as? TelegramMediaPoll, message.id.namespace == Namespaces.Message.Cloud, poll.pollId.namespace == Namespaces.Media.CloudPoll, poll.results.canViewStats {
+                     actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ViewPollStats, icon: { theme in
+-                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Statistics"), color: theme.actionSheet.primaryTextColor)
++                        return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Statistics") ?? UIImage(bundleImageName: "Chat/Context Menu/Statistics")), color: theme.actionSheet.primaryTextColor)
+                     }, action: { c, _ in
+                         c?.dismiss(completion: {
+                             let controller = context.sharedContext.makePollStatsScreen(context: context, messageId: messages[0].id)
+@@ -2085,7 +2375,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+         
+         if isReplyThreadHead {
+             actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ViewInChannel, icon: { theme in
+-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/GoToMessage"), color: theme.actionSheet.primaryTextColor)
++                return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "GoToMessage") ?? UIImage(bundleImageName: "Chat/Context Menu/GoToMessage")), color: theme.actionSheet.primaryTextColor)
+             }, action: { c, _ in
+                 c?.dismiss(completion: {
+                     guard let navigationController = controllerInteraction.navigationController() else {
 @@ -2143,7 +2433,10 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                      iconName = "Chat/Context Menu/DeletePaid"
                  }
@@ -15486,15 +16981,88 @@ index 43adb0dd..67e913d5 100644
                      return generateTintedImage(image: UIImage(bundleImageName: iconName), color: theme.actionSheet.destructiveActionTextColor)
                  }, action: { controller, f in
                      if isEditing {
-@@ -2425,7 +2718,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+@@ -2175,7 +2468,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+                 }
+ 
+                 actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuSelect, icon: { theme in
+-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Select"), color: theme.actionSheet.primaryTextColor)
++                    return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Select") ?? UIImage(bundleImageName: "Chat/Context Menu/Select")), color: theme.actionSheet.primaryTextColor)
+                 }, action: { _, f in
+                     interfaceInteraction.beginMessageSelection(selectAll ? messages.map { $0.id } : [message.id], { transition in
+                         f(.custom(transition))
+@@ -2419,15 +2712,15 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+                 actions.removeAll()
+                 if message.id.namespace == Namespaces.Message.WelcomeMessageLocal, message.attributes.contains(where: { ($0 as? EphemeralOutgoingMessageAttribute)?.state == .failed }) {
+                     actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_MessageDialogRetry, icon: { theme in
+-                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Resend"), color: theme.actionSheet.primaryTextColor)
++                        return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Resend") ?? UIImage(bundleImageName: "Chat/Context Menu/Resend")), color: theme.actionSheet.primaryTextColor)
+                     }, action: { _, f in
+                         let _ = context.engine.messages.retryEphemeralOutgoingMessage(messageId: message.id).startStandalone()
                          f(.dismissWithoutContent)
                      })))
                  }
 -                if !messageText.isEmpty || richMessageMarkdown != nil || (resourceAvailable && isImage) || diceEmoji != nil {
 +                if !messageText.isEmpty || richMessageMarkdown != nil || (resourceAvailable && isImage && UserDefaults.standard.object(forKey: "ChatMods.menu.copy") as? Bool != false) || diceEmoji != nil {
                      actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopy, icon: { theme in
-                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor)
+-                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor)
++                        return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Copy") ?? UIImage(bundleImageName: "Chat/Context Menu/Copy")), color: theme.actionSheet.primaryTextColor)
                      }, action: { _, f in
+                         if let richMessageInstantPage {
+                             UIPasteboard.general.items = [richMessagePasteboardItem(fromInstantPage: richMessageInstantPage)]
+@@ -2477,7 +2770,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+                 if message.id.namespace == Namespaces.Message.QuickReplyCloud || message.id.namespace == Namespaces.Message.WelcomeMessageCloud {
+                     if data.canEdit {
+                         actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_MessageDialogEdit, icon: { theme in
+-                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Edit"), color: theme.actionSheet.primaryTextColor)
++                            return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Edit") ?? UIImage(bundleImageName: "Chat/Context Menu/Edit")), color: theme.actionSheet.primaryTextColor)
+                         }, action: { c, f in
+                             interfaceInteraction.setupEditMessage(messages[0].id, { transition in
+                                 f(.custom(transition))
+@@ -2491,7 +2784,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+                         actions.append(.separator)
+                     }
+                     actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuDelete, textColor: .destructive, icon: { theme in
+-                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.actionSheet.destructiveActionTextColor)
++                        return generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Delete") ?? UIImage(bundleImageName: "Chat/Context Menu/Delete")), color: theme.actionSheet.destructiveActionTextColor)
+                     }, action: { [weak customChatContents] _, f in
+                         f(.dismissWithoutContent)
+                         
+@@ -3002,7 +3295,7 @@ private final class ChatDeleteMessageContextItemNode: ASDisplayNode, ContextMenu
+         self.buttonNode.accessibilityLabel = presentationData.strings.VoiceChat_StopRecording
+         
+         self.iconNode = ASImageNode()
+-        self.iconNode.image = generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: presentationData.theme.actionSheet.destructiveActionTextColor)
++        self.iconNode.image = generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Delete") ?? UIImage(bundleImageName: "Chat/Context Menu/Delete")), color: presentationData.theme.actionSheet.destructiveActionTextColor)
+         
+         self.textIconNode = ASImageNode()
+         self.textIconNode.image = generateTintedImage(image: UIImage(bundleImageName: "Chat/Message/SelfExpiring"), color: presentationData.theme.actionSheet.destructiveActionTextColor)
+@@ -3474,21 +3767,21 @@ private final class ChatReadReportContextItemNode: ASDisplayNode, ContextMenuCus
+             switch info {
+             case .edited:
+                 if let useEditedTimestamp = self.item.context.getAppConfigValue("message_primary_edited_date") as? Bool, useEditedTimestamp {
+-                    self.iconNode.image = generateScaledImage(image: generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Time"), color: presentationData.theme.contextMenu.primaryColor), size: CGSize(width: 20.0, height: 20.0), opaque: false)
++                    self.iconNode.image = generateScaledImage(image: generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Time") ?? UIImage(bundleImageName: "Chat/Context Menu/Time")), color: presentationData.theme.contextMenu.primaryColor), size: CGSize(width: 20.0, height: 20.0), opaque: false)
+                 } else {
+                     self.iconNode.image = generateTintedImage(image: UIImage(bundleImageName: "Chat/Message/MenuEditIcon"), color: presentationData.theme.contextMenu.primaryColor)
+                 }
+             case .sent:
+-                self.iconNode.image = generateScaledImage(image: generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Time"), color: presentationData.theme.contextMenu.primaryColor), size: CGSize(width: 20.0, height: 20.0), opaque: false)
++                self.iconNode.image = generateScaledImage(image: generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Time") ?? UIImage(bundleImageName: "Chat/Context Menu/Time")), color: presentationData.theme.contextMenu.primaryColor), size: CGSize(width: 20.0, height: 20.0), opaque: false)
+             case .author:
+-                self.iconNode.image = generateScaledImage(image: generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/User"), color: presentationData.theme.contextMenu.primaryColor), size: CGSize(width: 20.0, height: 20.0), opaque: false)
++                self.iconNode.image = generateScaledImage(image: generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "User") ?? UIImage(bundleImageName: "Chat/Context Menu/User")), color: presentationData.theme.contextMenu.primaryColor), size: CGSize(width: 20.0, height: 20.0), opaque: false)
+             }
+         } else if self.item.message.id.peerId.namespace == Namespaces.Peer.CloudUser {
+             self.iconNode.image = generateTintedImage(image: UIImage(bundleImageName: "Chat/Message/MenuReadIcon"), color: presentationData.theme.contextMenu.primaryColor)
+         } else if let reactionsAttribute = item.message.reactionsAttribute, !reactionsAttribute.reactions.isEmpty {
+-            self.iconNode.image = generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Reactions"), color: presentationData.theme.contextMenu.primaryColor)
++            self.iconNode.image = generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Reactions") ?? UIImage(bundleImageName: "Chat/Context Menu/Reactions")), color: presentationData.theme.contextMenu.primaryColor)
+         } else {
+-            self.iconNode.image = generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Read"), color: presentationData.theme.contextMenu.primaryColor)
++            self.iconNode.image = generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "Read") ?? UIImage(bundleImageName: "Chat/Context Menu/Read")), color: presentationData.theme.contextMenu.primaryColor)
+         }
+ 
+         self.avatarsNode = AnimatedAvatarSetNode()
 @@ -4041,6 +4334,97 @@ private func stringForRemainingTime(_ duration: Int32, strings: PresentationStri
      return strings.Conversation_AutoremoveRemainingTime(durationString).string
  }
@@ -15593,6 +17161,20 @@ index 43adb0dd..67e913d5 100644
  final class ChatRateTranscriptionContextItem: ContextMenuCustomItem {
      fileprivate let context: AccountContext
      fileprivate let message: EngineRawMessage
+@@ -4093,11 +4477,11 @@ private final class ChatRateTranscriptionContextItemNode: ASDisplayNode, Context
+         self.textNode.maximumNumberOfLines = 1
+         
+         self.upButtonImageNode = ASImageNode()
+-        self.upButtonImageNode.image = generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ThumbsDown"), color: presentationData.theme.contextMenu.primaryColor, backgroundColor: nil)
++        self.upButtonImageNode.image = generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "ThumbsDown") ?? UIImage(bundleImageName: "Chat/Context Menu/ThumbsDown")), color: presentationData.theme.contextMenu.primaryColor, backgroundColor: nil)
+         self.upButtonImageNode.isUserInteractionEnabled = false
+         
+         self.downButtonImageNode = ASImageNode()
+-        self.downButtonImageNode.image = generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ThumbsUp"), color: presentationData.theme.contextMenu.primaryColor, backgroundColor: nil)
++        self.downButtonImageNode.image = generateTintedImage(image: (ChatModsInterfaceIcons.image(.message, key: "ThumbsUp") ?? UIImage(bundleImageName: "Chat/Context Menu/ThumbsUp")), color: presentationData.theme.contextMenu.primaryColor, backgroundColor: nil)
+         self.downButtonImageNode.isUserInteractionEnabled = false
+         
+         self.upButtonNode = HighlightableButtonNode()
 diff --git a/submodules/TelegramUI/Sources/ChatSearchState.swift b/submodules/TelegramUI/Sources/ChatSearchState.swift
 index 5b402de8..7b7f1162 100644
 --- a/submodules/TelegramUI/Sources/ChatSearchState.swift
@@ -16714,10 +18296,10 @@ index 00000000..f0f35c90
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..928a517b
+index 00000000..64788bc2
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
-@@ -0,0 +1,812 @@
+@@ -0,0 +1,820 @@
 +import Foundation
 +#if canImport(CoreGraphics)
 +import CoreGraphics
@@ -17263,7 +18845,7 @@ index 00000000..928a517b
 +        fileprivate var numbers: [String: ClosedRange<Int>] {
 +            switch self {
 +            case .general: return ["download": 0...2, "album": 0...1, "profileTab": 0...2, "peerId": 0...2, "translationProvider": 0...1]
-+            case .appearance: return ["player.progress": 0...2, "appearance.avatarRadius": 0...ChatModsAppearanceOption.defaultAvatarRadius, "appearance.sectionRadius": 0...ChatModsAppearanceOption.maxSectionRadius, "appearance.headerBlurStyle": 0...2, "appearance.chatListTitleMode": 0...4, "appearance.folderBadgeMode": 0...2, "appearance.sectionDividerStyle": 0...2, "appearance.folderTabStyle": 0...2, "glassOutline": 0...2, "iconStyle": 0...2]
++            case .appearance: return ["player.progress": 0...2, "appearance.avatarRadius": 0...ChatModsAppearanceOption.defaultAvatarRadius, "appearance.sectionRadius": 0...ChatModsAppearanceOption.maxSectionRadius, "appearance.headerBlurStyle": 0...2, "appearance.chatListTitleMode": 0...4, "appearance.folderBadgeMode": 0...2, "appearance.sectionDividerStyle": 0...2, "appearance.folderTabStyle": 0...2, "glassOutline": 0...2, "iconStyle": 0...2, "tabIcons": 0...3, "interfaceIconBase": 0...2]
 +            case .chats: return ["stickerSize": ChatModsStickerLayout.sizeRange, "stickerTime": 0...2, "stickerShape": 0...2, "channelButton": 0...2]
 +            case .camera: return ["camera": 0...2, "photoCamera": 0...1, "seek": 5...60, "roundFlashWarmth": 0...100, "roundFlashIntensity": 0...100]
 +            case .calculation: return ["calc.angle": 0...1, "calc.currency": 0...7, "calc.system": 0...2]
@@ -17331,6 +18913,13 @@ index 00000000..928a517b
 +                if let value = contents.numbers[key] { defaults.set(value, forKey: "ChatMods." + key) }
 +            }
 +        }
++        if targets.contains(.appearance) {
++            switch defaults.integer(forKey: "ChatMods.interfaceIconBase") {
++            case 1: defaults.set("base.solar", forKey: "ChatMods.interfaceIconPack")
++            case 2: defaults.set("base.remix", forKey: "ChatMods.interfaceIconPack")
++            default: break
++            }
++        }
 +    }
 +
 +    public static func clear(_ selection: Set<Section>, defaults: UserDefaults = .standard) {
@@ -17340,6 +18929,7 @@ index 00000000..928a517b
 +            }
 +        }
 +        if selection.contains(.camera) { defaults.removeObject(forKey: "ChatMods.lastFront") }
++        if selection.contains(.appearance) { defaults.removeObject(forKey: "ChatMods.interfaceIconPack") }
 +    }
 +}
 +

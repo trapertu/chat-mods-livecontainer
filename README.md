@@ -1,5 +1,7 @@
 # exteraGram для LiveContainer · неофициальный порт для iOS
 
+[Наборы Solar и Remix, редактор .icons, поиск по фото и проверка уведомлений](PORTING.md)
+
 Проект Chat Mods переносит настройки оформления и отдельные функции exteraGram в приложение на основе Telegram-iOS. [Исходники exteraGram](https://github.com/exteraSquad/exteraGram) · [Telegram-iOS](https://github.com/TelegramMessenger/Telegram-iOS)
 
 ## Уведомления при отдельной установке
