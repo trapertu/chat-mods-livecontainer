@@ -4678,10 +4678,10 @@ index 00000000..223793af
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsIconEditor.swift b/submodules/SettingsUI/Sources/ChatModsIconEditor.swift
 new file mode 100644
-index 00000000..a11d8610
+index 00000000..6c05652a
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsIconEditor.swift
-@@ -0,0 +1,387 @@
+@@ -0,0 +1,425 @@
 +import Foundation
 +import UIKit
 +import ImageIO
@@ -4938,12 +4938,38 @@ index 00000000..a11d8610
 +    required init?(coder: NSCoder) { fatalError() }
 +}
 +
-+private final class ChatModsGlyphPicker: UICollectionViewController, UISearchResultsUpdating, UISearchBarDelegate, UIDocumentPickerDelegate {
++// Keep the control in the same moving coordinate space as the glyphs. A
++// navigation search scope appears only at the end of a push on recent iOS.
++private final class ChatModsGlyphHeader: UICollectionReusableView {
++    let families = UISegmentedControl(items: ["Solar", "Remix"])
++    var changed: ((Int) -> Void)?
++
++    override init(frame: CGRect) {
++        super.init(frame: frame)
++        self.backgroundColor = .systemGroupedBackground
++        self.families.accessibilityIdentifier = "exteraGram.iconFamily"
++        self.families.addAction(UIAction { [weak self] _ in
++            guard let self else { return }
++            self.changed?(self.families.selectedSegmentIndex)
++        }, for: .valueChanged)
++        self.addSubview(self.families)
++    }
++
++    override func layoutSubviews() {
++        super.layoutSubviews()
++        self.families.frame = CGRect(x: 16, y: 6, width: max(0, self.bounds.width - 32), height: 34)
++    }
++
++    required init?(coder: NSCoder) { fatalError() }
++}
++
++private final class ChatModsGlyphPicker: UICollectionViewController, UISearchResultsUpdating, UIDocumentPickerDelegate {
 +    private let target: IconSet.Target
 +    private var draft: IconSet.Pack
 +    private let changed: (IconSet.Pack) -> Void
 +    private let search = UISearchController(searchResultsController: nil)
 +    private let layout = UICollectionViewFlowLayout()
++    private var familyIndex = 0
 +    private var names: [String] = []
 +    private var currentWidth: CGFloat = 0
 +
@@ -4975,10 +5001,10 @@ index 00000000..a11d8610
 +        self.search.obscuresBackgroundDuringPresentation = false
 +        self.search.searchResultsUpdater = self
 +        self.search.searchBar.placeholder = "Код значка, например chat"
-+        self.search.searchBar.scopeButtonTitles = ["Solar", "Remix"]
-+        self.search.searchBar.delegate = self
-+        self.search.searchBar.selectedScopeButtonIndex = self.draft.base == "remix" ? 1 : 0
-+        self.search.searchBar.showsScopeBar = true
++        self.collectionView.register(ChatModsGlyphHeader.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader, withReuseIdentifier: "families")
++        self.layout.headerReferenceSize = CGSize(width: 1, height: 46)
++        self.layout.sectionHeadersPinToVisibleBounds = true
++        self.familyIndex = self.draft.base == "remix" ? 1 : 0
 +        self.navigationItem.searchController = self.search
 +        self.navigationItem.hidesSearchBarWhenScrolling = false
 +        self.definesPresentationContext = true
@@ -4996,7 +5022,7 @@ index 00000000..a11d8610
 +    }
 +
 +    private func refresh() {
-+        let family = self.search.searchBar.selectedScopeButtonIndex == 1 ? "remix" : "solar"
++        let family = self.familyIndex == 1 ? "remix" : "solar"
 +        let query = self.search.searchBar.text ?? ""
 +        self.names = IconSet.catalog?.names(family: family, query: query) ?? []
 +        if query.isEmpty, let first = IconSet.catalog?.aliases[family]?[self.target.resource], let index = self.names.firstIndex(of: first) {
@@ -5009,7 +5035,19 @@ index 00000000..a11d8610
 +    }
 +
 +    func updateSearchResults(for searchController: UISearchController) { self.refresh() }
-+    func searchBar(_ searchBar: UISearchBar, selectedScopeButtonIndexDidChange selectedScope: Int) { self.refresh() }
++
++    override func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String, at indexPath: IndexPath) -> UICollectionReusableView {
++        let view = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: "families", for: indexPath)
++        if let header = view as? ChatModsGlyphHeader {
++            header.families.selectedSegmentIndex = self.familyIndex
++            header.changed = { [weak self] index in
++                guard let self, self.familyIndex != index else { return }
++                self.familyIndex = index
++                self.refresh()
++            }
++        }
++        return view
++    }
 +
 +    private func finish() {
 +        self.changed(self.draft)

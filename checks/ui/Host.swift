@@ -103,12 +103,14 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         try await self.capture("04-dark")
         editor.tableView(editor.tableView, didSelectRowAt: first)
         try await self.capture("05-solar")
-        guard let grid = nav.topViewController as? UICollectionViewController, let search = grid.navigationItem.searchController else { throw Failure("Missing glyph picker") }
+        guard let grid = nav.topViewController as? UICollectionViewController, grid.navigationItem.searchController != nil else { throw Failure("Missing glyph picker") }
         let solar = catalog.names(family: "solar", query: "")
         try self.assertUI(grid.collectionView.numberOfItems(inSection: 0) == solar.count && solar.count > 1, "Solar glyphs")
         try self.assertUI(grid.collectionView.visibleCells.filter { $0.accessibilityTraits.contains(.selected) }.count == 1, "One selected glyph")
-        search.searchBar.selectedScopeButtonIndex = 1
-        search.searchResultsUpdater?.updateSearchResults(for: search)
+        let headers = grid.collectionView.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionHeader)
+        guard let family = headers.flatMap({ $0.subviews }).compactMap({ $0 as? UISegmentedControl }).first(where: { $0.accessibilityIdentifier == "exteraGram.iconFamily" }) else { throw Failure("No icon family selector") }
+        family.selectedSegmentIndex = 1
+        family.sendActions(for: .valueChanged)
         try await self.capture("06-remix")
         let remix = catalog.names(family: "remix", query: "")
         try self.assertUI(grid.collectionView.numberOfItems(inSection: 0) == remix.count && remix.count > 1, "Remix glyphs")
