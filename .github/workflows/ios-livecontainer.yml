@@ -71,6 +71,8 @@ jobs:
           "${RUNNER_TEMP}/chat-mods-gestures"
           swiftc "$preferences/ChatModsSettingsLinks.swift" checks/links/main.swift -o "$RUNNER_TEMP/chat-mods-links"
           "$RUNNER_TEMP/chat-mods-links"
+          swiftc -warnings-as-errors "$preferences/ChatModsRegistrationDate.swift" checks/registration/main.swift -o "$RUNNER_TEMP/chat-mods-registration"
+          "$RUNNER_TEMP/chat-mods-registration" "$GITHUB_WORKSPACE/branding/ExteraRegistrationDates.bin"
           core=Telegram-iOS/submodules/TelegramCore/Sources
           sed '/^import Postbox$/d' "$core/SyncCore/SyncCore_ProxySettings.swift" > "$RUNNER_TEMP/ProxyFixture.swift"
           swiftc "$core/SyncCore/ChatModsProxyBookmarks.swift" "$core/TelegramEngine/Utils/StringCodingKey.swift" "$RUNNER_TEMP/ProxyFixture.swift" checks/proxy/main.swift -o "$RUNNER_TEMP/chat-mods-proxy"

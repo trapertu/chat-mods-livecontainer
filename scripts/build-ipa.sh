@@ -107,6 +107,8 @@ info = plistlib.loads((app / "Info.plist").read_bytes())
 assert info.get("ChatModsLoginMode") == os.environ.get("CHAT_MODS_LOGIN_MODE", "registered-app")
 catalog = json.loads((app / "ExteraIcons.json").read_text(encoding="utf-8"))
 interface_icons = plistlib.loads((app / "ExteraInterfaceIcons.plist").read_bytes())
+import hashlib
+assert hashlib.sha256((app / "ExteraRegistrationDates.bin").read_bytes()).hexdigest() == "9af137c6b30fc22111d37718123e92d8271eadf9fd0727abfa8b46e69ad3f3e8"
 rules = plistlib.loads((app / "ExteraBrowserRules.plist").read_bytes())
 assert 20000 < len(rules["domains"]) <= 60000 and 100 < len(rules["selectors"]) <= 15000
 assert len(interface_icons["masks"]) == 997

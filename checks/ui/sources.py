@@ -6,6 +6,7 @@ import sys
 FILES = (
     "SettingsUI/Sources/ChatModsSettingsLinkUI.swift",
     "TelegramUIPreferences/Sources/ChatModsSettingsLinks.swift",
+    "TelegramUIPreferences/Sources/ChatModsRegistrationDate.swift",
     "SettingsUI/Sources/ChatModsLanguagePicker.swift",
     "SettingsUI/Sources/ChatModsProxyEditor.swift",
     "TelegramCore/Sources/SyncCore/ChatModsProxyBookmarks.swift",

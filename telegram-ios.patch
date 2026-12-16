@@ -1,5 +1,5 @@
 diff --git a/Telegram/BUILD b/Telegram/BUILD
-index 50927814..f1988274 100644
+index 50927814..74b2d8bf 100644
 --- a/Telegram/BUILD
 +++ b/Telegram/BUILD
 @@ -105,6 +105,11 @@ config_setting(
@@ -93,7 +93,7 @@ index 50927814..f1988274 100644
      <key>CFBundlePackageType</key>
      <string>APPL</string>
      <key>CFBundleSignature</key>
-@@ -2048,14 +2098,20 @@ ios_application(
+@@ -2048,14 +2098,21 @@ ios_application(
          ":VersionInfoPlist",
          ":RequiredDeviceCapabilitiesPlist",
          ":UrlTypesInfoPlist",
@@ -114,6 +114,7 @@ index 50927814..f1988274 100644
 +        "Telegram-iOS/ExteraIcons.json",
 +        "Telegram-iOS/ExteraInterfaceIcons.plist",
 +        "Telegram-iOS/ExteraBrowserRules.plist",
++        "Telegram-iOS/ExteraRegistrationDates.bin",
      ] + ([":WidgetRuntimeExtension_ExtensionPoint"] if telegram_has_widget_runtime_extension else []),
      frameworks = [
          ":MtProtoKitFramework",
@@ -4800,6 +4801,54 @@ index 00000000..33a6e17c
 +        })
 +    }))
 +}
+diff --git a/submodules/PeerInfoUI/Sources/ChatModsRegistrationMenu.swift b/submodules/PeerInfoUI/Sources/ChatModsRegistrationMenu.swift
+new file mode 100644
+index 00000000..49c3220c
+--- /dev/null
++++ b/submodules/PeerInfoUI/Sources/ChatModsRegistrationMenu.swift
+@@ -0,0 +1,42 @@
++import Foundation
++import UIKit
++import AccountContext
++import AppBundle
++import ContextUI
++import Display
++import PresentationDataUtils
++import SwiftSignalKit
++import TelegramCore
++import TelegramPresentationData
++import TelegramUIPreferences
++
++/// Both profile implementations use the same local-only action. The caller
++/// excludes topics and passes the chat peer so secret chats stay excluded.
++public func chatModsRegistrationMenuItem(context: AccountContext, peer: EnginePeer, cachedUser: CachedUserData?, present: @escaping (ViewController) -> Void) -> ContextMenuItem? {
++    guard UserDefaults.standard.bool(forKey: ChatModsRegistrationDate.key) else { return nil }
++    let information: ChatModsRegistrationDate?
++    switch peer {
++    case let .user(user):
++        guard !user.isDeleted, user.id.namespace == Namespaces.Peer.CloudUser else { return nil }
++        let status = cachedUser?.peerStatusSettings
++        information = ChatModsRegistrationDate.user(id: user.id.id._internalGetInt64Value(), month: status?.registrationDate, photoChange: status?.photoChangeDate)
++    case let .legacyGroup(group):
++        information = ChatModsRegistrationDate.chat(timestamp: group.creationDate, joined: false)
++    case let .channel(channel):
++        information = ChatModsRegistrationDate.chat(timestamp: channel.creationDate, joined: channel.participationStatus == .member)
++    case .secretChat, .community:
++        return nil
++    }
++    guard let information else { return nil }
++    let strings = context.sharedContext.currentPresentationData.with { $0.strings }
++    let labels = information.labels(russian: strings.baseLanguageCode == "ru")
++    return .action(ContextMenuActionItem(text: labels.title, textLayout: .secondLineWithValue(labels.value), icon: { theme in
++        let image = ChatModsInterfaceIcons.image(.message, key: "Calendar") ?? UIImage(bundleImageName: "Chat/Context Menu/Calendar")
++        return generateTintedImage(image: image, color: theme.contextMenu.primaryColor)
++    }, action: { menu, _ in
++        menu?.dismiss(completion: {
++            let close = TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})
++            present(textAlertController(context: context, title: labels.title, text: labels.value + "\n\n" + labels.detail, actions: [close]))
++        })
++    }))
++}
 diff --git a/submodules/PhotoResources/Sources/ChatModsCoverPalette.swift b/submodules/PhotoResources/Sources/ChatModsCoverPalette.swift
 new file mode 100644
 index 00000000..b7afe0e0
@@ -6357,10 +6406,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..9b58ecce
+index 00000000..c84b93d9
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2847 @@
+@@ -0,0 +1,2875 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -6826,6 +6875,19 @@ index 00000000..9b58ecce
 +        (self.navigationController as? NavigationController)?.pushViewController(child)
 +    }
 +
++    private func linkedCaption(_ title: String, size: CGFloat) -> UIView {
++        let caption = label(title, size, modsBlue, .semibold)
++        let linkedTitle = page == .appearance && title == "Секции" ? "Закругление секций" : title
++        guard let destination = ChatModsSettingsLinks.find(page: page, title: linkedTitle), destination.page == page, destination.title != nil else { return caption }
++        let button = UIButton(type: .custom)
++        button.accessibilityLabel = title
++        button.accessibilityHint = "Скопировать ссылку на настройку"
++        ChatModsSettingsLinkUI.attach(destination, to: button)
++        button.showsMenuAsPrimaryAction = true
++        fit(caption, to: button)
++        return button
++    }
++
 +    private func section(_ title: String, _ rows: [UIView], _ footer: String = "") {
 +        let group = stack(.vertical, 9)
 +        let card = stack()
@@ -6838,7 +6900,7 @@ index 00000000..9b58ecce
 +            inset(header, 0, 12)
 +            header.layoutMargins.top = 12
 +            let headerLine = stack(.horizontal, 6)
-+            headerLine.addArrangedSubview(label(title, 14, modsBlue, .semibold))
++            headerLine.addArrangedSubview(linkedCaption(title, size: 14))
 +            if title == "Секции", ChatModsSettingsLinks.badge(page: page, title: title) {
 +                headerLine.addArrangedSubview(ChatModsSettingsLinkUI.newBadge(tint: modsBlue))
 +            }
@@ -6909,6 +6971,14 @@ index 00000000..9b58ecce
 +            line.isUserInteractionEnabled = false
 +            fit(line, to: button)
 +            button.addAction(UIAction { [weak self] _ in if let self { tap(self) } }, for: .touchUpInside)
++            holder.addArrangedSubview(button)
++        } else if let destination {
++            let button = UIButton(type: .custom)
++            button.accessibilityLabel = [title, note, value].filter { !$0.isEmpty }.joined(separator: ", ")
++            ChatModsSettingsLinkUI.attach(destination, to: button)
++            button.showsMenuAsPrimaryAction = true
++            line.isUserInteractionEnabled = false
++            fit(line, to: button)
 +            holder.addArrangedSubview(button)
 +        } else {
 +            holder.addArrangedSubview(line)
@@ -7649,6 +7719,7 @@ index 00000000..9b58ecce
 +            "Скрыть номер телефона",
 +            "Вкладка по умолчанию",
 +            "Показывать ID и DC",
++            "Дата регистрации", "Дата вступления", "Дата создания",
 +            "Архив чатов",
 +            "Скрыть архив из списка чатов",
 +            "Открывать архив при вытягивании",
@@ -7853,6 +7924,7 @@ index 00000000..9b58ecce
 +            case "Транслит", "Под строкой", "Подсветка строки", "Прокручивать за музыкой": alternative = "Тексты песен"
 +            case "Режим плеера", "Обложка", "Очередь": alternative = "Расширенный плеер"
 +            case "AOSP", "Пружина", "Сдвиг и затухание": alternative = "Анимация переходов"
++            case "Дата вступления", "Дата создания": alternative = "Дата регистрации"
 +            case "Цвет профиля", "Коллекционный подарок": alternative = "Тонирование профиля"
 +            case "Закрепить прокси", "Имя прокси": alternative = "Сохранённые прокси"
 +            case "EasyList", "EasyPrivacy": alternative = "Блокировщик рекламы"
@@ -7978,7 +8050,8 @@ index 00000000..9b58ecce
 +            pref("Относительное время онлайна", "relativePresence"),
 +            pref("Скрыть номер телефона", "hidePhone", note: "В шапке настроек на этом устройстве"),
 +            picker("Вкладка по умолчанию", "profileTab", ["По умолчанию", "Медиа", "Общие группы"]),
-+            picker("Показывать ID и DC", "peerId", ["Нет", "Telegram API", "Bot API"])
++            picker("Показывать ID и DC", "peerId", ["Нет", "Telegram API", "Bot API"]),
++            pref("Дата регистрации", "profile.registrationDate", note: "В меню «Ещё» профиля. Если Telegram не указал месяц, рядом с датой будет пометка об оценке. ID остаётся на устройстве.")
 +        ], "Для групп Bot API добавляет минус, для каналов и супергрупп — префикс −100. DC берётся из данных фотографии, если они доступны.")
 +        section("Архив чатов", [
 +            toggle("Скрыть архив из списка чатов", archiveHidden) { screen, on in
@@ -8008,7 +8081,7 @@ index 00000000..9b58ecce
 +        let badge = label("", 13, modsBlue, .semibold)
 +        if key != "sections" && key != "download" {
 +            let head = stack(.horizontal, 8)
-+            head.addArrangedSubview(label(title, 15, modsBlue, .semibold))
++            head.addArrangedSubview(linkedCaption(title, size: 15))
 +            badge.backgroundColor = modsBlue.withAlphaComponent(0.13)
 +            badge.layer.cornerRadius = 5
 +            badge.clipsToBounds = true
@@ -8131,6 +8204,10 @@ index 00000000..9b58ecce
 +            b.layer.borderWidth = index == selected ? 2 : 0
 +            b.layer.borderColor = modsBlue.cgColor
 +            let compose = names.count == 2
++            let linkTitle = compose ? "Форма кнопки создания" : "Форма стикеров"
++            if let destination = ChatModsSettingsLinks.find(page: page, title: linkTitle) {
++                ChatModsSettingsLinkUI.attach(destination, to: b)
++            }
 +            let preview = ModsPreview(compose ? .compose : .shape, index, height: compose ? 70 : 64)
 +            if !compose { configureBubble(preview) }
 +            fit(preview, to: b)
@@ -9210,10 +9287,10 @@ index 00000000..9b58ecce
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsLinkUI.swift b/submodules/SettingsUI/Sources/ChatModsSettingsLinkUI.swift
 new file mode 100644
-index 00000000..3f482bd6
+index 00000000..dc75395d
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsLinkUI.swift
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,85 @@
 +import UIKit
 +import TelegramUIPreferences
 +
@@ -9222,6 +9299,9 @@ index 00000000..3f482bd6
 +        let copy = {
 +            UIPasteboard.general.string = destination.url
 +            UIAccessibility.post(notification: .announcement, argument: "Ссылка скопирована")
++        }
++        if let name = destination.title {
++            button.accessibilityIdentifier = "exteraSetting." + name
 +        }
 +        let title = "Скопировать ссылку"
 +        button.menu = UIMenu(children: [
@@ -9265,12 +9345,33 @@ index 00000000..3f482bd6
 +        let minY = -scroll.adjustedContentInset.top
 +        let maxY = max(minY, scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height)
 +        scroll.setContentOffset(CGPoint(x: 0, y: min(maxY, max(minY, position + minY - 44))), animated: false)
-+        let color = anchor.backgroundColor
-+        anchor.backgroundColor = tint.withAlphaComponent(0.23)
-+        let duration = UIAccessibility.isReduceMotionEnabled ? 0.3 : 1.4
-+        UIView.animate(withDuration: duration, delay: 0.12, options: [.allowUserInteraction, .beginFromCurrentState]) {
-+            anchor.backgroundColor = color
++        // A UILabel often has a nil background. Animating a color back to
++        // nil can remove it immediately. Fade a separate, noninteractive view.
++        for view in anchor.subviews where view.accessibilityIdentifier == "exteraSettingHighlight" {
++            view.removeFromSuperview()
 +        }
++        let highlight = UIView(frame: anchor.bounds)
++        highlight.isUserInteractionEnabled = false
++        highlight.accessibilityElementsHidden = true
++        highlight.accessibilityIdentifier = "exteraSettingHighlight"
++        highlight.autoresizingMask = [.flexibleWidth, .flexibleHeight]
++        highlight.backgroundColor = tint.withAlphaComponent(0.21)
++        highlight.layer.cornerRadius = min(12, anchor.bounds.height * 0.25)
++        highlight.layer.cornerCurve = .continuous
++        if anchor.bounds.height >= 40 {
++            let stripe = UIView(frame: CGRect(x: 4, y: 9, width: 3, height: anchor.bounds.height - 18))
++            stripe.backgroundColor = tint
++            stripe.layer.cornerRadius = 1.5
++            stripe.autoresizingMask = [.flexibleHeight]
++            highlight.addSubview(stripe)
++        }
++        anchor.insertSubview(highlight, at: 0)
++        let reduced = UIAccessibility.isReduceMotionEnabled
++        UIView.animate(withDuration: reduced ? 0.0 : 0.65, delay: 1.45, options: [.allowUserInteraction, .curveEaseOut], animations: {
++            highlight.alpha = 0
++        }, completion: { _ in
++            highlight.removeFromSuperview()
++        })
 +        UIAccessibility.post(notification: .layoutChanged, argument: anchor)
 +        return true
 +    }
@@ -15902,7 +16003,7 @@ index 939eafa5..6b447e48 100644
      case stickers
      case premium
 diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift
-index d0857f9b..9c700d80 100644
+index d0857f9b..5cdf8287 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift
 +++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift
 @@ -15,6 +15,7 @@ import AlertComponent
@@ -15913,14 +16014,20 @@ index d0857f9b..9c700d80 100644
  
  extension PeerInfoScreenNode {
      func performButtonAction(key: PeerInfoHeaderButtonKey, buttonNode: PeerInfoHeaderButtonNode?, gesture: ContextGesture?) {
-@@ -395,6 +396,11 @@ extension PeerInfoScreenNode {
+@@ -395,6 +396,17 @@ extension PeerInfoScreenNode {
                  guard let strongSelf = self else {
                      return .single(items)
                  }
-+                if data.threadData == nil, let linkKit = chatModsLinkKitMenuItem(context: strongSelf.context, peer: chatPeer, present: { [weak node = strongSelf] child in
-+                    node?.controller?.present(child, in: .window(.root))
-+                }) {
-+                    items.append(linkKit)
++                if data.threadData == nil {
++                    let present: (ViewController) -> Void = { [weak node = strongSelf] child in
++                        node?.controller?.present(child, in: .window(.root))
++                    }
++                    if strongSelf.peerId.namespace != Namespaces.Peer.SecretChat, let date = chatModsRegistrationMenuItem(context: strongSelf.context, peer: chatPeer, cachedUser: data.cachedData as? CachedUserData, present: present) {
++                        items.append(date)
++                    }
++                    if let linkKit = chatModsLinkKitMenuItem(context: strongSelf.context, peer: chatPeer, present: present) {
++                        items.append(linkKit)
++                    }
 +                }
                  
                  let allHeaderButtons = Set(peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: strongSelf.headerIsInUserChat, isExpanded: false, videoCallsEnabled: strongSelf.videoCallsEnabled, isSecretChat: strongSelf.peerId.namespace == Namespaces.Peer.SecretChat, isContact: strongSelf.data?.isContact ?? false, threadInfo: data.threadData?.info))
@@ -16152,7 +16259,7 @@ index 16c0c136..507d8ab9 100644
  }
  
 diff --git a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileScreenComponent.swift b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileScreenComponent.swift
-index 2ed1688f..955d597a 100644
+index 2ed1688f..c3dfc70c 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileScreenComponent.swift
 +++ b/submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileScreenComponent.swift
 @@ -15,6 +15,7 @@ import TelegramStringFormatting
@@ -16261,23 +16368,28 @@ index 2ed1688f..955d597a 100644
  
                  for (index, card) in leadingCards.enumerated() where index < layout.leadingCardFrames.count {
                      guard let view = self.leadingCardViews[card.id] else {
-@@ -3922,7 +3939,14 @@ final class ProfileScreenComponent: Component {
+@@ -3922,7 +3939,19 @@ final class ProfileScreenComponent: Component {
          /// The other buttons dim while the menu is open, as today's header does.
          private func presentButtonMenu(_ entries: [ProfileMenuEntry], kind: ProfileButtonKind, view: UIView, gesture: ContextGesture?, controller: ProfileScreen) {
              self.buttonsView.setHighlighted(kind)
 -            controller.menuPresenter.present(entries, anchor: .button(view), gesture: gesture, dismissed: { [weak self] in
 +            var additionalItems: [ContextMenuItem] = []
-+            if kind == .more, let component = self.component, let data = component.data, data.threadData == nil, let peer = data.chatPeer,
-+               let linkKit = chatModsLinkKitMenuItem(context: component.context, peer: peer, present: { [weak controller] child in
-+                   controller?.present(child, in: .window(.root))
-+               }) {
-+                additionalItems.append(linkKit)
++            if kind == .more, let component = self.component, let data = component.data, data.threadData == nil, let peer = data.chatPeer {
++                let present: (ViewController) -> Void = { [weak controller] child in
++                    controller?.present(child, in: .window(.root))
++                }
++                if component.peerId.namespace != Namespaces.Peer.SecretChat, let date = chatModsRegistrationMenuItem(context: component.context, peer: peer, cachedUser: data.cachedData as? CachedUserData, present: present) {
++                    additionalItems.append(date)
++                }
++                if let linkKit = chatModsLinkKitMenuItem(context: component.context, peer: peer, present: present) {
++                    additionalItems.append(linkKit)
++                }
 +            }
 +            controller.menuPresenter.present(entries, additionalItems: additionalItems, anchor: .button(view), gesture: gesture, dismissed: { [weak self] in
                  self?.buttonsView.setHighlighted(nil)
              })
          }
-@@ -4614,7 +4638,7 @@ final class ProfileScreenComponent: Component {
+@@ -4614,7 +4643,7 @@ final class ProfileScreenComponent: Component {
                  // profile keeps its look: its layout is immediate, as an animated one eased the cards' fills from the
                  // colours they had off the screen while pinned (brighter for 0.3 s as a fling carried into the page). A
                  // profile coloured in its header only has a standard page, which turns plain as a standard profile's.
@@ -22415,7 +22527,7 @@ index 00000000..f0f35c90
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..0d335a2e
+index 00000000..2de975ac
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 @@ -0,0 +1,1023 @@
@@ -23012,7 +23124,7 @@ index 00000000..0d335a2e
 +        fileprivate var toggles: [String] {
 +            switch self {
 +            case .general:
-+                return ["browser.adBlock", "exactCounts", "seconds", "haptics", "zalgo", "upload", "relativePresence", "hidePhone", "archiveOnPull", "noUnarchive"]
++                return ["browser.adBlock", "exactCounts", "seconds", "haptics", "zalgo", "upload", "relativePresence", "hidePhone", "profile.registrationDate", "archiveOnPull", "noUnarchive"]
 +            case .appearance:
 +                return ["navigation.drawer", "navigation.drawerImmersive", "feed.enabled", "feed.archived", "feed.badge", "player.extended", "player.colors", "player.miniColors", "player.rhythm", "player.particles", "player.rate", "player.speedPitch", "player.follow", "centerTitle", "stickyAvatar", "profile.tint", "chatThemes", "systemEmoji", "separateTitles", "md.progress", "md.sliders", "md.switches", "md.title", "md.tabs", "md.compose", "md.profile", "md.player"]
 +                    + [2, 3, 6, 10, 11, 12, 14, 16, 17, 18, 19, 20, 21].map { "appearance.\($0)" }
@@ -26486,12 +26598,197 @@ index 00000000..a4f4c225
 +        return ChatModsPythonPlugin.MenuItem(title: title, operation: operation, field: field, prefix: prefix, suffix: suffix, transforms: Array(transforms.reversed()))
 +    }
 +}
+diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsRegistrationDate.swift b/submodules/TelegramUIPreferences/Sources/ChatModsRegistrationDate.swift
+new file mode 100644
+index 00000000..3b3c0fa9
+--- /dev/null
++++ b/submodules/TelegramUIPreferences/Sources/ChatModsRegistrationDate.swift
+@@ -0,0 +1,179 @@
++import Foundation
++
++/// Offline port of exteraGram's RegDateController.LocalRegDates. A Telegram
++/// registration month always wins. The bundled points are not an identity
++/// database and an interpolated month must never be shown as an exact date.
++public struct ChatModsRegistrationDate: Equatable {
++    public static let key = "ChatMods.profile.registrationDate"
++    public enum Source: Equatable {
++        case telegram, table, approximate, earlier, later, photograph, joined, created
++    }
++    public let source: Source
++    public let date: Date
++
++    private static let calendar: Calendar = {
++        var calendar = Calendar(identifier: .gregorian)
++        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
++        return calendar
++    }()
++    private static let earliest = Date(timeIntervalSince1970: 1_375_315_200) // August 2013
++
++    private static func telegramMonth(_ text: String, now: Date) -> Date? {
++        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
++        guard parts.count == 2, (1...2).contains(parts[0].utf8.count), parts[1].utf8.count == 4,
++              parts.allSatisfy({ $0.utf8.allSatisfy { (48...57).contains($0) } }),
++              let month = Int(parts[0]), (1...12).contains(month), let year = Int(parts[1]),
++              let date = self.calendar.date(from: DateComponents(year: year, month: month, day: 1)),
++              date >= self.earliest, date <= now else { return nil }
++        return date
++    }
++
++    struct Table {
++        let points: [(id: Int64, timestamp: Int64)]
++
++        init?(_ data: Data) {
++            // The upstream binary uses InvisibleEncryptor's base-11 alphabet.
++            guard (8...131_072).contains(data.count), let text = String(data: data, encoding: .utf8) else { return nil }
++            var input = text.unicodeScalars.makeIterator()
++            guard input.next()?.value == 0x2001, input.next()?.value == 0x2002 else { return nil }
++            let alphabet: [UInt32: Int] = [
++                0x200a: 0, 0x200b: 1, 0x200c: 2, 0x200f: 3, 0x202f: 4, 0x206a: 5,
++                0x206b: 6, 0x206c: 7, 0x206d: 8, 0x206e: 9, 0x206f: 10
++            ]
++            var json = Data()
++            var value = 0
++            var length = 0
++            while let code = input.next()?.value {
++                if code == 0x2000 {
++                    guard length > 0 else { return nil }
++                    json.append(UInt8(value))
++                    length = 0
++                    value = 0
++                } else {
++                    guard let digit = alphabet[code], length < 3 else { return nil }
++                    value = value * 11 + digit
++                    guard value <= 127 else { return nil }
++                    length += 1
++                }
++            }
++            guard length > 0 else { return nil }
++            json.append(UInt8(value))
++            guard let pairs = try? JSONDecoder().decode([String: Int64].self, from: json),
++                  (2...1000).contains(pairs.count) else { return nil }
++            var points: [(id: Int64, timestamp: Int64)] = []
++            for (key, timestamp) in pairs {
++                guard let id = Int64(key), id > 0, String(id) == key,
++                      (1_375_315_200...4_102_444_800).contains(timestamp) else { return nil }
++                points.append((id, timestamp))
++            }
++            self.points = points.sorted { $0.id < $1.id }
++        }
++
++        func estimate(_ id: Int64) -> ChatModsRegistrationDate? {
++            guard id > 0, let first = self.points.first, let last = self.points.last else { return nil }
++            var low = 0
++            var high = self.points.count
++            while low < high {
++                let middle = low + (high - low) / 2
++                if self.points[middle].id < id {
++                    low = middle + 1
++                } else {
++                    high = middle
++                }
++            }
++            let timestamp: Int64
++            let source: Source
++            if low == self.points.count {
++                timestamp = last.timestamp
++                source = .later
++            } else if self.points[low].id == id {
++                timestamp = self.points[low].timestamp
++                source = .table
++            } else if low == 0 {
++                timestamp = first.timestamp
++                source = .earlier
++            } else {
++                let left = self.points[low - 1]
++                let right = self.points[low]
++                let ratio = Double(id - left.id) / Double(right.id - left.id)
++                // Some adjacent dates run backwards, just as in the Android asset.
++                timestamp = Int64(Double(left.timestamp) + Double(right.timestamp - left.timestamp) * ratio)
++                source = .approximate
++            }
++            return ChatModsRegistrationDate(source: source, date: Date(timeIntervalSince1970: Double(timestamp)))
++        }
++    }
++
++    private static let bundled: Table? = {
++        guard let url = Bundle.main.url(forResource: "ExteraRegistrationDates", withExtension: "bin"),
++              let data = try? Data(contentsOf: url) else { return nil }
++        return Table(data)
++    }()
++
++    public static func user(id: Int64, month: String?, photoChange: Int32?, now: Date = Date()) -> Self? {
++        return self.resolve(id: id, month: month, photoChange: photoChange, now: now, table: self.bundled)
++    }
++
++    static func resolve(id: Int64, month: String?, photoChange: Int32?, now: Date, table: @autoclosure () -> Table?) -> Self? {
++        guard id > 0 else { return nil }
++        if let month, let date = self.telegramMonth(month, now: now) {
++            return Self(source: .telegram, date: date)
++        }
++        let estimate = table()?.estimate(id)
++        if let photoChange {
++            let photo = Date(timeIntervalSince1970: Double(photoChange))
++            if photo >= self.earliest && photo <= now && (estimate == nil || photo < (estimate?.date ?? now)) {
++                return Self(source: .photograph, date: photo)
++            }
++        }
++        guard let estimate, estimate.date <= now else { return nil }
++        return estimate
++    }
++
++    public static func chat(timestamp: Int32, joined: Bool, now: Date = Date()) -> Self? {
++        let date = Date(timeIntervalSince1970: Double(timestamp))
++        guard date >= self.earliest, date <= now else { return nil }
++        return Self(source: joined ? .joined : .created, date: date)
++    }
++
++    public func labels(russian: Bool, timeZone: TimeZone = .current) -> (title: String, value: String, detail: String) {
++        let formatter = DateFormatter()
++        formatter.locale = Locale(identifier: russian ? "ru_RU" : "en_US")
++        formatter.calendar = Self.calendar
++        if self.source == .joined || self.source == .created {
++            formatter.timeZone = timeZone
++            formatter.dateFormat = russian ? "d MMMM yyyy" : "MMM d, yyyy"
++            let text = formatter.string(from: self.date)
++            if self.source == .joined {
++                return (russian ? "Дата вступления" : "Date joined", text,
++                        russian ? "В этот день вы вступили в группу или подписались на канал." : "This is when you joined the group or subscribed to the channel.")
++            } else {
++                return (russian ? "Дата создания" : "Date created", text,
++                        russian ? "Telegram указал этот день как дату создания чата." : "Telegram reports this date as the creation of the chat.")
++            }
++        }
++        // Keep the month stable in every time zone, including west of UTC.
++        formatter.timeZone = Self.calendar.timeZone
++        formatter.dateFormat = "LLLL yyyy"
++        let month = formatter.string(from: self.date)
++        formatter.dateFormat = "MMMM yyyy"
++        let bound = formatter.string(from: self.date)
++        let title = russian ? "Дата регистрации" : "Registration date"
++        let local = russian ? "Оценка по таблице exteraGram на устройстве. Реальный месяц может отличаться." : "Estimated using exteraGram’s local table. The actual month may differ."
++        switch self.source {
++        case .telegram:
++            return (title, month, russian ? "Месяц регистрации указан Telegram. Точный день неизвестен." : "Telegram supplies the month of registration, without the day.")
++        case .earlier:
++            return (title, (russian ? "До " : "Before ") + bound, local)
++        case .later:
++            return (title, (russian ? "После " : "After ") + bound, local)
++        case .photograph:
++            return (title, (russian ? "Не позже " : "By ") + bound,
++                    russian ? "К этому месяцу у аккаунта уже менялось фото профиля. Регистрация могла быть раньше." : "The account had already changed its profile photo by this month. It may have been registered earlier.")
++        case .table, .approximate:
++            return (title, "≈ " + month, local)
++        case .joined, .created:
++            return (title, month, local)
++        }
++    }
++}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsSettingsLinks.swift b/submodules/TelegramUIPreferences/Sources/ChatModsSettingsLinks.swift
 new file mode 100644
-index 00000000..f79d6540
+index 00000000..aeaaa425
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsSettingsLinks.swift
-@@ -0,0 +1,239 @@
+@@ -0,0 +1,240 @@
 +import Foundation
 +
 +public enum ChatModsSettingsPage: String {
@@ -26555,6 +26852,7 @@ index 00000000..f79d6540
 +        Destination("hidePhoneNumber", .general, "Скрыть номер телефона"),
 +        Destination("defaultProfileTab", .general, "Вкладка по умолчанию"),
 +        Destination("showIdAndDc", .general, "Показывать ID и DC"),
++        Destination("registrationDate", .general, "Дата регистрации"),
 +        Destination("hideArchiveFolder", .general, "Скрыть архив из списка чатов"),
 +        Destination("archiveOnPull", .general, "Открывать архив при вытягивании"),
 +        Destination("disableUnarchiveSwipe", .general, "Отключить жест «Вернуть»"),

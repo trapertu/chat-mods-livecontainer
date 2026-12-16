@@ -1,6 +1,6 @@
 # iPhone editor check
 
-Run **Check iPhone editors** manually. It builds a separate simulator app from the unmodified editor sources in telegram-ios.patch, the icon catalog and the pinned Telegram SVG renderer. The host has no Telegram account, credentials, signing profile or photo library. It does not send network requests. This check is independent of the IPA build.
+Run **Check iPhone editors** manually. It builds a separate simulator app from the unmodified editor sources in telegram-ios.patch, the icon catalog and the pinned Telegram SVG renderer. The host has no Telegram account, credentials, signing profile or photo library. Its only HTTP requests go to a local test fixture on the same Mac. This check is independent of the IPA build.
 
 Expected recording, in order
 
@@ -35,3 +35,7 @@ The 10-second M4A fixture contains synthesized silence and five original lines i
 16. The last nonvisual check runs after the screenshots. A second nonpersistent WKWebView requests two tiny images from a loopback-only process on the build Mac. The production URL-rule generator is given a single synthetic domain, 127.0.0.1. From localhost only the cross-site image should disappear. Opening the same page on 127.0.0.1 must work, and both images must return when the rule is removed. No real ad endpoint or Telegram account is involved. The local networking setting is confined to the test app.
 
 17. The links fixture uses production link aliases, badges, context menus and scroll-to-row logic on anonymous sample rows. Blue NEW badges should fit their captions. Opening the Android camera alias must position the named row fully below the header and fade its tint in place. It must leave the row untapped until the separate control test. The complete settings controller and long-press gesture still need an IPA check.
+
+18. On the linked camera row the blue fill and narrow left stripe must cover only the selected row for about 1.45 seconds before fading in place over 0.65 seconds. They must disappear fully and allow taps throughout. No movement or color change should reach adjacent rows. Reduced motion skips the animated part.
+
+19. The dark profile-date sample uses the production month decoder, interpolation, chat dates and Russian labels with synthetic inputs. Telegram's month is shown on its own. The remaining rows must visibly distinguish an estimate, two range bounds, a photo bound, a join date and a creation date. Text must stay left of the calendar and the source note must fit. This sample checks the strings and resource, while the actual Telegram context menus still need a signed IPA.

@@ -71,7 +71,9 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         try await Task.sleep(nanoseconds: 850_000_000)
         self.window?.layoutIfNeeded()
         self.signal(name)
-        for _ in 0..<400 {
+        // A cold simctl screenshot can take over 100 seconds on a busy runner.
+        // Keep the frame still until the runner has actually saved the PNG.
+        for _ in 0..<(name == "01-tabs" ? 1800 : 900) {
             if FileManager.default.fileExists(atPath: self.documents.appendingPathComponent("ack-" + name).path) { return }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
@@ -195,6 +197,7 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         try await self.checkBookmarks(host)
         try await self.checkLanguages()
         try await self.checkSettingsLinks(host)
+        try await self.checkRegistrationDates(host)
         try await self.checkLocalImageRules()
     }
 
@@ -837,11 +840,74 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         let revealed = ChatModsSettingsLinkUI.reveal(target, in: panel, scroll: scroll, tint: tint)
         let frame = button.convert(button.bounds, to: canvas)
         try self.assertUI(revealed && frame.minY >= scroll.frame.minY && frame.maxY < scroll.frame.maxY && !tapped, "Read-only link scrolls to the camera choice without tapping")
+        let overlay = button.subviews.first { $0.accessibilityIdentifier == "exteraSettingHighlight" }
+        try self.assertUI(overlay?.frame == button.bounds && overlay?.isUserInteractionEnabled == false, "Link highlight covers the row and cannot intercept taps")
         try await self.capture("36-link")
+        try await Task.sleep(nanoseconds: 1_500_000_000)
+        try self.assertUI(overlay?.superview == nil, "Link highlight is removed after the fade")
         button.sendActions(for: .touchUpInside)
         try self.assertUI(tapped, "Manual tap still works on a linked row")
     }
 
+
+    private func checkRegistrationDates(_ host: UIView) async throws {
+        typealias Registration = ChatModsRegistrationDate
+        let now = Date(timeIntervalSince1970: 1_798_761_600)
+        guard let exact = Registration.user(id: 1, month: "03.2019", photoChange: nil, now: now),
+              let earlier = Registration.user(id: 1, month: nil, photoChange: nil, now: now),
+              let later = Registration.user(id: .max, month: nil, photoChange: nil, now: now),
+              let bound = Registration.user(id: .max, month: nil, photoChange: 1_577_836_800, now: now),
+              let joined = Registration.chat(timestamp: 1_615_377_600, joined: true, now: now),
+              let created = Registration.chat(timestamp: 1_568_203_200, joined: false, now: now),
+              let estimate = Registration.user(id: 1_230_000_100, month: nil, photoChange: nil, now: now) else { throw Failure("Profile date data missing") }
+        try self.assertUI(exact.source == .telegram && earlier.source == .earlier && later.source == .later && bound.source == .photograph && estimate.source == .approximate, "Bundled registration data and Telegram month priority")
+        let canvas = UIView(frame: host.bounds)
+        canvas.overrideUserInterfaceStyle = .dark
+        canvas.backgroundColor = .systemGroupedBackground
+        host.addSubview(canvas)
+        defer { canvas.removeFromSuperview() }
+        let heading = UILabel(frame: CGRect(x: 22, y: host.safeAreaInsets.top + 10, width: canvas.bounds.width - 44, height: 40))
+        heading.font = .systemFont(ofSize: 24, weight: .bold)
+        heading.text = "Даты в профиле"
+        canvas.addSubview(heading)
+        let samples = [exact, estimate, earlier, later, bound, joined, created]
+        let card = UIView(frame: CGRect(x: 18, y: heading.frame.maxY + 10, width: canvas.bounds.width - 36, height: CGFloat(samples.count) * 70))
+        card.backgroundColor = .secondarySystemGroupedBackground
+        card.layer.cornerRadius = 20
+        card.layer.cornerCurve = .continuous
+        canvas.addSubview(card)
+        for (index, sample) in samples.enumerated() {
+            let item = sample.labels(russian: true, timeZone: TimeZone(secondsFromGMT: 0)!)
+            let y = CGFloat(index) * 70
+            let title = UILabel(frame: CGRect(x: 18, y: y + 11, width: card.bounds.width - 72, height: 23))
+            title.font = .systemFont(ofSize: 17)
+            title.text = item.title
+            card.addSubview(title)
+            let value = UILabel(frame: CGRect(x: 18, y: y + 35, width: card.bounds.width - 72, height: 21))
+            value.font = .systemFont(ofSize: 15)
+            value.text = item.value
+            value.textColor = .secondaryLabel
+            card.addSubview(value)
+            let icon = UIImageView(image: UIImage(systemName: "calendar"))
+            icon.frame = CGRect(x: card.bounds.width - 44, y: y + 24, width: 23, height: 23)
+            icon.tintColor = .label
+            card.addSubview(icon)
+            if index != 0 {
+                let separator = UIView(frame: CGRect(x: 18, y: y, width: card.bounds.width - 36, height: 0.5))
+                separator.backgroundColor = .separator
+                card.addSubview(separator)
+            }
+            guard title.intrinsicContentSize.width <= title.bounds.width && value.intrinsicContentSize.width <= value.bounds.width else { throw Failure("Date label clipped") }
+        }
+        let info = UILabel(frame: CGRect(x: 32, y: card.frame.maxY + 12, width: canvas.bounds.width - 64, height: 86))
+        info.numberOfLines = 0
+        info.font = .systemFont(ofSize: 15)
+        info.textColor = .secondaryLabel
+        info.text = estimate.labels(russian: true).detail
+        canvas.addSubview(info)
+        try await self.capture("37-dates")
+        try self.assertUI(info.frame.maxY < canvas.bounds.height, "Registration labels fit, including the source note")
+    }
 
     private func drawerTable(_ view: UIView) -> UITableView? {
         if let table = view as? UITableView { return table }
