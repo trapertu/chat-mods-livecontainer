@@ -135,5 +135,49 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         let bytes = try ChatModsIconArchive.encode(pack, catalog: catalog)
         let result = try ChatModsIconArchive.decode(bytes, convert: { ChatModsIconFile.template($0, extension: $1) })
         try self.assertUI(result.skipped == 0 && result.pack.custom.count == Icons.resources.count, "All \(Icons.resources.count) resources survive .icons export/import")
+
+        let menu = ChatModsDrawerEditor(onSave: {})
+        nav.setViewControllers([menu], animated: false)
+        try await self.capture("10-menu")
+        let visible = menu.tableView.numberOfRows(inSection: 0)
+        menu.tableView(menu.tableView, didSelectRowAt: first)
+        try self.assertUI(menu.tableView.numberOfRows(inSection: 0) == visible - 1, "Removed archive")
+        menu.tableView(menu.tableView, didSelectRowAt: IndexPath(row: 0, section: 1))
+        try self.assertUI(menu.tableView.numberOfRows(inSection: 0) == visible, "Reinserted archive")
+        menu.tableView(menu.tableView, didSelectRowAt: IndexPath(row: 1, section: 2))
+        menu.tableView.setContentOffset(.zero, animated: false)
+        var selected: ChatModsDrawerPlan.Item?
+        let drawer = ChatModsDrawer(host: window, canOpen: { true }, content: { nav.view }, style: { window.overrideUserInterfaceStyle }, perform: { selected = $0 })
+        let edge = CGPoint(x: 8, y: window.bounds.midY)
+        UserDefaults.standard.set(false, forKey: ChatModsDrawerPlan.enabledKey)
+        try self.assertUI(!drawer.wantsEdge(edge), "Inactive drawer leaves gestures alone")
+        UserDefaults.standard.set(true, forKey: ChatModsDrawerPlan.enabledKey)
+        try self.assertUI(drawer.wantsEdge(edge) && !drawer.wantsEdge(CGPoint(x: 64, y: edge.y)), "Left edge only")
+        try await self.capture("11-ready")
+        for (index, immersive) in [false, true].enumerated() {
+            UserDefaults.standard.set(immersive, forKey: ChatModsDrawerPlan.immersiveKey)
+            window.overrideUserInterfaceStyle = immersive ? .dark : .light
+            drawer.present()
+            try await self.capture(index == 0 ? "12-drawer" : "14-immersive")
+            guard let panel = window.subviews.last, let table = self.drawerTable(panel) else { throw Failure("Drawer table missing") }
+            let expected = ChatModsDrawerPlan.width(available: window.bounds.width) * (immersive ? 1 : 0.3)
+            try self.assertUI(UIAccessibility.isReduceMotionEnabled || abs(nav.view.transform.tx - expected) < 0.5, "Content offset \(expected)")
+            try self.assertUI(table.numberOfSections == 2, "Menu divider")
+            if immersive {
+                try self.assertUI(panel.accessibilityPerformEscape(), "Escape closes drawer")
+            } else {
+                table.delegate?.tableView?(table, didSelectRowAt: first)
+            }
+            try await self.capture(index == 0 ? "13-closed" : "15-closed")
+            try self.assertUI(selected == .archive && nav.view.transform.isIdentity && !drawer.isVisible, "Dismissal restores original geometry")
+        }
+    }
+
+    private func drawerTable(_ view: UIView) -> UITableView? {
+        if let table = view as? UITableView { return table }
+        for child in view.subviews {
+            if let table = self.drawerTable(child) { return table }
+        }
+        return nil
     }
 }

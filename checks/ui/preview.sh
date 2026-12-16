@@ -10,6 +10,7 @@ svg="$RUNNER_TEMP/renderer/submodules/Svg"
 headers="$svg/LegacyImpl/PublicHeaders"
 sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
 target=arm64-apple-ios15.0-simulator
+if [[ "$1" == "build" ]]; then
 mkdir -p "$app" "$out"
 python3 checks/ui/sources.py "$build/src"
 src="$build/src/submodules"
@@ -34,11 +35,14 @@ module Svg "$svg/Sources/Svg.swift"
 module Display "$src/Display/Source/ChatModsInterfaceIcons.swift" "$src/Display/Source/Navigation/ChatModsSplitLayout.swift"
 module TelegramUIPreferences "$src/TelegramUIPreferences/Sources/ChatModsAppearance.swift"
 "${swift[@]}" -module-name EditorCheck "$root/checks/ui/Host.swift" \
-    "$src"/SettingsUI/Sources/*.swift "$src"/GalleryUI/Sources/Items/*.swift \
+    "$src"/SettingsUI/Sources/*.swift "$src"/TabBarUI/Sources/*.swift "$src"/GalleryUI/Sources/Items/*.swift \
     "$build"/*.o -o "$app/Editors"
 cp checks/ui/Info.plist branding/ExteraInterfaceIcons.plist "$app/"
 plutil -lint "$app/Info.plist"
 codesign --force --sign - "$app"
+exit 0
+fi
+if [[ "$1" == "boot" ]]; then
 
 xcrun simctl list devices available -j > "$build/devices.json"
 udid="$(python3 - "$build/devices.json" <<'PY'
@@ -55,23 +59,34 @@ for key, items in devices.items():
         if item.get("isAvailable") and item["name"].startswith("iPhone"):
             phones.append((version, item["name"], item["udid"]))
 if phones:
-    print(max(phones, key=lambda x: (x[0], x[1] in ("iPhone 18 Pro", "iPhone 17 Pro"), x[1]))[2])
+    # Prefer the regular iPhone runtime under the pinned Xcode version.
+    print(max(phones, key=lambda x: (x[0][:2] == (27, 0), x[1] == "iPhone 18 Pro", x[1] == "iPhone 17", x[0], x[1]))[2])
 PY
 )"
 if [[ -z "$udid" ]]; then
     xcrun simctl list runtimes
     runtime="$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print(max((r for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and "iOS-" in r["identifier"]), key=lambda r: tuple(map(int,r["version"].split("."))))["identifier"])')"
-    udid="$(xcrun simctl create EditorPreview com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro "$runtime")"
+    udid="$(xcrun simctl create EditorPreview com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$runtime")"
 fi
-xcrun simctl bootstatus "$udid" -b
 xcrun simctl list devices | grep "$udid"
+echo "$udid" > "$build/device.txt"
+xcrun simctl bootstatus "$udid" -b
 xcrun simctl install "$udid" "$app"
+exit 0
+fi
+[[ "$1" == "capture" ]] || exit 2
+udid="$(cat "$build/device.txt")"
 data="$(xcrun simctl get_app_container "$udid" "$bundle" data)/Documents"
 mkdir -p "$data"
 rec=""
 finish() {
     if [[ -n "$rec" ]]; then
         kill -INT "$rec" 2>/dev/null || true
+        for i in {1..100}; do
+            kill -0 "$rec" 2>/dev/null || break
+            sleep 0.1
+        done
+        kill -TERM "$rec" 2>/dev/null || true
         wait "$rec" || true
     fi
     if [[ -f "$data/report.txt" ]]; then cp "$data/report.txt" "$out/"; cat "$data/report.txt"; fi
@@ -84,9 +99,9 @@ for i in {1..100}; do
     kill -0 "$rec" || { cat "$out/recorder.log"; exit 1; }
     sleep 0.1
 done
-xcrun simctl launch "$udid" "$bundle" -AppleLanguages '(ru)' -AppleLocale ru_RU
+xcrun simctl launch --stdout="$out/app.stdout" --stderr="$out/app.stderr" "$udid" "$bundle" -AppleLanguages '(ru)' -AppleLocale ru_RU
 previous=""
-for i in {1..800}; do
+for i in {1..500}; do
     stage="$(cat "$data/stage.txt" 2>/dev/null || true)"
     case "$stage" in
         done) exit 0 ;;
@@ -103,5 +118,6 @@ for i in {1..800}; do
     sleep 0.15
 done
 xcrun simctl io "$udid" screenshot "$out/timeout.png" || true
+tail -40 "$out/app.stderr" || true
 echo "::error::Simulator did not complete the editor sequence"
 exit 1

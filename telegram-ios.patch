@@ -4320,6 +4320,134 @@ index 00000000..56f731a0
 +    }
 +    return controller
 +}
+diff --git a/submodules/SettingsUI/Sources/ChatModsDrawerEditor.swift b/submodules/SettingsUI/Sources/ChatModsDrawerEditor.swift
+new file mode 100644
+index 00000000..8d8926cf
+--- /dev/null
++++ b/submodules/SettingsUI/Sources/ChatModsDrawerEditor.swift
+@@ -0,0 +1,122 @@
++import UIKit
++import TelegramUIPreferences
++
++final class ChatModsDrawerEditor: UITableViewController {
++    private let original = ChatModsDrawerPlan.read()
++    private lazy var draft = self.original
++    private let onSave: () -> Void
++
++    init(onSave: @escaping () -> Void) {
++        self.onSave = onSave
++        super.init(style: .insetGrouped)
++    }
++
++    required init?(coder: NSCoder) { fatalError() }
++
++    override func viewDidLoad() {
++        super.viewDidLoad()
++        self.title = "Боковое меню"
++        self.navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(self.cancel))
++        self.navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .save, target: self, action: #selector(self.save))
++        self.tableView.register(UITableViewCell.self, forCellReuseIdentifier: "drawer")
++        self.tableView.allowsSelectionDuringEditing = true
++        self.setEditing(true, animated: false)
++    }
++
++    @objc private func cancel() {
++        self.navigationController?.dismiss(animated: true)
++    }
++
++    @objc private func save() {
++        self.draft.save()
++        self.onSave()
++        self.navigationController?.dismiss(animated: true)
++    }
++
++    override func numberOfSections(in tableView: UITableView) -> Int { return 3 }
++
++    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
++        switch section {
++        case 0: return self.draft.items.count
++        case 1: return self.draft.hidden.count
++        default: return 2
++        }
++    }
++
++    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
++        switch section {
++        case 0: return "В меню"
++        case 1: return self.draft.hidden.isEmpty ? nil : "Скрытые пункты"
++        default: return nil
++        }
++    }
++
++    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
++        guard section == 0 else { return nil }
++        return "Перетаскивайте пункты за ручку справа. Нажмите на пункт, чтобы скрыть или вернуть его. В меню должен остаться хотя бы один пункт."
++    }
++
++    override func tableView(_ tableView: UITableView, cellForRowAt path: IndexPath) -> UITableViewCell {
++        let cell = tableView.dequeueReusableCell(withIdentifier: "drawer", for: path)
++        var config = cell.defaultContentConfiguration()
++        let enabled: Bool
++        if path.section < 2 {
++            let item = path.section == 0 ? self.draft.items[path.row] : self.draft.hidden[path.row]
++            enabled = path.section == 1 || item == .divider || self.draft.actionCount > 1
++            config.text = item.title
++            config.textProperties.color = item == .divider ? .secondaryLabel : .label
++            config.image = UIImage(systemName: !enabled ? "lock.fill" : (path.section == 0 ? "minus.circle.fill" : "plus.circle.fill"))
++            config.imageProperties.tintColor = !enabled ? .secondaryLabel : (path.section == 0 ? .systemRed : .systemGreen)
++            cell.accessibilityHint = enabled ? (path.section == 0 ? "Убрать из меню" : "Добавить в меню") : "Последний пункт"
++        } else {
++            enabled = path.row == 0 ? self.draft.canAddDivider : self.draft != ChatModsDrawerPlan()
++            config.text = path.row == 0 ? "Добавить разделитель" : "Вернуть исходное меню"
++            config.image = UIImage(systemName: path.row == 0 ? "plus.circle" : "arrow.counterclockwise")
++            config.textProperties.color = enabled ? .systemBlue : .secondaryLabel
++            config.imageProperties.tintColor = config.textProperties.color
++            cell.accessibilityHint = nil
++        }
++        config.imageProperties.reservedLayoutSize = CGSize(width: 24, height: 24)
++        cell.contentConfiguration = config
++        cell.showsReorderControl = path.section == 0
++        cell.selectionStyle = enabled ? .default : .none
++        cell.accessibilityTraits = enabled ? .button : [.button, .notEnabled]
++        return cell
++    }
++
++    override func tableView(_ tableView: UITableView, didSelectRowAt path: IndexPath) {
++        tableView.deselectRow(at: path, animated: true)
++        switch path.section {
++        case 0: self.draft.remove(at: path.row)
++        case 1: self.draft.add(self.draft.hidden[path.row])
++        default:
++            if path.row == 0 {
++                guard self.draft.canAddDivider else { return }
++                self.draft.add(.divider)
++            } else {
++                self.draft = ChatModsDrawerPlan()
++            }
++        }
++        self.navigationController?.isModalInPresentation = self.draft != self.original
++        tableView.reloadData()
++        if path.section == 1 || (path.section == 2 && path.row == 0) {
++            tableView.scrollToRow(at: IndexPath(row: self.draft.items.count - 1, section: 0), at: .middle, animated: !UIAccessibility.isReduceMotionEnabled)
++        }
++    }
++
++    override func tableView(_ tableView: UITableView, editingStyleForRowAt indexPath: IndexPath) -> UITableViewCell.EditingStyle { return .none }
++    override func tableView(_ tableView: UITableView, shouldIndentWhileEditingRowAt indexPath: IndexPath) -> Bool { return false }
++    override func tableView(_ tableView: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool { return indexPath.section == 0 }
++    override func tableView(_ tableView: UITableView, targetIndexPathForMoveFromRowAt source: IndexPath, toProposedIndexPath proposed: IndexPath) -> IndexPath {
++        if proposed.section != 0 { return IndexPath(row: self.draft.items.count - 1, section: 0) }
++        return proposed
++    }
++
++    override func tableView(_ tableView: UITableView, moveRowAt source: IndexPath, to destination: IndexPath) {
++        guard source.section == 0 && destination.section == 0 else { return }
++        self.draft.move(from: source.row, to: destination.row)
++        self.navigationController?.isModalInPresentation = self.draft != self.original
++        // Refresh the reset action without interfering with UIKit's move animation.
++        tableView.reloadRows(at: [IndexPath(row: 1, section: 2)], with: .none)
++    }
++}
 diff --git a/submodules/SettingsUI/Sources/ChatModsIconArchive.swift b/submodules/SettingsUI/Sources/ChatModsIconArchive.swift
 new file mode 100644
 index 00000000..223793af
@@ -5085,10 +5213,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..1b211019
+index 00000000..8cbf186c
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2778 @@
+@@ -0,0 +1,2792 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -5819,6 +5947,19 @@ index 00000000..1b211019
 +                picker("Подсветка строки", "player.progress", ["Целиком", "По горизонтали", "По вертикали"], 1)
 +            ], "При нажатии на кнопку текста выбранным сервисам передаются название, исполнитель и длительность. Сначала проверяется LRCLIB. Для перехода по треку нажмите на строку синхронизированного текста. После изменения настроек заново откройте плеер.")
 +        case .navigation:
++            var drawerRows = [pref("Боковое меню", "navigation.drawer")]
++            if flag("navigation.drawer") {
++                drawerRows.append(pref("Сдвигать экран целиком", "navigation.drawerImmersive", note: "При открытии меню содержимое сдвигается на всю ширину панели."))
++            }
++            drawerRows.append(row("Пункты меню", icon: "line.3.horizontal", note: "Действия, порядок и разделители") { screen in
++                guard let presenter = screen.widgetPresenter else { return }
++                let editor = ChatModsDrawerEditor(onSave: { [weak screen] in screen?.rebuild() })
++                let navigation = UINavigationController(rootViewController: editor)
++                navigation.overrideUserInterfaceStyle = screen.view.overrideUserInterfaceStyle
++                navigation.modalPresentationStyle = .pageSheet
++                presenter.present(navigation, animated: true)
++            })
++            section("Главное меню", drawerRows, "Проведите вправо от самого левого края на главной вкладке. В открытом чате этот жест по-прежнему возвращает к списку. В свёрнутой панели меню также доступно по кнопке вкладок.")
 +            section("Лента каналов", [
 +                toggle("Вкладка «Лента»", flag("feed.enabled")) { screen, value in
 +                    save("feed.enabled", value)
@@ -6466,6 +6607,7 @@ index 00000000..1b211019
 +        ]),
 +        (.navigation, [
 +            "Лента каналов", "Вкладка «Лента»", "Включать архивные каналы", "Счётчик ленты",
++            "Боковое меню", "Пункты меню", "Сдвигать экран целиком", "Разделитель", "Главное меню",
 +            "Вид панели", "Порядок вкладок", "При запуске", "Свернуть в кнопку", "Плавающая компактная",
 +            "Планшетный режим", "Ширина списка чатов", "Две колонки",
 +            "Скрыть подписи вкладок",
@@ -8373,8 +8515,278 @@ index 950db811..5f36e449 100644
          "//submodules/ComponentFlow",
          "//submodules/Components/ComponentDisplayAdapters",
          "//submodules/TelegramUI/Components/TabBarComponent",
+diff --git a/submodules/TabBarUI/Sources/ChatModsDrawer.swift b/submodules/TabBarUI/Sources/ChatModsDrawer.swift
+new file mode 100644
+index 00000000..755698c2
+--- /dev/null
++++ b/submodules/TabBarUI/Sources/ChatModsDrawer.swift
+@@ -0,0 +1,264 @@
++import UIKit
++import Display
++import TelegramUIPreferences
++
++/// The pan recognizer lives on the root tab container. A pushed chat retains
++/// Telegram's own edge gesture, and a disabled drawer never claims a touch.
++final class ChatModsDrawer: NSObject, UIGestureRecognizerDelegate {
++    private weak var host: UIView?
++    private let canOpen: () -> Bool
++    private let content: () -> UIView?
++    private let style: () -> UIUserInterfaceStyle
++    private let perform: (ChatModsDrawerPlan.Item) -> Void
++    private var panel: ChatModsDrawerPanel?
++    private let edge = UIPanGestureRecognizer()
++
++    init(host: UIView, canOpen: @escaping () -> Bool, content: @escaping () -> UIView?, style: @escaping () -> UIUserInterfaceStyle, perform: @escaping (ChatModsDrawerPlan.Item) -> Void) {
++        self.host = host
++        self.canOpen = canOpen
++        self.content = content
++        self.style = style
++        self.perform = perform
++        super.init()
++        self.edge.maximumNumberOfTouches = 1
++        self.edge.addTarget(self, action: #selector(self.onEdge(_:)))
++        self.edge.delegate = self
++        host.addGestureRecognizer(self.edge)
++        NotificationCenter.default.addObserver(self, selector: #selector(self.cancel), name: UIApplication.willResignActiveNotification, object: nil)
++    }
++
++    var isVisible: Bool { return self.panel != nil }
++
++    func wantsEdge(_ point: CGPoint) -> Bool {
++        guard let host = self.host, self.panel == nil, host.window != nil,
++              point.x <= host.safeAreaInsets.left + 22, point.y > host.safeAreaInsets.top,
++              point.y < host.bounds.height - host.safeAreaInsets.bottom - 58,
++              UserDefaults.standard.bool(forKey: ChatModsDrawerPlan.enabledKey) else { return false }
++        return self.canOpen()
++    }
++
++    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
++        return self.wantsEdge(touch.location(in: self.host))
++    }
++
++    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
++        let v = self.edge.velocity(in: self.host)
++        return self.panel == nil && v.x > abs(v.y) && self.canOpen()
++    }
++
++    // A folder's horizontal scroll view must yield only at the leading edge.
++    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
++        return otherGestureRecognizer is UIPanGestureRecognizer
++    }
++
++    @objc private func onEdge(_ gesture: UIPanGestureRecognizer) {
++        switch gesture.state {
++        case .began:
++            self.present(interactive: true)
++            self.panel?.drag(gesture, fromOpen: false)
++        case .changed, .ended, .cancelled, .failed:
++            self.panel?.drag(gesture, fromOpen: false)
++        default: break
++        }
++    }
++
++    func present(interactive: Bool = false) {
++        guard let host = self.host, host.window != nil, self.panel == nil, self.canOpen() else { return }
++        let panel = ChatModsDrawerPanel(frame: host.bounds, content: self.content()) { [weak self] action in
++            guard let self else { return }
++            self.panel = nil
++            if let action { self.perform(action) }
++        }
++        panel.overrideUserInterfaceStyle = self.style()
++        panel.autoresizingMask = [.flexibleWidth, .flexibleHeight]
++        self.panel = panel
++        host.addSubview(panel)
++        panel.setNeedsLayout()
++        panel.layoutIfNeeded()
++        if !interactive { panel.settle(open: true) }
++    }
++
++    @objc func cancel() { self.panel?.cancel() }
++}
++
++private final class ChatModsDrawerPanel: UIView, UITableViewDelegate, UITableViewDataSource, UIGestureRecognizerDelegate {
++    typealias Item = ChatModsDrawerPlan.Item
++    private let sections = ChatModsDrawerPlan.read().sections
++    private let immersive = UserDefaults.standard.bool(forKey: ChatModsDrawerPlan.immersiveKey)
++    private let backdrop = UIButton(type: .custom)
++    private let surface = UIView()
++    private let table = UITableView(frame: .zero, style: .plain)
++    private let heading = UILabel()
++    private let close = UIButton(type: .system)
++    private weak var movingContent: UIView?
++    private let finished: (Item?) -> Void
++    private var width: CGFloat = 0
++    private var progress: CGFloat = 0
++    private var animating = false
++    private var ended = false
++
++    init(frame: CGRect, content: UIView?, finished: @escaping (Item?) -> Void) {
++        self.finished = finished
++        if let content, content.transform.isIdentity && !UIAccessibility.isReduceMotionEnabled {
++            self.movingContent = content
++        }
++        super.init(frame: frame)
++        self.accessibilityViewIsModal = true
++        self.backdrop.backgroundColor = .black
++        self.backdrop.isAccessibilityElement = false
++        self.backdrop.addTarget(self, action: #selector(self.closePanel), for: .touchUpInside)
++        self.addSubview(self.backdrop)
++        self.surface.backgroundColor = .systemBackground
++        self.surface.layer.cornerRadius = 24
++        self.surface.layer.cornerCurve = .continuous
++        self.surface.layer.maskedCorners = [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
++        self.surface.clipsToBounds = true
++        self.addSubview(self.surface)
++        self.heading.font = .preferredFont(forTextStyle: .title2)
++        self.heading.adjustsFontForContentSizeCategory = true
++        self.heading.adjustsFontSizeToFitWidth = true
++        self.heading.minimumScaleFactor = 0.7
++        self.heading.text = "exteraGram"
++        self.heading.accessibilityTraits = .header
++        self.surface.addSubview(self.heading)
++        self.close.setImage(UIImage(systemName: "xmark.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 22)), for: .normal)
++        self.close.tintColor = .secondaryLabel
++        self.close.accessibilityLabel = "Закрыть меню"
++        self.close.addTarget(self, action: #selector(self.closePanel), for: .touchUpInside)
++        self.surface.addSubview(self.close)
++        self.table.delegate = self
++        self.table.dataSource = self
++        self.table.register(UITableViewCell.self, forCellReuseIdentifier: "drawerItem")
++        self.table.contentInsetAdjustmentBehavior = .never
++        self.table.separatorStyle = .none
++        self.table.sectionHeaderTopPadding = 0
++        self.table.rowHeight = UITableView.automaticDimension
++        self.table.estimatedRowHeight = 52
++        self.table.alwaysBounceVertical = false
++        self.surface.addSubview(self.table)
++        let dismiss = UIPanGestureRecognizer(target: self, action: #selector(self.onDismiss(_:)))
++        dismiss.maximumNumberOfTouches = 1
++        dismiss.delegate = self
++        self.addGestureRecognizer(dismiss)
++    }
++
++    required init?(coder: NSCoder) { fatalError() }
++
++    override func layoutSubviews() {
++        super.layoutSubviews()
++        self.backdrop.frame = self.bounds
++        self.width = ChatModsDrawerPlan.width(available: self.bounds.width)
++        let x = self.safeAreaInsets.left
++        let y = self.safeAreaInsets.top + 6
++        let available = max(0, self.width - x)
++        self.surface.bounds = CGRect(x: 0, y: 0, width: self.width, height: self.bounds.height)
++        self.surface.center = CGPoint(x: self.width / 2, y: self.bounds.midY)
++        self.heading.frame = CGRect(x: x + 20, y: y, width: max(0, available - 84), height: 48)
++        self.close.frame = CGRect(x: self.width - 56, y: y, width: 48, height: 48)
++        self.table.frame = CGRect(x: x, y: y + 58, width: available, height: max(0, self.bounds.height - y - 58))
++        self.table.contentInset.bottom = self.safeAreaInsets.bottom + 12
++        self.apply(self.progress)
++    }
++
++    private func apply(_ value: CGFloat) {
++        self.progress = min(1, max(0, value))
++        self.backdrop.alpha = self.progress * (self.immersive ? 0.62 : 0.34)
++        self.surface.transform = CGAffineTransform(translationX: self.width * (self.progress - 1), y: 0)
++        self.movingContent?.transform = CGAffineTransform(translationX: self.width * self.progress * (self.immersive ? 1 : 0.3), y: 0)
++    }
++
++    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
++        guard let pan = gestureRecognizer as? UIPanGestureRecognizer, !self.animating, self.progress == 1 else { return false }
++        let v = pan.velocity(in: self)
++        return v.x < -abs(v.y)
++    }
++
++    @objc private func onDismiss(_ gesture: UIPanGestureRecognizer) {
++        self.drag(gesture, fromOpen: true)
++    }
++
++    func drag(_ gesture: UIPanGestureRecognizer, fromOpen: Bool) {
++        guard !self.animating, self.width > 0 else { return }
++        switch gesture.state {
++        case .began, .changed:
++            self.apply((fromOpen ? 1 : 0) + gesture.translation(in: self).x / self.width)
++        case .ended:
++            self.settle(open: ChatModsDrawerPlan.settle(open: fromOpen, progress: self.progress, velocity: gesture.velocity(in: self)))
++        case .cancelled, .failed: self.settle(open: fromOpen)
++        default: break
++        }
++    }
++
++    @objc private func closePanel() { self.settle(open: false) }
++
++    override func accessibilityPerformEscape() -> Bool {
++        self.closePanel()
++        return true
++    }
++
++    func settle(open: Bool, action: Item? = nil) {
++        guard !self.animating, !self.ended else { return }
++        self.animating = true
++        let end: CGFloat = open ? 1 : 0
++        let duration = UIAccessibility.isReduceMotionEnabled ? 0 : max(0.1, 0.30 * Double(abs(end - self.progress)))
++        UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
++            self.apply(end)
++        }, completion: { [weak self] _ in
++            guard let self, !self.ended else { return }
++            self.animating = false
++            if open {
++                UIAccessibility.post(notification: .screenChanged, argument: self.heading)
++            } else {
++                self.finish(action)
++            }
++        })
++    }
++
++    func cancel() {
++        guard !self.ended else { return }
++        self.finish(nil)
++    }
++
++    private func finish(_ action: Item?) {
++        self.ended = true
++        self.movingContent?.layer.removeAnimation(forKey: "transform")
++        self.movingContent?.transform = .identity
++        self.removeFromSuperview()
++        self.finished(action)
++        if action == nil { UIAccessibility.post(notification: .screenChanged, argument: nil) }
++    }
++
++    func numberOfSections(in tableView: UITableView) -> Int { return self.sections.count }
++    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { return self.sections[section].count }
++    func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat { return section == 0 ? 0 : 17 }
++
++    func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
++        guard section != 0 else { return nil }
++        let header = UIView()
++        header.backgroundColor = .systemBackground
++        let line = UIView(frame: CGRect(x: 18, y: 8, width: max(0, tableView.bounds.width - 36), height: 1 / max(1, self.traitCollection.displayScale)))
++        line.autoresizingMask = .flexibleWidth
++        line.backgroundColor = .separator
++        header.addSubview(line)
++        return header
++    }
++
++    func tableView(_ tableView: UITableView, cellForRowAt path: IndexPath) -> UITableViewCell {
++        let cell = tableView.dequeueReusableCell(withIdentifier: "drawerItem", for: path)
++        let item = self.sections[path.section][path.row]
++        var config = cell.defaultContentConfiguration()
++        config.text = item.title
++        config.image = ChatModsInterfaceIcons.image(.menu, key: item.symbol) ?? UIImage(systemName: item.symbol)
++        config.imageProperties.tintColor = .label
++        config.imageProperties.reservedLayoutSize = CGSize(width: 26, height: 26)
++        config.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 13, leading: 18, bottom: 13, trailing: 12)
++        cell.contentConfiguration = config
++        cell.accessibilityTraits = .button
++        return cell
++    }
++
++    func tableView(_ tableView: UITableView, didSelectRowAt path: IndexPath) {
++        tableView.deselectRow(at: path, animated: true)
++        self.settle(open: false, action: self.sections[path.section][path.row])
++    }
++}
 diff --git a/submodules/TabBarUI/Sources/TabBarContollerNode.swift b/submodules/TabBarUI/Sources/TabBarContollerNode.swift
-index 128c538e..ec0f7efd 100644
+index 128c538e..5333c8eb 100644
 --- a/submodules/TabBarUI/Sources/TabBarContollerNode.swift
 +++ b/submodules/TabBarUI/Sources/TabBarContollerNode.swift
 @@ -3,6 +3,7 @@ import UIKit
@@ -8401,16 +8813,18 @@ index 128c538e..ec0f7efd 100644
          }
      }
      
-@@ -61,6 +64,8 @@ final class TabBarControllerNode: ASDisplayNode {
+@@ -61,6 +64,10 @@ final class TabBarControllerNode: ASDisplayNode {
      private let contextAction: (Int, ContextExtractedContentContainingView, ContextGesture) -> Void
      
      private let tabBarView = ComponentView<Empty>()
 +    private var modsMenuButton: UIButton?
 +    private var modsBarEnabled = true
++    var modsDrawerAllowed: Bool { return self.modsBarEnabled && !self.tabBarHidden }
++    var modsOpenDrawer: (() -> Void)?
      
      private let disabledOverlayNode: ASDisplayNode
      private var toolbar: ComponentView<Empty>?
-@@ -99,6 +104,7 @@ final class TabBarControllerNode: ASDisplayNode {
+@@ -99,6 +106,7 @@ final class TabBarControllerNode: ASDisplayNode {
              }
              if let tabBarView = self.tabBarView.view {
                  self.view.bringSubviewToFront(tabBarView)
@@ -8418,7 +8832,7 @@ index 128c538e..ec0f7efd 100644
              }
          }
          
-@@ -173,9 +179,14 @@ final class TabBarControllerNode: ASDisplayNode {
+@@ -173,9 +181,14 @@ final class TabBarControllerNode: ASDisplayNode {
      
      override func didLoad() {
          super.didLoad()
@@ -8433,7 +8847,7 @@ index 128c538e..ec0f7efd 100644
      
      @objc private func disabledTapGesture(_ recognizer: UITapGestureRecognizer) {
          if case .ended = recognizer.state {
-@@ -192,6 +203,8 @@ final class TabBarControllerNode: ASDisplayNode {
+@@ -192,6 +205,8 @@ final class TabBarControllerNode: ASDisplayNode {
      }
      
      func updateIsTabBarEnabled(_ value: Bool, transition: ContainedViewLayoutTransition) {
@@ -8442,7 +8856,7 @@ index 128c538e..ec0f7efd 100644
          transition.updateAlpha(node: self.disabledOverlayNode, alpha: value ? 0.0 : 1.0)
      }
      
-@@ -237,7 +250,16 @@ final class TabBarControllerNode: ASDisplayNode {
+@@ -237,7 +252,16 @@ final class TabBarControllerNode: ASDisplayNode {
          panelsBottomInset = tabBarFloatingBottomInset(bottomInset: panelsBottomInset)
  
          let sidePlacement = self.sidePlacement(for: params.layout)
@@ -8460,7 +8874,7 @@ index 128c538e..ec0f7efd 100644
          // Where iOS 27 would switch its tab bar to the wide variant (a vertically compact phone, the bar at least
          // 568pt wide), the bar keeps its own horizontal layout; elsewhere a horizontal bar takes iOS 27's portrait one.
          let isWide = params.layout.size.width > params.layout.size.height && params.layout.size.width >= 568.0
-@@ -360,10 +382,11 @@ final class TabBarControllerNode: ASDisplayNode {
+@@ -360,10 +384,11 @@ final class TabBarControllerNode: ASDisplayNode {
                  outerInsets: UIEdgeInsets(top: 0.0, left: tabBarSideInset, bottom: tabBarBottomInset, right: tabBarSideInset),
                  axis: sidePlacement == nil ? .horizontal : .vertical,
                  isCompact: isCompact,
@@ -8474,7 +8888,7 @@ index 128c538e..ec0f7efd 100644
          )
          let tabBarFrame: CGRect
          if let sidePlacement {
-@@ -399,7 +422,25 @@ final class TabBarControllerNode: ASDisplayNode {
+@@ -399,7 +424,25 @@ final class TabBarControllerNode: ASDisplayNode {
              tabBarFrameTransition.updateFrame(view: tabBarComponentView, frame: tabBarFrame)
              transition.updateAlpha(layer: tabBarComponentView.layer, alpha: tabBarAlpha)
              // A hidden bar is moved below the screen, not removed: VoiceOver must not reach it there.
@@ -8501,7 +8915,7 @@ index 128c538e..ec0f7efd 100644
          }
          
          tabBarFrameTransition.updateFrame(node: self.disabledOverlayNode, frame: tabBarFrame)
-@@ -503,10 +544,57 @@ final class TabBarControllerNode: ASDisplayNode {
+@@ -503,10 +546,62 @@ final class TabBarControllerNode: ASDisplayNode {
              // toolbar at the bottom needs an inset.
              return params.toolbar != nil ? panelsBottomInset + toolbarHeight : nil
          }
@@ -8544,6 +8958,11 @@ index 128c538e..ec0f7efd 100644
 +                    self?.activateSearch()
 +                })
 +            }
++            if UserDefaults.standard.bool(forKey: ChatModsDrawerPlan.enabledKey) {
++                items.append(UIAction(title: russian ? "Боковое меню" : "Side menu", image: UIImage(systemName: "sidebar.left")) { [weak self] _ in
++                    self?.modsOpenDrawer?()
++                })
++            }
 +            let restore = UIAction(title: russian ? "Вернуть панель" : "Show tab bar", image: UIImage(systemName: "rectangle.bottomthird.inset.filled")) { _ in
 +                var plan = ChatModsNavigation.current
 +                plan.mode = .standard
@@ -8560,7 +8979,7 @@ index 128c538e..ec0f7efd 100644
          guard let tabBarView = self.tabBarView.view as? TabBarComponent.View else {
              return nil
          }
-@@ -517,6 +605,7 @@ final class TabBarControllerNode: ASDisplayNode {
+@@ -517,6 +612,7 @@ final class TabBarControllerNode: ASDisplayNode {
      }
      
      func isPointInsideContentArea(point: CGPoint) -> Bool {
@@ -8568,6 +8987,74 @@ index 128c538e..ec0f7efd 100644
          guard let tabBarView = self.tabBarView.view else {
              return false
          }
+diff --git a/submodules/TabBarUI/Sources/TabBarController.swift b/submodules/TabBarUI/Sources/TabBarController.swift
+index ff6ddbf6..194e0dc1 100644
+--- a/submodules/TabBarUI/Sources/TabBarController.swift
++++ b/submodules/TabBarUI/Sources/TabBarController.swift
+@@ -4,6 +4,7 @@ import AsyncDisplayKit
+ import SwiftSignalKit
+ import Display
+ import TelegramPresentationData
++import TelegramUIPreferences
+ 
+ public final class TabBarItemInfo: NSObject {
+     public let previewing: Bool
+@@ -167,6 +168,7 @@ open class TabBarControllerImpl: ViewController, TabBarController {
+         } set(value) {
+             let index = max(0, min(self.controllers.count - 1, value))
+             if self._selectedIndex != index {
++                self.modsDrawer?.cancel()
+                 self._selectedIndex = index
+                 
+                 self.updateSelectedIndex(animated: true)
+@@ -204,6 +206,9 @@ open class TabBarControllerImpl: ViewController, TabBarController {
+     /// (`takesSwipesBetweenTabs` is false, so the chat lists' folder pagers keep their outward swipes and the story
+     /// camera's, as before the swipe) and loads no tab ahead of time beside the selected one.
+     public var swipesBetweenTabsDisabled: () -> Bool = { false }
++    public var modsDrawerAvailable: (() -> Bool)?
++    public var modsDrawerAction: ((ChatModsDrawerPlan.Item) -> Void)?
++    private var modsDrawer: ChatModsDrawer?
+     
+     private var theme: PresentationTheme
+     private var strings: PresentationStrings
+@@ -397,6 +402,21 @@ open class TabBarControllerImpl: ViewController, TabBarController {
+         tabSwipeRecognizer.cancelsTouchesInView = true
+         self.tabSwipeRecognizer = tabSwipeRecognizer
+         self.displayNode.view.addGestureRecognizer(tabSwipeRecognizer)
++        self.modsDrawer = ChatModsDrawer(host: self.displayNode.view, canOpen: { [weak self] in
++            guard let self, self.didAppear, self.tabSwipe == nil, self.currentController?.toolbar == nil,
++                  self.tabBarControllerNode.modsDrawerAllowed, self.modsDrawerAction != nil,
++                  UserDefaults.standard.bool(forKey: ChatModsDrawerPlan.enabledKey) else { return false }
++            return self.modsDrawerAvailable?() == true
++        }, content: { [weak self] in
++            self?.currentController?.view
++        }, style: { [weak self] in
++            self?.theme.overallDarkAppearance == true ? .dark : .light
++        }, perform: { [weak self] item in
++            self?.modsDrawerAction?(item)
++        })
++        self.tabBarControllerNode.modsOpenDrawer = { [weak self] in
++            self?.modsDrawer?.present()
++        }
+         
+         self.updateSelectedIndex()
+         self.displayNodeDidLoad()
+@@ -534,6 +554,7 @@ open class TabBarControllerImpl: ViewController, TabBarController {
+         if let tabSwipe = self.tabSwipe, !tabSwipe.isSettling {
+             return tabSwipe.directions
+         }
++        if self.modsDrawer?.isVisible == true || self.modsDrawer?.wantsEdge(point) == true { return [] }
+         guard self.takesSwipesBetweenTabs else {
+             return []
+         }
+@@ -1039,6 +1060,7 @@ open class TabBarControllerImpl: ViewController, TabBarController {
+     }
+     
+     override open func viewWillDisappear(_ animated: Bool) {
++        self.modsDrawer?.cancel()
+         // A swipe between tabs does not outlast the tab bar's time on screen, nor begins once it is leaving (a finger
+         // already down when a push starts).
+         self.finishTabSwipeImmediately()
 diff --git a/submodules/TelegramCore/Sources/Account/Account.swift b/submodules/TelegramCore/Sources/Account/Account.swift
 index c3f81b5f..79e927c3 100644
 --- a/submodules/TelegramCore/Sources/Account/Account.swift
@@ -18493,7 +18980,7 @@ index 4c17d35e..ee8349c5 100644
                  guard let strongSelf = self, let context = context else {
                      return
 diff --git a/submodules/TelegramUI/Sources/TelegramRootController.swift b/submodules/TelegramUI/Sources/TelegramRootController.swift
-index 66e74ffe..bd10b2d1 100644
+index 66e74ffe..2091c1d5 100644
 --- a/submodules/TelegramUI/Sources/TelegramRootController.swift
 +++ b/submodules/TelegramUI/Sources/TelegramRootController.swift
 @@ -5,6 +5,7 @@ import AsyncDisplayKit
@@ -18541,7 +19028,7 @@ index 66e74ffe..bd10b2d1 100644
          
          if needsRootWallpaperBackgroundNode {
              let detailsPlaceholderNode: DetailsChatPlaceholderNode
-@@ -203,7 +207,41 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+@@ -203,15 +207,58 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
          super.containerLayoutUpdated(layout, transition: transition)
      }
      
@@ -18582,8 +19069,17 @@ index 66e74ffe..bd10b2d1 100644
 +        NotificationCenter.default.addObserver(self, selector: #selector(self.modsFeedDidChange), name: ChatModsNavigation.changed, object: nil)
          let tabBarController = TabBarControllerImpl(theme: self.presentationData.theme, strings: self.presentationData.strings)
          tabBarController.navigationPresentation = .master
++        tabBarController.modsDrawerAvailable = { [weak self, weak tabBarController] in
++            guard let self, let tabBarController, self.viewControllers.count == 1,
++                  self.viewControllers.first === tabBarController, self.presentedViewController == nil,
++                  tabBarController.presentedViewController == nil else { return false }
++            return (tabBarController.currentController as? ChatListController)?.isSearchActive != true
++        }
++        tabBarController.modsDrawerAction = { [weak self] item in
++            self?.openDrawerItem(item)
++        }
          // The server's killswitch for swipes between tabs: any value turns them off, from the next swipe on.
-@@ -211,7 +249,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+         tabBarController.swipesBetweenTabsDisabled = { [weak self] in
              guard let self else {
                  return false
              }
@@ -18592,7 +19088,7 @@ index 66e74ffe..bd10b2d1 100644
          }
          let chatListController = self.context.sharedContext.makeChatListController(context: self.context, location: .chatList(groupId: .root), controlsHistoryPreload: true, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: !GlobalExperimentalSettings.isAppStoreBuild, isSideList: false)
          if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
-@@ -222,24 +260,11 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+@@ -222,24 +269,11 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
          // Created even when hidden, like the calls tab: `updateRootControllers` shows and hides it.
          let newsController = NewsScreen(context: self.context)
          
@@ -18618,7 +19114,7 @@ index 66e74ffe..bd10b2d1 100644
          var restoreSettignsController: (ViewController & SettingsController)?
          if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
              restoreSettignsController = sharedContext.switchingData.settingsController
-@@ -267,16 +292,15 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+@@ -267,16 +301,15 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
              }
              strongSelf.pushViewController(debugController(sharedContext: strongSelf.context.sharedContext, context: strongSelf.context))
          }
@@ -18639,7 +19135,7 @@ index 66e74ffe..bd10b2d1 100644
          self.rootTabController = tabBarController
          self.pushViewController(tabBarController, animated: false)
      }
-@@ -285,27 +309,17 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+@@ -285,27 +318,85 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
          guard let rootTabController = self.rootTabController as? TabBarControllerImpl else {
              return
          }
@@ -18649,9 +19145,6 @@ index 66e74ffe..bd10b2d1 100644
 -        }
 -        if showCallsTab {
 -            controllers.append(self.callListController!)
--        }
--        if showNewsTab, let newsController = self.newsController {
--            controllers.append(newsController)
 +        let tabs = self.modsTabs(showCalls: showCallsTab, showNews: showNewsTab, plan: ChatModsNavigation.current)
 +        let controllers = tabs.map { $0.1 }
 +        guard !controllers.isEmpty else { return }
@@ -18660,23 +19153,92 @@ index 66e74ffe..bd10b2d1 100644
 +        if controllers.count != rootTabController.controllers.count || !zip(controllers, rootTabController.controllers).allSatisfy({ $0.0 === $0.1 }) {
 +            rootTabController.setControllers(controllers, selectedIndex: selected)
          }
+-        if showNewsTab, let newsController = self.newsController {
+-            controllers.append(newsController)
+-        }
 -        controllers.append(self.chatListController!)
 -        controllers.append(self.accountSettingsController!)
--
++        rootTabController.updateLayout()
++    }
+ 
 -        // A removed selected tab would otherwise fall back to index 0 (Contacts): select Chats instead.
 -        var selectedIndex: Int?
 -        if let currentController = rootTabController.currentController, !controllers.contains(where: { $0 === currentController }) {
 -            selectedIndex = controllers.firstIndex(where: { $0 === self.chatListController })
--        }
++    private func openDrawerItem(_ item: ChatModsDrawerPlan.Item) {
++        guard let tabs = self.rootTabController, self.viewControllers.count == 1 else { return }
++        let context = self.context
++        switch item {
++        case .divider:
++            break
++        case .profile, .saved:
++            let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
++            |> deliverOnMainQueue).startStandalone(next: { [weak self] peer in
++                guard let self, let peer, self.viewControllers.count == 1 else { return }
++                if item == .saved {
++                    context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: self, context: context, chatLocation: .peer(peer), useExisting: true))
++                } else {
++                    Task { @MainActor [weak self] in
++                        context.sharedContext.pushPeerInfoController(context: context, peer: peer, mode: .myProfile, push: { [weak self] controller in
++                            self?.pushViewController(controller)
++                        })
++                    }
++                }
++            })
++        case .archive:
++            self.pushViewController(context.sharedContext.makeChatListController(context: context, location: .chatList(groupId: .archive), controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false, isSideList: false))
++        case .newGroup:
++            let picker = context.sharedContext.makeContactMultiselectionController(ContactMultiselectionControllerParams(context: context, mode: .groupCreation(isCall: false), onlyWriteable: true))
++            self.pushViewController(picker)
++            let _ = (picker.result |> take(1) |> deliverOnMainQueue).startStandalone(next: { [weak self] result in
++                guard let self, case let .result(selection, _) = result else { return }
++                let peers: [EnginePeer.Id] = selection.compactMap { id in
++                    if case let .peer(peerId) = id { return peerId }
++                    return nil
++                }
++                self.pushViewController(context.sharedContext.makeCreateGroupController(context: context, peerIds: peers, initialTitle: nil, mode: .generic, completion: nil))
++            })
++        case .contacts:
++            if let index = tabs.controllers.firstIndex(where: { $0 === self.contactsController }) {
++                tabs.selectedIndex = index
++            } else {
++                let controller = ContactsController(context: context, mode: .navigation)
++                self.pushedContactsController = controller
++                self.pushViewController(controller)
++            }
++        case .newChannel:
++            self.pushViewController(createChannelController(context: context))
++        case .calls:
++            if let index = tabs.controllers.firstIndex(where: { $0 === self.callListController }) {
++                tabs.selectedIndex = index
++            } else {
++                self.pushViewController(CallListController(context: context, mode: .navigation))
++            }
++        case .settings:
++            self.openSettings(edit: false)
++        case .browser:
++            self.pushViewController(webBrowserSettingsController(context: context))
++        case .devices:
++            self.pushViewController(recentSessionsController(context: context, activeSessionsContext: context.engine.privacy.activeSessions(), webSessionsContext: context.engine.privacy.webSessions(), websitesOnly: false))
++        case .feed:
++            if let index = tabs.controllers.firstIndex(where: { $0 === self.modsFeed }) {
++                tabs.selectedIndex = index
++            } else {
++                self.pushViewController(ChatModsFeedController(context: context, standalone: true))
++            }
++        case .extera:
++            self.pushViewController(chatModsSettingsController(context: context))
++        case .search:
++            self.openChatsController(activateSearch: true)
+         }
 -        rootTabController.setControllers(controllers, selectedIndex: selectedIndex)
-+        rootTabController.updateLayout()
      }
 -    
 +
      public func openChatsController(activateSearch: Bool, filter: ChatListSearchFilter = .chats, query: String? = nil) {
          guard let rootTabController = self.rootTabController else {
              return
-@@ -1015,3 +1029,308 @@ extension MediaEditorScreenImpl.Result: @retroactive MediaEditorScreenResult {
+@@ -1015,3 +1106,321 @@ extension MediaEditorScreenImpl.Result: @retroactive MediaEditorScreenResult {
      }
  }
  #endif
@@ -18698,6 +19260,8 @@ index 66e74ffe..bd10b2d1 100644
 +    private let bar = UISearchBar()
 +    private let filter = UIButton(type: .system)
 +    private let manage = UIButton(type: .system)
++    private let standalone: Bool
++    private let backButton = UIButton(type: .system)
 +    private let refreshFeed = UIRefreshControl()
 +    private let empty = UILabel()
 +    private let task = MetaDisposable()
@@ -18713,7 +19277,8 @@ index 66e74ffe..bd10b2d1 100644
 +    private var generation = 0
 +    private var accountKey: Int64 { self.context.account.peerId.toInt64() }
 +
-+    init(context: AccountContext) {
++    init(context: AccountContext, standalone: Bool = false) {
++        self.standalone = standalone
 +        self.context = context
 +        self.filters = ChatModsFeedFilters.read(account: context.account.peerId.toInt64())
 +        super.init(navigationBarPresentationData: nil)
@@ -18762,6 +19327,14 @@ index 66e74ffe..bd10b2d1 100644
 +            if self.editingChannels { self.applyFilters() } else { self.reloadPosts() }
 +            self.table.setContentOffset(.zero, animated: false)
 +        }, for: .touchUpInside)
++        if self.standalone {
++            self.backButton.setImage(UIImage(systemName: "chevron.backward"), for: .normal)
++            self.backButton.accessibilityLabel = "Назад"
++            self.backButton.addAction(UIAction { [weak self] _ in
++                _ = self?.navigationController?.popViewController(animated: true)
++            }, for: .touchUpInside)
++            root.addSubview(self.backButton)
++        }
 +        root.addSubview(self.filter)
 +        root.addSubview(self.manage)
 +        root.addSubview(self.bar)
@@ -18780,7 +19353,9 @@ index 66e74ffe..bd10b2d1 100644
 +        let x = layout.safeInsets.left
 +        let width = layout.size.width - x - layout.safeInsets.right
 +        let y = max(layout.statusBarHeight ?? 0, layout.safeInsets.top) + 4
-+        self.filter.frame = CGRect(x: x + 16, y: y, width: max(1, width - 122), height: 44)
++        let offset: CGFloat = self.standalone ? 36 : 0
++        self.backButton.frame = CGRect(x: x + 4, y: y, width: 44, height: 44)
++        self.filter.frame = CGRect(x: x + 16 + offset, y: y, width: max(1, width - 122 - offset), height: 44)
 +        self.manage.frame = CGRect(x: x + width - 100, y: y, width: 92, height: 44)
 +        self.bar.frame = CGRect(x: x + 6, y: y + 44, width: width - 12, height: 48)
 +        let bottom = max(layout.intrinsicInsets.bottom, layout.inputHeight ?? 0)
@@ -19014,10 +19589,10 @@ index 00000000..f0f35c90
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..f0de053f
+index 00000000..69ee2538
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
-@@ -0,0 +1,941 @@
+@@ -0,0 +1,1059 @@
 +import Foundation
 +#if canImport(CoreGraphics)
 +import CoreGraphics
@@ -19548,7 +20123,7 @@ index 00000000..f0de053f
 +            case .general:
 +                return ["exactCounts", "seconds", "haptics", "zalgo", "upload", "relativePresence", "hidePhone", "archiveOnPull", "noUnarchive"]
 +            case .appearance:
-+                return ["feed.enabled", "feed.archived", "feed.badge", "player.colors", "player.rhythm", "player.particles", "player.rate", "player.follow", "centerTitle", "stickyAvatar", "chatThemes", "systemEmoji", "separateTitles", "md.progress", "md.sliders", "md.switches", "md.title", "md.tabs", "md.compose", "md.profile", "md.player"]
++                return ["navigation.drawer", "navigation.drawerImmersive", "feed.enabled", "feed.archived", "feed.badge", "player.colors", "player.rhythm", "player.particles", "player.rate", "player.follow", "centerTitle", "stickyAvatar", "chatThemes", "systemEmoji", "separateTitles", "md.progress", "md.sliders", "md.switches", "md.title", "md.tabs", "md.compose", "md.profile", "md.player"]
 +                    + [2, 3, 6, 10, 11, 12, 14, 16, 17, 18, 19, 20, 21].map { "appearance.\($0)" }
 +            case .chats:
 +                return ["translateDraft", "disableMarkdown", "exportHistory", "exportPNG", "export.source", "export.authors", "export.time", "export.watermark", "reply.colors", "reply.emoji", "reply.background", "recentStickers", "quickAttach", "quickStickers", "reverseImage", "hideReactions.private", "hideReactions.groups", "hideReactions.channels", "wideFeed", "wideChannels", "ai.editor", "ai.summaries", "ai.instantView", "adminShortcuts", "nextChannel", "nextTopic", "pollCounts", "menu.copy", "menu.save", "menu.savedMessages", "menu.resend", "menu.clear", "menu.history", "menu.author", "menu.report", "groupMenu"]
@@ -19576,6 +20151,7 @@ index 00000000..f0de053f
 +        let sections: [String]
 +        var toggles: [String: Bool]
 +        var numbers: [String: Int]
++        var drawerItems: [Int]?
 +    }
 +    private let contents: Contents
 +    public var sections: [Section] { contents.sections.compactMap(Section.init(rawValue:)) }
@@ -19593,6 +20169,9 @@ index 00000000..f0de053f
 +                    copy.numbers[key] = value
 +                }
 +            }
++        }
++        if selected.contains(.appearance), let ids = defaults.array(forKey: ChatModsDrawerPlan.key) as? [Int] {
++            copy.drawerItems = ChatModsDrawerPlan(encoded: ids)?.encoded
 +        }
 +        self.contents = copy
 +    }
@@ -19618,6 +20197,9 @@ index 00000000..f0de053f
 +              copy.version == 1, !copy.sections.isEmpty, Set(copy.sections).count == copy.sections.count else { return nil }
 +        let selected = copy.sections.compactMap(Section.init(rawValue:))
 +        guard selected.count == copy.sections.count else { return nil }
++        if let ids = copy.drawerItems {
++            guard selected.contains(.appearance), ChatModsDrawerPlan(encoded: ids) != nil else { return nil }
++        }
 +        let allowed = Set(selected.flatMap { $0.toggles })
 +        guard copy.toggles.keys.allSatisfy({ allowed.contains($0) }) else { return nil }
 +        for (key, value) in copy.numbers {
@@ -19638,6 +20220,7 @@ index 00000000..f0de053f
 +            }
 +        }
 +        if targets.contains(.appearance) {
++            if let ids = contents.drawerItems { defaults.set(ids, forKey: ChatModsDrawerPlan.key) }
 +            switch defaults.integer(forKey: "ChatMods.interfaceIconBase") {
 +            case 1: defaults.set("base.solar", forKey: "ChatMods.interfaceIconPack")
 +            case 2: defaults.set("base.remix", forKey: "ChatMods.interfaceIconPack")
@@ -19653,7 +20236,10 @@ index 00000000..f0de053f
 +            }
 +        }
 +        if selection.contains(.camera) { defaults.removeObject(forKey: "ChatMods.lastFront") }
-+        if selection.contains(.appearance) { defaults.removeObject(forKey: "ChatMods.interfaceIconPack") }
++        if selection.contains(.appearance) {
++            defaults.removeObject(forKey: "ChatMods.interfaceIconPack")
++            defaults.removeObject(forKey: ChatModsDrawerPlan.key)
++        }
 +    }
 +}
 +
@@ -19957,6 +20543,113 @@ index 00000000..f0de053f
 +            let needed = CGFloat(max(2, min(itemCount, 8))) * 56.0 + 16.0 + (search ? 58.0 : 0.0)
 +            self.width = self.compact ? max(0, min(width, needed)) : max(0, width)
 +        }
++    }
++}
++
++// The shared Android menu entries retain their MainMenuLayout.kt identifiers.
++// Empty sections are ignored when rendering, so a divider can be added at the
++// end of a draft and then dragged to its intended position.
++public struct ChatModsDrawerPlan: Equatable {
++    public enum Item: Int, CaseIterable {
++        case divider = -1
++        case profile = 18, archive = 14, newGroup = 2, contacts = 6, newChannel = 3
++        case calls = 10, saved = 11, settings = 8, browser = 101, devices = 17, feed = 106
++        case extera = 201, search = 202
++
++        public var title: String {
++            switch self {
++            case .divider: return "Разделитель"
++            case .profile: return "Мой профиль"
++            case .archive: return "Архив"
++            case .newGroup: return "Создать группу"
++            case .contacts: return "Контакты"
++            case .newChannel: return "Создать канал"
++            case .calls: return "Звонки"
++            case .saved: return "Избранное"
++            case .settings: return "Настройки"
++            case .browser: return "Браузер"
++            case .devices: return "Устройства"
++            case .feed: return "Лента"
++            case .extera: return "exteraGram"
++            case .search: return "Поиск"
++            }
++        }
++
++        public var symbol: String {
++            switch self {
++            case .divider: return "line.horizontal.3"
++            case .profile: return "person.crop.circle"
++            case .archive: return "archivebox"
++            case .newGroup: return "person.2.badge.plus"
++            case .contacts: return "person.2"
++            case .newChannel: return "megaphone"
++            case .calls: return "phone"
++            case .saved: return "bookmark"
++            case .settings: return "gearshape"
++            case .browser: return "globe"
++            case .devices: return "laptopcomputer.and.iphone"
++            case .feed: return "rectangle.stack"
++            case .extera: return "paintbrush.pointed"
++            case .search: return "magnifyingglass"
++            }
++        }
++    }
++
++    public static let key = "ChatMods.navigation.drawerItems"
++    public static let enabledKey = "ChatMods.navigation.drawer"
++    public static let immersiveKey = "ChatMods.navigation.drawerImmersive"
++    public static let defaultItems: [Item] = [.archive, .profile, .newGroup, .contacts, .saved, .feed, .divider, .settings]
++    public static let maxDividers = 8
++    public private(set) var items: [Item]
++    public var hidden: [Item] { Item.allCases.filter { $0 != .divider && !self.items.contains($0) } }
++    public var actionCount: Int { self.items.filter { $0 != .divider }.count }
++    public var canAddDivider: Bool { self.items.count - self.actionCount < Self.maxDividers }
++    public var sections: [[Item]] { self.items.split(separator: .divider).map(Array.init) }
++    public var encoded: [Int] { self.items.map(\.rawValue) }
++
++    public init() { self.items = Self.defaultItems }
++
++    public init?(encoded: [Int]) {
++        guard encoded.count <= Item.allCases.count - 1 + Self.maxDividers else { return nil }
++        let items = encoded.compactMap(Item.init(rawValue:))
++        let actions = items.filter { $0 != .divider }
++        guard !actions.isEmpty, items.count == encoded.count, items.count - actions.count <= Self.maxDividers,
++              Set(actions).count == actions.count else { return nil }
++        self.items = items
++    }
++
++    public static func read(defaults: UserDefaults = .standard) -> Self {
++        guard let ids = defaults.array(forKey: self.key) as? [Int], let plan = Self(encoded: ids) else { return Self() }
++        return plan
++    }
++
++    public func save(defaults: UserDefaults = .standard) {
++        defaults.set(self.encoded, forKey: Self.key)
++    }
++
++    public mutating func add(_ value: Item) {
++        guard value == .divider ? self.canAddDivider : !self.items.contains(value) else { return }
++        self.items.append(value)
++    }
++
++    public mutating func remove(at index: Int) {
++        guard self.items.indices.contains(index), self.items[index] == .divider || self.actionCount > 1 else { return }
++        self.items.remove(at: index)
++    }
++
++    public mutating func move(from source: Int, to destination: Int) {
++        guard self.items.indices.contains(source), self.items.indices.contains(destination), source != destination else { return }
++        let item = self.items.remove(at: source)
++        self.items.insert(item, at: destination)
++    }
++
++    public static func width(available: CGFloat) -> CGFloat {
++        return min(300, max(0, available - 56))
++    }
++
++    public static func settle(open: Bool, progress: CGFloat, velocity: CGPoint) -> Bool {
++        if abs(velocity.x) >= 450 && abs(velocity.x) >= abs(velocity.y) { return velocity.x > 0 }
++        return progress >= (open ? 0.8 : 0.2)
 +    }
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsCalculation.swift b/submodules/TelegramUIPreferences/Sources/ChatModsCalculation.swift

@@ -30,8 +30,17 @@ jobs:
           sudo xcode-select --switch "/Applications/Xcode_${version}.app/Contents/Developer"
           xcodebuild -version
 
-      - name: Compile the real editor sources and run on iPhone Simulator
-        run: bash checks/ui/preview.sh
+      - name: Compile production Swift sources with the simulator SDK
+        timeout-minutes: 5
+        run: bash checks/ui/preview.sh build
+
+      - name: Boot iPhone Simulator and install the editor host
+        timeout-minutes: 7
+        run: bash checks/ui/preview.sh boot
+
+      - name: Check controls, record transitions and capture screens
+        timeout-minutes: 4
+        run: bash checks/ui/preview.sh capture
 
       - name: Upload screenshots and recording
         if: always()

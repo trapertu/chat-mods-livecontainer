@@ -307,3 +307,62 @@ private func testRootTabs() {
     print("All 720 tab permutations, 1680 bar layouts, unavailable tabs and settings restoration passed")
 }
 testRootTabs()
+
+do {
+    typealias Plan = ChatModsDrawerPlan
+    let suite = "check.drawer.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var plan = Plan.read(defaults: defaults)
+    precondition(plan.items == Plan.defaultItems && plan.sections.count == 2)
+    precondition(Plan(encoded: []) == nil && Plan(encoded: [-1]) == nil)
+    precondition(Plan(encoded: [14, 14]) == nil && Plan(encoded: [14, 999]) == nil)
+    precondition(Plan(encoded: [14] + Array(repeating: -1, count: Plan.maxDividers + 1)) == nil)
+    precondition(Plan(encoded: [-1, -1, 14, -1, -1, 6, -1])?.sections == [[.archive], [.contacts]])
+    for entry in Plan.Item.allCases where entry != .divider {
+        plan.add(entry)
+        plan.add(entry)
+        precondition(plan.items.filter { $0 == entry }.count == 1)
+    }
+    precondition(plan.hidden.isEmpty)
+    for _ in 0..<20 { plan.add(.divider) }
+    precondition(!plan.canAddDivider)
+    for start in plan.items.indices {
+        for end in plan.items.indices {
+            var moved = plan
+            moved.move(from: start, to: end)
+            precondition(moved.items[end] == plan.items[start])
+            precondition(Plan(encoded: moved.encoded) == moved)
+            moved.move(from: end, to: start)
+            precondition(moved == plan)
+        }
+    }
+    for _ in 0..<50 { plan.remove(at: 0) }
+    precondition(plan.actionCount == 1 && plan.sections.count == 1)
+    plan.add(.profile)
+    plan.add(.archive)
+    plan.move(from: 0, to: plan.items.count - 1)
+    plan.save(defaults: defaults)
+    defaults.set(true, forKey: Plan.enabledKey)
+    defaults.set(true, forKey: Plan.immersiveKey)
+    let archive = ChatModsSettingsArchive(sections: [.appearance], defaults: defaults)
+    let data = try archive.data()
+    ChatModsSettingsArchive.clear([.appearance], defaults: defaults)
+    precondition(Plan.read(defaults: defaults) == Plan() && !defaults.bool(forKey: Plan.enabledKey))
+    let copy = ChatModsSettingsArchive(data: data)!
+    copy.restore([.appearance], defaults: defaults)
+    precondition(Plan.read(defaults: defaults) == plan && defaults.bool(forKey: Plan.enabledKey) && defaults.bool(forKey: Plan.immersiveKey))
+    var malformed = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+    malformed["drawerItems"] = [14, 14, 2]
+    let bad = try JSONSerialization.data(withJSONObject: malformed)
+    precondition(ChatModsSettingsArchive(data: bad) == nil)
+    let legacy = Data(#"{"sections":["appearance"],"version":1,"numbers":{},"toggles":{}}"#.utf8)
+    precondition(ChatModsSettingsArchive(data: legacy) != nil)
+    precondition(Plan.width(available: 0) == 0 && Plan.width(available: 320) == 264 && Plan.width(available: 428) == 300)
+    precondition(Plan.settle(open: false, progress: 0.21, velocity: .zero))
+    precondition(!Plan.settle(open: true, progress: 0.79, velocity: .zero))
+    precondition(!Plan.settle(open: false, progress: 0.99, velocity: CGPoint(x: -520, y: 1)))
+    precondition(Plan.settle(open: true, progress: 0.02, velocity: CGPoint(x: 520, y: 1)))
+    precondition(!Plan.settle(open: false, progress: 0.02, velocity: CGPoint(x: 520, y: 800)))
+    print("Side menu editing, 441 reorder pairs, archive compatibility and gesture thresholds passed")
+}
