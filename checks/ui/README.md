@@ -18,4 +18,6 @@ Expected recording, in order
 
 The 10-second M4A fixture contains synthesized silence and five original lines in the lyrics tag at 0, 2, 4, 6 and 8 seconds. Only the simulator host copies it to its application bundle.
 
-9. The palette chart tests the production thumbnail extractor on eight hues and three surfaces. Neutral and transparent images must use the theme. Each pair of left/right samples must retain its hue and readable title, subtitle and progress line on light and dark backgrounds. All samples should appear at once without clipping. The chart is a color test, not the Telegram mini-player header.
+9. The first M4A highlight should paint the full height of every partially covered character, moving along one axis only. The first three player captures use light mode and the later captures use dark mode. The TTML check must show three paired Japanese and Russian lines, then three Japanese lines with romanization, plus one final line without a subtitle. The second line stays active. Horizontal and vertical fills must keep the same text baseline and must never tint the subtitle or crop either row.
+
+10. The palette chart tests the production thumbnail extractor on eight hues and three surfaces. Neutral and transparent images must use the theme. Each pair of left/right samples must retain its hue and readable title, subtitle and progress line on light and dark backgrounds. All samples should appear at once without clipping. The chart is a color test, not the Telegram mini-player header.

@@ -5699,10 +5699,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..34b197ff
+index 00000000..e5538559
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2799 @@
+@@ -0,0 +1,2801 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -6435,9 +6435,11 @@ index 00000000..34b197ff
 +                pref("Искать текст в сети", "player.lyrics", note: "В расширенном плеере нажмите «Загрузить текст» для нужного трека. В обычном плеере появится кнопка слева под шкалой."),
 +                pref("LRCLIB", "player.LRCLIB", true),
 +                pref("LrcMux", "player.LrcMux", true),
++                pref("Better Lyrics", "player.betterLyrics", note: "Дополнительный источник с переводами и транслитом. Требуется имя исполнителя."),
++                picker("Под строкой", "player.subtitle", ChatModsLyrics.Subtitle.allCases.map { $0.title }, 1),
 +                pref("Прокручивать за музыкой", "player.follow", true),
 +                picker("Подсветка строки", "player.progress", ["Целиком", "По горизонтали", "По вертикали"], 1)
-+            ], "В расширенном плеере текст из загруженного аудиофайла открывается без сети. Нажмите на строку с отметкой времени, чтобы перейти к ней. При поиске в сети сервисы получают название, исполнителя и длительность. Первым проверяется LRCLIB, если он включён.")
++            ], "В расширенном плеере текст из загруженного аудиофайла открывается без сети. Нажмите на строку с отметкой времени, чтобы перейти к ней. При поиске в сети сервисы получают название, исполнителя и длительность. Порядок поиска — LRCLIB, LrcMux, Better Lyrics. Перевод показывается только на языке Telegram, если он есть в источнике.")
 +        case .navigation:
 +            var drawerRows = [pref("Боковое меню", "navigation.drawer")]
 +            if flag("navigation.drawer") {
@@ -7120,7 +7122,7 @@ index 00000000..34b197ff
 +            "Темы, акценты и обои"
 +        ]),
 +        (.icons, ["Наборы интерфейса", "Solar", "Remix", "Создать набор", "Редактировать набор", "Импортировать .icons", "Нижняя панель"]),
-+        (.player, ["Расширенный плеер", "Режим плеера", "Обложка", "Очередь", "Цвета из обложки", "Цвета мини-плеера", "Ритмический фон", "Частицы", "Скорость для всех треков", "Тексты песен", "Искать текст в сети", "LRCLIB", "LrcMux", "Прокручивать за музыкой"]),
++        (.player, ["Расширенный плеер", "Режим плеера", "Обложка", "Очередь", "Цвета из обложки", "Цвета мини-плеера", "Ритмический фон", "Частицы", "Скорость для всех треков", "Тексты песен", "Искать текст в сети", "LRCLIB", "LrcMux", "Better Lyrics", "Под строкой", "Транслит", "Подсветка строки", "Прокручивать за музыкой"]),
 +        (.launcher, []),
 +        (.incoming, []),
 +        (.outgoing, []),
@@ -18991,7 +18993,7 @@ index 43adb0dd..d09f5b0a 100644
          self.upButtonNode = HighlightableButtonNode()
 diff --git a/submodules/TelegramUI/Sources/ChatModsEmbeddedLyrics.swift b/submodules/TelegramUI/Sources/ChatModsEmbeddedLyrics.swift
 new file mode 100644
-index 00000000..656fb117
+index 00000000..41bf4994
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/ChatModsEmbeddedLyrics.swift
 @@ -0,0 +1,37 @@
@@ -19014,7 +19016,7 @@ index 00000000..656fb117
 +
 +    /// Inspect only a complete local audio file. Never open a playlist or a URL
 +    /// provided by the track's metadata. A missing tag is a normal result.
-+    static func read(_ url: URL) async -> [ChatModsLyrics.Line] {
++    static func read(_ url: URL, language: String = Locale.preferredLanguages.first ?? "") async -> [ChatModsLyrics.Line] {
 +        guard url.isFileURL, !Task.isCancelled,
 +              let file = try? FileHandle(forReadingFrom: url) else { return [] }
 +        let header = (try? file.read(upToCount: 16)) ?? Data()
@@ -19029,15 +19031,15 @@ index 00000000..656fb117
 +            AVURLAssetReferenceRestrictionsKey: NSNumber(value: AVAssetReferenceRestrictions.forbidAll.rawValue)
 +        ])
 +        guard let text = try? await asset.load(.lyrics), !Task.isCancelled else { return [] }
-+        return ChatModsLyrics.parseLRC(text)
++        return ChatModsLyrics.parseDocument(text, language: language)
 +    }
 +}
 diff --git a/submodules/TelegramUI/Sources/ChatModsLyricsSheet.swift b/submodules/TelegramUI/Sources/ChatModsLyricsSheet.swift
 new file mode 100644
-index 00000000..935bb1cb
+index 00000000..8f67a00c
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/ChatModsLyricsSheet.swift
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,306 @@
 +import Foundation
 +import UIKit
 +import TelegramUIPreferences
@@ -19045,47 +19047,73 @@ index 00000000..935bb1cb
 +// Opened only from the player, with a separate opt-in for each network source.
 +// The request contains track metadata only. Keep the result in memory for this sheet.
 +private final class ChatModsLyricCell: UITableViewCell {
++    let primary = UILabel()
++    let secondary = UILabel()
 +    private let overlay = UILabel()
 +    private let clip = CALayer()
 +    private var fraction: CGFloat = 0
 +    private var vertical = false
 +
++    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
++        super.init(style: style, reuseIdentifier: reuseIdentifier)
++        self.primary.font = UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 22, weight: .semibold))
++        self.secondary.font = .preferredFont(forTextStyle: .body)
++        self.secondary.textColor = .secondaryLabel
++        for label in [self.primary, self.secondary] {
++            label.adjustsFontForContentSizeCategory = true
++            label.numberOfLines = 0
++            label.setContentCompressionResistancePriority(.required, for: .vertical)
++        }
++        let stack = UIStackView(arrangedSubviews: [self.primary, self.secondary])
++        stack.axis = .vertical
++        stack.alignment = .fill
++        stack.spacing = 4
++        stack.translatesAutoresizingMaskIntoConstraints = false
++        self.contentView.addSubview(stack)
++        NSLayoutConstraint.activate([
++            stack.leadingAnchor.constraint(equalTo: self.contentView.layoutMarginsGuide.leadingAnchor),
++            stack.trailingAnchor.constraint(equalTo: self.contentView.layoutMarginsGuide.trailingAnchor),
++            stack.topAnchor.constraint(equalTo: self.contentView.topAnchor, constant: 12),
++            stack.bottomAnchor.constraint(equalTo: self.contentView.bottomAnchor, constant: -12)
++        ])
++        self.overlay.isUserInteractionEnabled = false
++        self.overlay.isAccessibilityElement = false
++        self.overlay.numberOfLines = 0
++        self.overlay.layer.mask = self.clip
++        self.clip.backgroundColor = UIColor.black.cgColor
++        self.primary.addSubview(self.overlay)
++        self.isAccessibilityElement = true
++    }
++
++    required init?(coder: NSCoder) { fatalError() }
++
 +    func updateFill(_ value: Double?, vertical: Bool) {
-+        guard let value else {
-+            self.overlay.isHidden = true
-+            return
-+        }
-+        if self.overlay.superview == nil {
-+            self.overlay.isUserInteractionEnabled = false
-+            self.overlay.isAccessibilityElement = false
-+            self.overlay.numberOfLines = 0
-+            self.overlay.layer.mask = self.clip
-+            self.clip.backgroundColor = UIColor.black.cgColor
-+            self.contentView.addSubview(self.overlay)
-+        }
-+        self.overlay.isHidden = false
-+        self.fraction = CGFloat(value)
++        self.overlay.isHidden = value == nil
++        guard let value else { return }
++        self.fraction = CGFloat(max(0, min(1, value)))
 +        self.vertical = vertical
 +        self.setNeedsLayout()
 +    }
 +
 +    override func layoutSubviews() {
 +        super.layoutSubviews()
-+        guard !self.overlay.isHidden, self.overlay.superview != nil, let label = self.textLabel else { return }
-+        self.overlay.frame = label.convert(label.bounds, to: self.contentView)
-+        self.overlay.text = label.text
-+        self.overlay.font = label.font
-+        self.overlay.textAlignment = label.textAlignment
-+        self.overlay.lineBreakMode = label.lineBreakMode
++        guard !self.overlay.isHidden else { return }
++        self.contentView.layoutIfNeeded()
++        self.overlay.frame = self.primary.bounds
++        self.overlay.text = self.primary.text
++        self.overlay.font = self.primary.font
++        self.overlay.textAlignment = self.primary.textAlignment
++        self.overlay.lineBreakMode = self.primary.lineBreakMode
 +        self.overlay.textColor = self.tintColor
-+        let bounds = self.overlay.bounds
-+        var rect = self.overlay.textRect(forBounds: bounds, limitedToNumberOfLines: 0)
++        // textRect can be shorter than the painted glyphs. Constrain a single
++        // axis and leave the full orthogonal extent of the label untouched.
++        var rect = self.primary.bounds
 +        if self.vertical {
 +            rect.size.height *= self.fraction
 +        } else {
-+            let width = rect.width * self.fraction
-+            if label.effectiveUserInterfaceLayoutDirection == .rightToLeft { rect.origin.x += rect.width - width }
-+            rect.size.width = width
++            let width = min(rect.width, ceil(self.primary.sizeThatFits(CGSize(width: rect.width, height: .greatestFiniteMagnitude)).width))
++            rect.size.width = self.fraction >= 1 ? rect.width : width * self.fraction
++            if self.primary.effectiveUserInterfaceLayoutDirection == .rightToLeft { rect.origin.x = self.primary.bounds.width - rect.width }
 +        }
 +        CATransaction.begin()
 +        CATransaction.setDisableActions(true)
@@ -19096,6 +19124,8 @@ index 00000000..935bb1cb
 +
 +final class ChatModsLyricsSheet: UITableViewController {
 +    private let embedded: Bool
++    private let language: String
++    private let subtitleMode = ChatModsLyrics.Subtitle.read()
 +    private let embeddedLines: [ChatModsLyrics.Line]
 +    private let progressMode = UIAccessibility.isReduceMotionEnabled ? 0 : (UserDefaults.standard.object(forKey: "ChatMods.player.progress") as? Int ?? 1)
 +    private func fill(_ cell: ChatModsLyricCell, index: Int, position: Double?) {
@@ -19130,7 +19160,8 @@ index 00000000..935bb1cb
 +        return URLSession(configuration: config)
 +    }()
 +
-+    init(song: String, artist: String, duration: Double, embedded: Bool = false, local: [ChatModsLyrics.Line] = [], position: @escaping () -> Double?, seek: @escaping (Double) -> Void) {
++    init(song: String, artist: String, duration: Double, language: String = Locale.preferredLanguages.first ?? "", embedded: Bool = false, local: [ChatModsLyrics.Line] = [], position: @escaping () -> Double?, seek: @escaping (Double) -> Void) {
++        self.language = language
 +        self.embedded = embedded
 +        self.embeddedLines = local
 +        self.song = song
@@ -19138,7 +19169,7 @@ index 00000000..935bb1cb
 +        self.duration = duration
 +        self.position = position
 +        self.seek = seek
-+        self.providers = ChatModsLyrics.Provider.allCases.filter { UserDefaults.standard.object(forKey: "ChatMods.player." + $0.rawValue) as? Bool != false }
++        self.providers = ChatModsLyrics.Provider.allCases.filter { $0.enabled() }
 +        super.init(style: .plain)
 +    }
 +
@@ -19234,7 +19265,7 @@ index 00000000..935bb1cb
 +            return
 +        }
 +        let provider = self.providers[index]
-+        if UserDefaults.standard.object(forKey: "ChatMods.player." + provider.rawValue) as? Bool == false {
++        if !provider.enabled() {
 +            self.fetch(index + 1)
 +            return
 +        }
@@ -19246,10 +19277,11 @@ index 00000000..935bb1cb
 +        var request = URLRequest(url: url)
 +        request.setValue("exteraGram-iOS/1.0 (https://github.com/trapertu/chat-mods-livecontainer)", forHTTPHeaderField: "User-Agent")
 +        let seconds = self.duration
++        let language = self.language
 +        self.request = self.session.dataTask(with: request) { [weak self] data, response, error in
 +            var lines: [ChatModsLyrics.Line] = []
 +            if error == nil, let data, let http = response as? HTTPURLResponse, http.statusCode == 200 {
-+                lines = provider.parse(data, duration: seconds)
++                lines = provider.parse(data, duration: seconds, language: language)
 +            }
 +            let result = lines
 +            DispatchQueue.main.async { [weak self] in
@@ -19294,10 +19326,12 @@ index 00000000..935bb1cb
 +        let cell = (tableView.dequeueReusableCell(withIdentifier: "line") as? ChatModsLyricCell) ?? ChatModsLyricCell(style: .default, reuseIdentifier: "line")
 +        let line = self.lines[indexPath.row]
 +        if self.embedded { cell.backgroundColor = .clear }
-+        cell.textLabel?.numberOfLines = 0
-+        cell.textLabel?.font = UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 22, weight: .semibold))
-+        cell.textLabel?.text = line.text
-+        cell.textLabel?.textColor = self.active == indexPath.row ? (self.progressMode == 0 ? self.view.tintColor : UIColor.label) : (line.time == nil ? .label : .secondaryLabel)
++        let subtitle = line.subtitle(mode: self.subtitleMode, language: self.language)
++        cell.primary.text = line.text
++        cell.secondary.text = subtitle
++        cell.secondary.isHidden = subtitle == nil
++        cell.accessibilityLabel = [line.text, subtitle].compactMap { $0 }.joined(separator: ", ")
++        cell.primary.textColor = self.active == indexPath.row ? (self.progressMode == 0 ? self.view.tintColor : UIColor.label) : (line.time == nil ? .label : .secondaryLabel)
 +        self.fill(cell, index: indexPath.row, position: self.active == indexPath.row ? self.position() : nil)
 +        cell.selectionStyle = line.time == nil ? .none : .default
 +        cell.accessibilityTraits = line.time == nil ? .staticText : .button
@@ -19793,7 +19827,7 @@ index 14821932..e7c327f3 100644
              self.updateHistoryContentOffset(replacementHistoryNode.visibleContentOffset(), transition: .immediate)
              
 diff --git a/submodules/TelegramUI/Sources/OverlayAudioPlayerControlsNode.swift b/submodules/TelegramUI/Sources/OverlayAudioPlayerControlsNode.swift
-index 65615fd4..1fee9ae9 100644
+index 65615fd4..a7344601 100644
 --- a/submodules/TelegramUI/Sources/OverlayAudioPlayerControlsNode.swift
 +++ b/submodules/TelegramUI/Sources/OverlayAudioPlayerControlsNode.swift
 @@ -24,6 +24,19 @@ import ButtonComponent
@@ -19803,20 +19837,20 @@ index 65615fd4..1fee9ae9 100644
 +// Inspect the completed audio resource off the UI thread. Plain iPhone
 +// resources already have the requested extension. A protected storage
 +// backend can instead vend a short-lived URL for AVFoundation.
-+private func readModsEmbeddedLyrics(_ data: EngineMediaResource.ResourceData, ext: String) async -> [ChatModsLyrics.Line] {
++private func readModsEmbeddedLyrics(_ data: EngineMediaResource.ResourceData, ext: String, language: String) async -> [ChatModsLyrics.Line] {
 +    guard !Task.isCancelled, data.isComplete, let reader = data.reader() else { return [] }
 +    if !reader.isEncrypted {
-+        return await ChatModsEmbeddedLyrics.read(URL(fileURLWithPath: data.storagePath))
++        return await ChatModsEmbeddedLyrics.read(URL(fileURLWithPath: data.storagePath), language: language)
 +    }
 +    guard !Task.isCancelled, let lease = data.lease(fileName: "audio." + ext) else { return [] }
 +    defer { lease.release() }
-+    return await ChatModsEmbeddedLyrics.read(lease.url)
++    return await ChatModsEmbeddedLyrics.read(lease.url, language: language)
 +}
 +
  private func normalizeValue(_ value: CGFloat) -> CGFloat {
      return round(value * 10.0) / 10.0
  }
-@@ -145,6 +158,204 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+@@ -145,6 +158,205 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
      private let chatLocation: ChatLocation
      private let source: ChatHistoryListSource
      
@@ -19841,13 +19875,14 @@ index 65615fd4..1fee9ae9 100644
 +        guard self.modsDeck != nil, let file = self.currentFileReference,
 +              let ext = ChatModsEmbeddedLyrics.audioExtension(name: file.media.fileName, mimeType: file.media.mimeType) else { return }
 +        let version = self.modsTrackVersion
++        let language = self.presentationData.strings.baseLanguageCode
 +        self.modsLocalData.set((self.engine.resources.data(resource: EngineMediaResource(file.media.resource), pathExtension: ext)
 +        |> filter { $0.isComplete }
 +        |> take(1)
 +        |> deliverOnMainQueue).startStrict(next: { [weak self] data in
 +            guard let self, self.modsTrackVersion == version, data.availableSize > 0 else { return }
 +            self.modsLocalTask = Task { @MainActor [weak self] in
-+                let lines = await readModsEmbeddedLyrics(data, ext: ext)
++                let lines = await readModsEmbeddedLyrics(data, ext: ext, language: language)
 +                guard let self, !Task.isCancelled, self.modsTrackVersion == version, !lines.isEmpty else { return }
 +                self.modsLocalLines = lines
 +                self.modsDeck?.setLocalLyrics(version: version, make: { [weak self] in
@@ -19996,7 +20031,7 @@ index 65615fd4..1fee9ae9 100644
 +        guard !self.modsLocalLines.isEmpty || (self.modsSong != nil && UserDefaults.standard.bool(forKey: "ChatMods.player.lyrics")) else { return nil }
 +        let song = self.modsSong ?? (title: "Текст песни", artist: "")
 +        let version = self.modsTrackVersion
-+        return ChatModsLyricsSheet(song: song.title, artist: song.artist, duration: self.currentDuration, embedded: embedded, local: self.modsLocalLines, position: { [weak self] in
++        return ChatModsLyricsSheet(song: song.title, artist: song.artist, duration: self.currentDuration, language: self.presentationData.strings.baseLanguageCode, embedded: embedded, local: self.modsLocalLines, position: { [weak self] in
 +            guard let self, version == self.modsTrackVersion, let status = self.currentPlaybackStatus else { return nil }
 +            return self.accessibilityCurrentPosition(status)
 +        }, seek: { [weak self] time in
@@ -20021,7 +20056,7 @@ index 65615fd4..1fee9ae9 100644
      private let backgroundNode: ASImageNode
      
      let albumArtNode: TransformImageNode
-@@ -235,7 +446,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+@@ -235,7 +447,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
      private var validLayout: (width: CGFloat, leftInset: CGFloat, rightInset: CGFloat, bottomInset: CGFloat, maxHeight: CGFloat, savedMusic: Bool?)?
      private var hasCompletedLayout = false
      
@@ -20030,7 +20065,7 @@ index 65615fd4..1fee9ae9 100644
          self.accountManager = accountManager
          self.account = account
          self.engine = engine
-@@ -317,6 +528,12 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+@@ -317,6 +529,12 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
          super.init()
          
          self.addSubnode(self.backgroundNode)
@@ -20043,7 +20078,7 @@ index 65615fd4..1fee9ae9 100644
                  
          self.addSubnode(self.albumArtNode)
          //self.addSubnode(self.titleNode)
-@@ -385,6 +602,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+@@ -385,6 +603,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
                  itemUpdated = true
              }
              
@@ -20051,7 +20086,7 @@ index 65615fd4..1fee9ae9 100644
              var rateButtonIsHidden = true
              var displayData: SharedMediaPlaybackDisplayData?
              if let (_, valueOrLoading, _) = value, case let .state(value) = valueOrLoading {
-@@ -413,6 +631,9 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+@@ -413,6 +632,9 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
                  strongSelf.forwardButton.isEnabled = true
                  
                  displayData = value.item.displayData
@@ -20061,7 +20096,7 @@ index 65615fd4..1fee9ae9 100644
                  
                  if value.order != strongSelf.currentOrder {
                      strongSelf.updateOrder?(value.order)
-@@ -430,7 +651,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+@@ -430,7 +652,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
                      strongSelf.updateRateButton(baseRate)
                  }
                  
@@ -20070,7 +20105,7 @@ index 65615fd4..1fee9ae9 100644
                      strongSelf.scrubberNode.enableFineScrubbing = true
                      rateButtonIsHidden = false
                  } else {
-@@ -455,11 +676,16 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+@@ -455,11 +677,16 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
                  strongSelf.rateButton.isHidden = true
                  displayData = nil
                  strongSelf.currentPlaybackStatus = nil
@@ -20088,7 +20123,7 @@ index 65615fd4..1fee9ae9 100644
                            
                  if let (_, valueOrLoading, _) = value, case let .state(value) = valueOrLoading, let source = value.item.playbackData?.source {
                      switch source {
-@@ -478,6 +704,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+@@ -478,6 +705,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
                      strongSelf.scrubberNode.bufferingStatus = nil
                  }
                  strongSelf.updateLabels(transition: .immediate)
@@ -20096,7 +20131,7 @@ index 65615fd4..1fee9ae9 100644
              }
              
              if let (_, valueOrLoading, _) = value, case let .state(value) = valueOrLoading, let source = value.item.playbackData?.source {
-@@ -601,6 +828,10 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+@@ -601,6 +829,10 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
      }
      
      deinit {
@@ -20107,7 +20142,7 @@ index 65615fd4..1fee9ae9 100644
          self.statusDisposable?.dispose()
          self.chapterDisposable?.dispose()
      }
-@@ -608,6 +839,13 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+@@ -608,6 +840,13 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
      override func didLoad() {
          super.didLoad()
          
@@ -20121,7 +20156,7 @@ index 65615fd4..1fee9ae9 100644
          self.albumArtNode.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.albumArtTap(_:))))
          
          let backwardLongPressGestureRecognizer = UILongPressGestureRecognizer(target: self, action: #selector(self.seekBackwardLongPress(_:)))
-@@ -846,6 +1084,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+@@ -846,6 +1085,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
              self.currentAlbumArtInitialized = true
              self.currentAlbumArt = albumArt
              self.albumArtNode.setSignal(playerAlbumArt(engine: self.engine, fileReference: self.currentFileReference, albumArt: albumArt, thumbnail: true))
@@ -20129,7 +20164,7 @@ index 65615fd4..1fee9ae9 100644
              self.requestAlbumArtDisplay?(nil)
          }
      }
-@@ -984,9 +1223,12 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+@@ -984,9 +1224,12 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
          
          
          let rateRightOffset = timestampLabelWidthForDuration(self.currentDuration)
@@ -20932,10 +20967,10 @@ index 00000000..f0f35c90
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..f813f217
+index 00000000..7ed089c9
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
-@@ -0,0 +1,1100 @@
+@@ -0,0 +1,944 @@
 +import Foundation
 +#if canImport(CoreGraphics)
 +import CoreGraphics
@@ -21481,7 +21516,7 @@ index 00000000..f813f217
 +        fileprivate var numbers: [String: ClosedRange<Int>] {
 +            switch self {
 +            case .general: return ["download": 0...2, "album": 0...1, "profileTab": 0...2, "peerId": 0...2, "translationProvider": 0...1]
-+            case .appearance: return ["player.mode": 0...2, "player.progress": 0...2, "appearance.avatarRadius": 0...ChatModsAppearanceOption.defaultAvatarRadius, "appearance.sectionRadius": 0...ChatModsAppearanceOption.maxSectionRadius, "appearance.headerBlurStyle": 0...2, "appearance.chatListTitleMode": 0...4, "appearance.folderBadgeMode": 0...2, "appearance.sectionDividerStyle": 0...2, "appearance.folderTabStyle": 0...2, "glassOutline": 0...2, "iconStyle": 0...2, "tabIcons": 0...3, "interfaceIconBase": 0...2, "navigation.mode": 0...2, "navigation.initial": 1...6, "navigation.hidden": 0...23, "navigation.order": 123456...654321, "navigation.tablet": 0...2, "navigation.splitWidth": 20...60, "navigation.transition": 0...2]
++            case .appearance: return ["player.mode": 0...2, "player.subtitle": 0...2, "player.progress": 0...2, "appearance.avatarRadius": 0...ChatModsAppearanceOption.defaultAvatarRadius, "appearance.sectionRadius": 0...ChatModsAppearanceOption.maxSectionRadius, "appearance.headerBlurStyle": 0...2, "appearance.chatListTitleMode": 0...4, "appearance.folderBadgeMode": 0...2, "appearance.sectionDividerStyle": 0...2, "appearance.folderTabStyle": 0...2, "glassOutline": 0...2, "iconStyle": 0...2, "tabIcons": 0...3, "interfaceIconBase": 0...2, "navigation.mode": 0...2, "navigation.initial": 1...6, "navigation.hidden": 0...23, "navigation.order": 123456...654321, "navigation.tablet": 0...2, "navigation.splitWidth": 20...60, "navigation.transition": 0...2]
 +            case .chats: return ["stickerSize": ChatModsStickerLayout.sizeRange, "stickerTime": 0...2, "stickerShape": 0...2, "channelButton": 0...2]
 +            case .camera: return ["camera": 0...2, "photoCamera": 0...1, "seek": 5...60, "roundFlashWarmth": 0...100, "roundFlashIntensity": 0...100]
 +            case .calculation: return ["calc.angle": 0...1, "calc.currency": 0...7, "calc.system": 0...2]
@@ -21585,121 +21620,6 @@ index 00000000..f813f217
 +        }
 +    }
 +}
-+
-+// The playback panel asks for the active row on seek and during playback.
-+// Keep provider parsing independent of UIKit and networking.
-+public enum ChatModsLyrics {
-+    public struct Line: Equatable {
-+        public let time: Double?
-+        public let text: String
-+    }
-+
-+    public enum Provider: String, CaseIterable {
-+        case lrclib = "LRCLIB"
-+        case lrcmux = "LrcMux"
-+
-+        public func url(title: String, artist: String, duration: Double) -> URL? {
-+            guard !title.isEmpty, title.utf8.count < 600, artist.utf8.count < 600 else { return nil }
-+            var parts = URLComponents()
-+            parts.scheme = "https"
-+            parts.host = self == .lrclib ? "lrclib.net" : "api.lrcmux.dev"
-+            parts.path = self == .lrclib ? "/api/get" : "/get"
-+            var query = [URLQueryItem(name: self == .lrclib ? "track_name" : "title", value: title)]
-+            if !artist.isEmpty {
-+                query.append(URLQueryItem(name: self == .lrclib ? "artist_name" : "artist", value: artist))
-+            }
-+            if duration.isFinite, duration > 0, duration < 86400 {
-+                query.append(URLQueryItem(name: "duration", value: String(Int(duration.rounded()))))
-+            }
-+            if self == .lrcmux {
-+                query.append(URLQueryItem(name: "level", value: "word"))
-+                query.append(URLQueryItem(name: "format", value: "json"))
-+            }
-+            parts.queryItems = query
-+            parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-+            return parts.url
-+        }
-+
-+        public func parse(_ data: Data, duration: Double) -> [Line] {
-+            guard data.count <= 1024 * 1024, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
-+            let track = object["track"] as? [String: Any] ?? object
-+            if let seconds = track["duration"] as? Double, seconds > 0, duration > 0, abs(seconds - duration) > 15 { return [] }
-+            switch self {
-+            case .lrclib:
-+                let timed = ChatModsLyrics.parseLRC(object["syncedLyrics"] as? String ?? "")
-+                if !timed.isEmpty { return timed }
-+                return ChatModsLyrics.parseLRC(object["plainLyrics"] as? String ?? "")
-+            case .lrcmux:
-+                guard let entries = object["lines"] as? [[String: Any]], entries.count <= 4000 else { return [] }
-+                let meta = object["meta"] as? [String: Any]
-+                let hasTiming = meta?["level"] as? String != "none"
-+                let lines = entries.compactMap { entry -> Line? in
-+                    var text = entry["text"] as? String ?? ""
-+                    if text.isEmpty, let words = entry["words"] as? [[String: Any]] {
-+                        text = words.compactMap { $0["text"] as? String }.joined()
-+                    }
-+                    text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-+                    guard !text.isEmpty, text.utf8.count < 8192 else { return nil }
-+                    if hasTiming, let start = entry["start"] as? Double, (0...86400000).contains(start) {
-+                        return Line(time: start / 1000, text: text)
-+                    }
-+                    return Line(time: nil, text: text)
-+                }
-+                let timed = lines.filter { $0.time != nil }
-+                return timed.isEmpty ? lines : timed.sorted { ($0.time ?? 0) < ($1.time ?? 0) }
-+            }
-+        }
-+    }
-+
-+    public static func parseLRC(_ input: String) -> [Line] {
-+        guard input.utf8.count <= 524288 else { return [] }
-+        var timed: [Line] = []
-+        var plain: [Line] = []
-+        var offset = 0.0
-+        for line in input.components(separatedBy: .newlines) {
-+            var body = line.trimmingCharacters(in: .whitespaces)[...]
-+            var stamps: [Double] = []
-+            guard body.utf8.count < 8192 else { continue }
-+            while body.first == "[", let end = body.firstIndex(of: "]"), stamps.count < 12 {
-+                let tag = body[body.index(after: body.startIndex)..<end]
-+                let parts = tag.split(separator: ":", maxSplits: 1)
-+                guard parts.count == 2 else { break }
-+                if parts[0].lowercased() == "offset", let value = Int(parts[1]) {
-+                    offset = Double(value) / 1000
-+                } else if let minutes = Int(parts[0]), let seconds = Double(parts[1]), (0...1440).contains(minutes), (0..<60).contains(seconds) {
-+                    stamps.append(Double(minutes * 60) + seconds)
-+                }
-+                body = body[body.index(after: end)...]
-+            }
-+            let text = body.trimmingCharacters(in: .whitespaces)
-+            guard !text.isEmpty else { continue }
-+            if stamps.isEmpty { plain.append(Line(time: nil, text: text)) }
-+            for start in stamps { timed.append(Line(time: start, text: text)) }
-+            if timed.count + plain.count > 4000 { return [] }
-+        }
-+        if timed.isEmpty { return plain }
-+        return timed.map { Line(time: max(0, ($0.time ?? 0) - offset), text: $0.text) }.sorted { ($0.time ?? 0) < ($1.time ?? 0) }
-+    }
-+
-+    public static func progress(at position: Double, index: Int, in lines: [Line], duration: Double) -> Double {
-+        guard position.isFinite, lines.indices.contains(index), let start = lines[index].time, start.isFinite else { return 0 }
-+        let end = index + 1 < lines.count ? (lines[index + 1].time ?? duration) : duration
-+        guard end.isFinite, end > start else { return position < start ? 0 : 1 }
-+        return max(0, min(1, (position - start) / (end - start)))
-+    }
-+
-+    public static func activeIndex(at position: Double, in lines: [Line]) -> Int? {
-+        guard position.isFinite, lines.first?.time != nil else { return nil }
-+        var low = 0
-+        var high = lines.count
-+        while low < high {
-+            let mid = low + (high - low) / 2
-+            if let time = lines[mid].time, time <= position { low = mid + 1 } else { high = mid }
-+        }
-+        return low == 0 ? nil : low - 1
-+    }
-+}
-+
 +
 +// Account-local filters. Opening a category never changes the Telegram folder
 +// or read state. Persist ids only, never titles or message contents.
@@ -21993,47 +21913,6 @@ index 00000000..f813f217
 +    public static func settle(open: Bool, progress: CGFloat, velocity: CGPoint) -> Bool {
 +        if abs(velocity.x) >= 450 && abs(velocity.x) >= abs(velocity.y) { return velocity.x > 0 }
 +        return progress >= (open ? 0.8 : 0.2)
-+    }
-+}
-+
-+public enum ChatModsPlayerMode: Int, CaseIterable {
-+    case cover, lyrics, queue
-+
-+    public enum LyricsAccess: Equatable {
-+        case disabled, noSource, missingTrack
-+        case available([String])
-+    }
-+
-+    public var title: String {
-+        switch self {
-+        case .cover: return "Обложка"
-+        case .lyrics: return "Текст"
-+        case .queue: return "Очередь"
-+        }
-+    }
-+
-+    public static let key = "ChatMods.player.mode"
-+    public static let enabledKey = "ChatMods.player.extended"
-+
-+    public static func read(defaults: UserDefaults = .standard) -> Self {
-+        return Self(rawValue: defaults.integer(forKey: self.key)) ?? .cover
-+    }
-+
-+    public func save(defaults: UserDefaults = .standard) {
-+        defaults.set(self.rawValue, forKey: Self.key)
-+    }
-+
-+    public static func lyricsAccess(hasSong: Bool, defaults: UserDefaults = .standard) -> LyricsAccess {
-+        guard defaults.bool(forKey: "ChatMods.player.lyrics") else { return .disabled }
-+        guard hasSong else { return .missingTrack }
-+        let names = ChatModsLyrics.Provider.allCases.map(\.rawValue).filter { name in
-+            defaults.object(forKey: "ChatMods.player." + name) as? Bool != false
-+        }
-+        return names.isEmpty ? .noSource : .available(names)
-+    }
-+
-+    public static func canPresent(width: CGFloat, height: CGFloat, top: CGFloat, controls: CGFloat) -> Bool {
-+        return width.isFinite && height.isFinite && width >= 280 && height - top - controls >= 266
 +    }
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsCalculation.swift b/submodules/TelegramUIPreferences/Sources/ChatModsCalculation.swift
@@ -22984,6 +22863,262 @@ index 00000000..cae61db5
 +            start.append(Data(",\"messages\":[".utf8))
 +            try self.assemble("json", head: start, tail: "]}", cancelled: cancelled)
 +        }
++    }
++}
+diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsLyrics.swift b/submodules/TelegramUIPreferences/Sources/ChatModsLyrics.swift
+new file mode 100644
+index 00000000..224a58f1
+--- /dev/null
++++ b/submodules/TelegramUIPreferences/Sources/ChatModsLyrics.swift
+@@ -0,0 +1,250 @@
++import Foundation
++#if canImport(CoreGraphics)
++import CoreGraphics
++#endif
++
++// The playback panel asks for the active row on seek and during playback.
++// Keep provider parsing independent of UIKit and networking.
++public enum ChatModsLyrics {
++    public struct Line: Equatable {
++        public let time: Double?
++        public let text: String
++        public let translation: String?
++        public let translationLanguage: String?
++        public let romanization: String?
++        let cues: [Cue]
++
++        init(time: Double?, text: String, translation: String? = nil, translationLanguage: String? = nil, romanization: String? = nil, cues: [Cue] = []) {
++            self.time = time
++            self.text = text
++            self.translation = translation
++            self.translationLanguage = translationLanguage
++            self.romanization = romanization
++            self.cues = cues
++        }
++
++        public func subtitle(mode: Subtitle, language: String) -> String? {
++            switch mode {
++            case .none: return nil
++            case .translation:
++                let wanted = ChatModsLyrics.language(language)
++                guard !wanted.isEmpty, wanted == ChatModsLyrics.language(self.translationLanguage ?? "") else { return nil }
++                return self.translation == self.text ? nil : self.translation
++            case .romanization:
++                return self.romanization == self.text ? nil : self.romanization
++            }
++        }
++    }
++
++    struct Cue: Equatable {
++        let start: Double
++        let end: Double?
++        let from: Double
++        let to: Double
++    }
++
++    public enum Provider: String, CaseIterable {
++        case lrclib = "LRCLIB"
++        case lrcmux = "LrcMux"
++        case betterLyrics = "Better Lyrics"
++
++        public var key: String {
++            return "ChatMods.player." + (self == .betterLyrics ? "betterLyrics" : self.rawValue)
++        }
++
++        public func enabled(defaults: UserDefaults = .standard) -> Bool {
++            return defaults.object(forKey: self.key) as? Bool ?? (self != .betterLyrics)
++        }
++
++        public func url(title: String, artist: String, duration: Double) -> URL? {
++            guard !title.isEmpty, title.utf8.count < 600, artist.utf8.count < 600 else { return nil }
++            var parts = URLComponents()
++            parts.scheme = "https"
++            if self == .betterLyrics {
++                guard !artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
++                parts.host = "lyrics-api.boidu.dev"
++                parts.path = "/getLyrics"
++                var items = [URLQueryItem(name: "s", value: title), URLQueryItem(name: "a", value: artist)]
++                if duration.isFinite, duration > 0, duration < 86400 {
++                    items.append(URLQueryItem(name: "d", value: String(Int(duration.rounded()))))
++                }
++                parts.queryItems = items
++                parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
++                return parts.url
++            }
++            parts.host = self == .lrclib ? "lrclib.net" : "api.lrcmux.dev"
++            parts.path = self == .lrclib ? "/api/get" : "/get"
++            var query = [URLQueryItem(name: self == .lrclib ? "track_name" : "title", value: title)]
++            if !artist.isEmpty {
++                query.append(URLQueryItem(name: self == .lrclib ? "artist_name" : "artist", value: artist))
++            }
++            if duration.isFinite, duration > 0, duration < 86400 {
++                query.append(URLQueryItem(name: "duration", value: String(Int(duration.rounded()))))
++            }
++            if self == .lrcmux {
++                query.append(URLQueryItem(name: "level", value: "word"))
++                query.append(URLQueryItem(name: "format", value: "json"))
++            }
++            parts.queryItems = query
++            parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
++            return parts.url
++        }
++
++        public func parse(_ data: Data, duration: Double, language: String = "") -> [Line] {
++            guard data.count <= 1024 * 1024, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
++            let track = object["track"] as? [String: Any] ?? object
++            if let seconds = track["duration"] as? Double, seconds > 0, duration > 0, abs(seconds - duration) > 15 { return [] }
++            switch self {
++            case .betterLyrics:
++                guard let xml = object["ttml"] as? String else { return [] }
++                return ChatModsLyrics.parseDocument(xml, language: language)
++            case .lrclib:
++                let timed = ChatModsLyrics.parseLRC(object["syncedLyrics"] as? String ?? "")
++                if !timed.isEmpty { return timed }
++                return ChatModsLyrics.parseLRC(object["plainLyrics"] as? String ?? "")
++            case .lrcmux:
++                guard let entries = object["lines"] as? [[String: Any]], entries.count <= 4000 else { return [] }
++                let meta = object["meta"] as? [String: Any]
++                let hasTiming = meta?["level"] as? String != "none"
++                let lines = entries.compactMap { entry -> Line? in
++                    var text = entry["text"] as? String ?? ""
++                    if text.isEmpty, let words = entry["words"] as? [[String: Any]] {
++                        text = words.compactMap { $0["text"] as? String }.joined()
++                    }
++                    text = text.trimmingCharacters(in: .whitespacesAndNewlines)
++                    guard !text.isEmpty, text.utf8.count < 8192 else { return nil }
++                    if hasTiming, let start = entry["start"] as? Double, (0...86400000).contains(start) {
++                        let words = entry["words"] as? [[String: Any]] ?? []
++                        let cues = ChatModsLyrics.cues(words, text: text)
++                        return Line(time: start / 1000, text: text, cues: cues)
++                    }
++                    return Line(time: nil, text: text)
++                }
++                let timed = lines.filter { $0.time != nil }
++                return timed.isEmpty ? lines : timed.sorted { ($0.time ?? 0) < ($1.time ?? 0) }
++            }
++        }
++    }
++
++    // LrcMux word stamps are in milliseconds. Use them only when their text
++    // spans agree with the displayed line, otherwise use normal line progress.
++    private static func cues(_ words: [[String: Any]], text: String) -> [Cue] {
++        guard !words.isEmpty, words.count <= 512 else { return [] }
++        let count = Double(text.utf16.count)
++        guard count > 0 else { return [] }
++        var result: [Cue] = []
++        var cursor = text.startIndex
++        for word in words {
++            guard let raw = word["text"] as? String else { return [] }
++            let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
++            if value.isEmpty { continue }
++            guard let stamp = word["start"] as? Double, (0...86400000).contains(stamp),
++                  stamp / 1000 >= (result.last?.start ?? 0),
++                  let range = text.range(of: value, options: .literal, range: cursor..<text.endIndex),
++                  text[cursor..<range.lowerBound].allSatisfy({ $0.isWhitespace }) else { return [] }
++            let start = stamp / 1000
++            let end = (word["end"] as? Double).flatMap { $0 > stamp && $0 <= 86400000 ? $0 / 1000 : nil }
++            let from = Double(range.lowerBound.utf16Offset(in: text)) / count
++            let to = Double(range.upperBound.utf16Offset(in: text)) / count
++            result.append(Cue(start: start, end: end, from: from, to: to))
++            cursor = range.upperBound
++        }
++        return cursor == text.endIndex ? result : []
++    }
++
++    public static func parseLRC(_ input: String) -> [Line] {
++        guard input.utf8.count <= 524288 else { return [] }
++        var timed: [Line] = []
++        var plain: [Line] = []
++        var offset = 0.0
++        for line in input.components(separatedBy: .newlines) {
++            var body = line.trimmingCharacters(in: .whitespaces)[...]
++            var stamps: [Double] = []
++            guard body.utf8.count < 8192 else { continue }
++            while body.first == "[", let end = body.firstIndex(of: "]"), stamps.count < 12 {
++                let tag = body[body.index(after: body.startIndex)..<end]
++                let parts = tag.split(separator: ":", maxSplits: 1)
++                guard parts.count == 2 else { break }
++                if parts[0].lowercased() == "offset", let value = Int(parts[1]) {
++                    offset = Double(value) / 1000
++                } else if let minutes = Int(parts[0]), let seconds = Double(parts[1]), (0...1440).contains(minutes), (0..<60).contains(seconds) {
++                    stamps.append(Double(minutes * 60) + seconds)
++                }
++                body = body[body.index(after: end)...]
++            }
++            let text = body.trimmingCharacters(in: .whitespaces)
++            guard !text.isEmpty else { continue }
++            if stamps.isEmpty { plain.append(Line(time: nil, text: text)) }
++            for start in stamps { timed.append(Line(time: start, text: text)) }
++            if timed.count + plain.count > 4000 { return [] }
++        }
++        if timed.isEmpty { return plain }
++        return timed.map { Line(time: max(0, ($0.time ?? 0) - offset), text: $0.text) }.sorted { ($0.time ?? 0) < ($1.time ?? 0) }
++    }
++
++    public static func progress(at position: Double, index: Int, in lines: [Line], duration: Double) -> Double {
++        guard position.isFinite, lines.indices.contains(index), let start = lines[index].time, start.isFinite else { return 0 }
++        let end = index + 1 < lines.count ? (lines[index + 1].time ?? duration) : duration
++        let cues = lines[index].cues
++        if !cues.isEmpty {
++            guard let i = cues.lastIndex(where: { $0.start <= position }) else { return 0 }
++            let cue = cues[i]
++            let nextStart = i + 1 < cues.count ? cues[i + 1].start : end
++            let stop = cue.end.map { nextStart > cue.start ? min($0, nextStart) : $0 } ?? nextStart
++            let part = stop.isFinite && stop > cue.start ? min(1, (position - cue.start) / (stop - cue.start)) : 1
++            return cue.from + part * (cue.to - cue.from)
++        }
++        guard end.isFinite, end > start else { return position < start ? 0 : 1 }
++        return max(0, min(1, (position - start) / (end - start)))
++    }
++
++    public static func activeIndex(at position: Double, in lines: [Line]) -> Int? {
++        guard position.isFinite, lines.first?.time != nil else { return nil }
++        var low = 0
++        var high = lines.count
++        while low < high {
++            let mid = low + (high - low) / 2
++            if let time = lines[mid].time, time <= position { low = mid + 1 } else { high = mid }
++        }
++        return low == 0 ? nil : low - 1
++    }
++}
++
++public enum ChatModsPlayerMode: Int, CaseIterable {
++    case cover, lyrics, queue
++
++    public enum LyricsAccess: Equatable {
++        case disabled, noSource, missingTrack
++        case available([String])
++    }
++
++    public var title: String {
++        switch self {
++        case .cover: return "Обложка"
++        case .lyrics: return "Текст"
++        case .queue: return "Очередь"
++        }
++    }
++
++    public static let key = "ChatMods.player.mode"
++    public static let enabledKey = "ChatMods.player.extended"
++
++    public static func read(defaults: UserDefaults = .standard) -> Self {
++        return Self(rawValue: defaults.integer(forKey: self.key)) ?? .cover
++    }
++
++    public func save(defaults: UserDefaults = .standard) {
++        defaults.set(self.rawValue, forKey: Self.key)
++    }
++
++    public static func lyricsAccess(hasSong: Bool, defaults: UserDefaults = .standard) -> LyricsAccess {
++        guard defaults.bool(forKey: "ChatMods.player.lyrics") else { return .disabled }
++        guard hasSong else { return .missingTrack }
++        let names = ChatModsLyrics.Provider.allCases.filter { $0.enabled(defaults: defaults) }.map(\.rawValue)
++        return names.isEmpty ? .noSource : .available(names)
++    }
++
++    public static func canPresent(width: CGFloat, height: CGFloat, top: CGFloat, controls: CGFloat) -> Bool {
++        return width.isFinite && height.isFinite && width >= 280 && height - top - controls >= 266
 +    }
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsMessagePlugin.swift b/submodules/TelegramUIPreferences/Sources/ChatModsMessagePlugin.swift
@@ -24822,6 +24957,229 @@ index 00000000..a4f4c225
 +            throw ParseError.unsupported
 +        }
 +        return ChatModsPythonPlugin.MenuItem(title: title, operation: operation, field: field, prefix: prefix, suffix: suffix, transforms: Array(transforms.reversed()))
++    }
++}
+diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsTTML.swift b/submodules/TelegramUIPreferences/Sources/ChatModsTTML.swift
+new file mode 100644
+index 00000000..ced3c409
+--- /dev/null
++++ b/submodules/TelegramUIPreferences/Sources/ChatModsTTML.swift
+@@ -0,0 +1,217 @@
++import Foundation
++#if canImport(FoundationXML)
++import FoundationXML
++#endif
++
++/// Subtitles are part of the lyric document. Selecting a display mode never
++/// requests a translation or passes a line of text to another service.
++extension ChatModsLyrics {
++    public enum Subtitle: Int, CaseIterable {
++        case none, translation, romanization
++
++        public var title: String {
++            switch self {
++            case .none: return "Нет"
++            case .translation: return "Перевод"
++            case .romanization: return "Транслит"
++            }
++        }
++
++        public static func read(defaults: UserDefaults = .standard) -> Self {
++            return Self(rawValue: defaults.object(forKey: "ChatMods.player.subtitle") as? Int ?? 1) ?? .translation
++        }
++    }
++
++    static func language(_ tag: String) -> String {
++        let code = tag.prefix { $0 != "-" && $0 != "_" }.lowercased()
++        guard (2...3).contains(code.utf8.count), code.utf8.allSatisfy({ (97...122).contains($0) }) else { return "" }
++        return code
++    }
++
++    public static func parseDocument(_ text: String, language: String) -> [Line] {
++        guard text.utf8.count <= 524288 else { return [] }
++        let trimmed = text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{feff}")))
++        if trimmed.hasPrefix("<tt ") || trimmed.hasPrefix("<tt>") || trimmed.hasPrefix("<tt\n") || trimmed.hasPrefix("<?xml") || trimmed.hasPrefix("<tt:tt") {
++            return ChatModsTTMLReader.read(trimmed, language: language)
++        }
++        return self.parseLRC(trimmed)
++    }
++}
++
++private final class ChatModsTTMLReader: NSObject, XMLParserDelegate {
++    private typealias Line = ChatModsLyrics.Line
++
++    private enum Part {
++        case body, translated, romanized, ignored
++    }
++
++    private struct Frame {
++        let name: String
++        let part: Part
++        let language: String
++    }
++
++    private struct Caption {
++        let id: String
++        let time: Double
++        let text: String
++        let translation: String?
++        let romanization: String?
++    }
++
++    static func read(_ xml: String, language: String) -> [ChatModsLyrics.Line] {
++        guard xml.utf8.count <= 524288,
++              xml.range(of: "<!DOCTYPE", options: .caseInsensitive) == nil,
++              xml.range(of: "<!ENTITY", options: .caseInsensitive) == nil else { return [] }
++        let delegate = ChatModsTTMLReader()
++        delegate.wanted = ChatModsLyrics.language(language)
++        let parser = XMLParser(data: Data(xml.utf8))
++        parser.shouldResolveExternalEntities = false
++        parser.delegate = delegate
++        guard parser.parse(), !delegate.rejected, delegate.stack.isEmpty, delegate.sawBody else { return [] }
++        return delegate.captions.map { entry in
++            let tr = entry.translation ?? delegate.translations[entry.id]
++            let ro = entry.romanization ?? delegate.romanizations[entry.id]
++            return Line(time: entry.time, text: entry.text, translation: tr, translationLanguage: delegate.wanted, romanization: ro)
++        }.sorted { ($0.time ?? 0) < ($1.time ?? 0) }
++    }
++
++    private var stack: [Frame] = []
++    private var rejected = false
++    private var sawBody = false
++    private var insideBody = false
++    private var insideHead = false
++    private var wanted = ""
++    private var captions: [Caption] = []
++    private var translations: [String: String] = [:]
++    private var romanizations: [String: String] = [:]
++    private var reference: String?
++    private var dictionaryValue = ""
++    private var paragraph = false
++    private var id = ""
++    private var start: Double?
++    private var main = ""
++    private var translated = ""
++    private var romanized = ""
++    private var count = 0
++
++    private static func local(_ name: String) -> String {
++        return name.split(separator: ":").last.map(String.init) ?? name
++    }
++
++    private static func time(_ value: String?) -> Double? {
++        guard var raw = value?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty, raw.count < 50 else { return nil }
++        var factor = 1.0
++        if raw.hasSuffix("ms") { factor = 0.001; raw.removeLast(2) }
++        else if raw.hasSuffix("s") { raw.removeLast() }
++        else if raw.hasSuffix("m") { factor = 60; raw.removeLast() }
++        else if raw.hasSuffix("h") { factor = 3600; raw.removeLast() }
++        let fields = raw.split(separator: ":", omittingEmptySubsequences: false)
++        guard (1...3).contains(fields.count) else { return nil }
++        var total = 0.0
++        for (index, field) in fields.enumerated() {
++            guard let part = Double(field), part.isFinite, part >= 0, index == 0 || part < 60 else { return nil }
++            total = total * 60 + part
++        }
++        let seconds = total * factor
++        return (0...86400).contains(seconds) ? seconds : nil
++    }
++
++    private static func clean(_ raw: String) -> String? {
++        guard raw.utf8.count < 8192 else { return nil }
++        let value = raw.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
++        return value.isEmpty ? nil : value
++    }
++
++    private func reject(_ parser: XMLParser) {
++        self.rejected = true
++        parser.abortParsing()
++    }
++
++    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
++        self.count += 1
++        guard self.count <= 32000, self.stack.count < 32, attributeDict.count <= 64 else { self.reject(parser); return }
++        let name = Self.local(elementName)
++        if self.stack.isEmpty && name != "tt" { self.reject(parser); return }
++        var attributes: [String: String] = [:]
++        for (key, value) in attributeDict { attributes[Self.local(key)] = value }
++        var part = self.stack.last?.part ?? .body
++        var language = self.stack.last?.language ?? ""
++        if let lang = attributes["lang"] { language = ChatModsLyrics.language(lang) }
++        if name == "head" { self.insideHead = true }
++        if name == "body" { self.insideBody = true; self.sawBody = true }
++        if self.insideHead {
++            if name == "translation" {
++                part = language == self.wanted && !language.isEmpty ? .translated : .ignored
++            } else if name == "transliteration" {
++                part = .romanized
++            } else if name == "text", let key = attributes["for"], !key.isEmpty, key.utf8.count <= 256 {
++                self.reference = key
++                self.dictionaryValue = ""
++            }
++        }
++        if self.insideBody {
++            if name == "p" {
++                guard !self.paragraph, self.captions.count < 4000 else { self.reject(parser); return }
++                self.paragraph = true
++                self.id = attributes["key"] ?? attributes["id"] ?? ""
++                self.start = Self.time(attributes["begin"])
++                self.main = ""
++                self.translated = ""
++                self.romanized = ""
++            }
++            if self.paragraph {
++                switch attributes["role"] {
++                case "x-bg": part = .ignored
++                case "x-translation":
++                    // Never infer translation language from the song's language.
++                    let explicit = attributes["lang"].map(ChatModsLyrics.language) ?? ""
++                    part = !self.wanted.isEmpty && explicit == self.wanted ? .translated : .ignored
++                case "x-roman": part = .romanized
++                default: break
++                }
++                if part == .body && self.start == nil && name == "span" { self.start = Self.time(attributes["begin"]) }
++            }
++        }
++        self.stack.append(Frame(name: name, part: part, language: language))
++        if name == "br" { self.parser(parser, foundCharacters: " ") }
++    }
++
++    func parser(_ parser: XMLParser, foundCharacters string: String) {
++        guard let frame = self.stack.last else { return }
++        if self.insideHead && self.reference != nil {
++            if frame.part != .ignored { self.dictionaryValue += string }
++        } else if self.paragraph {
++            switch frame.part {
++            case .body: self.main += string
++            case .translated: self.translated += string
++            case .romanized: self.romanized += string
++            case .ignored: break
++            }
++        }
++    }
++
++    func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
++        if let text = String(data: CDATABlock, encoding: .utf8) { self.parser(parser, foundCharacters: text) }
++    }
++
++    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
++        guard let frame = self.stack.popLast(), Self.local(elementName) == frame.name else { self.reject(parser); return }
++        if frame.name == "text", self.insideHead {
++            if let key = self.reference, let text = Self.clean(self.dictionaryValue) {
++                if frame.part == .translated { self.translations[key] = text }
++                if frame.part == .romanized && self.romanizations[key] == nil { self.romanizations[key] = text }
++            }
++            self.reference = nil
++        } else if frame.name == "p" && self.paragraph {
++            self.paragraph = false
++            if let time = self.start, let text = Self.clean(self.main) {
++                self.captions.append(Caption(id: self.id, time: time, text: text, translation: Self.clean(self.translated), romanization: Self.clean(self.romanized)))
++            }
++        } else if frame.name == "body" {
++            self.insideBody = false
++        } else if frame.name == "head" {
++            self.insideHead = false
++        }
 +    }
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/InAppNotificationSettings.swift b/submodules/TelegramUIPreferences/Sources/InAppNotificationSettings.swift

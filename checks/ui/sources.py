@@ -8,6 +8,8 @@ FILES = (
     "Display/Source/Navigation/ChatModsSplitLayout.swift",
     "Display/Source/Navigation/ChatModsWindowMotion.swift",
     "TelegramUIPreferences/Sources/ChatModsAppearance.swift",
+    "TelegramUIPreferences/Sources/ChatModsLyrics.swift",
+    "TelegramUIPreferences/Sources/ChatModsTTML.swift",
     "PhotoResources/Sources/ChatModsCoverPalette.swift",
     "TelegramUI/Sources/ChatModsPlayerDeck.swift",
     "TelegramUI/Sources/ChatModsEmbeddedLyrics.swift",

@@ -422,3 +422,66 @@ do {
     precondition(!Mode.canPresent(width: 375, height: .infinity, top: 45, controls: 280))
     print("Player modes, consent, providers, layout thresholds and archive validation passed")
 }
+
+do {
+    typealias Lyrics = ChatModsLyrics
+    let xml = """
+    <tt xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xmlns:it="urn:example" xml:lang="ja">
+      <head><metadata>
+        <translation xml:lang="en"><text for="L1">Morning</text></translation>
+        <translation xml:lang="ru-RU"><text for="L1"> Утро &amp; свет </text><text for="L2">Вечер</text></translation>
+        <transliteration><text for="L1">asa</text></transliteration>
+      </metadata></head>
+      <body><div>
+        <p it:key="L2" begin="00:04.25">夕方<span ttm:role="x-roman">yūgata</span></p>
+        <p it:key="L1"><span begin="1000ms">朝</span><span ttm:role="x-bg">backing</span></p>
+        <p begin="0.1m">光<br/>空<span ttm:role="x-translation" xml:lang="ru">Свет и небо</span></p>
+        <p begin="0:00:07.5">星<span ttm:role="x-translation" xml:lang="es">estrella</span></p>
+        <p begin="NaNs">Ignored</p><p begin="-2">Ignored</p>
+      </div></body>
+    </tt>
+    """
+    let lines = Lyrics.parseDocument(xml, language: "ru_RU")
+    precondition(lines.map(\.time) == [1, 4.25, 6, 7.5])
+    precondition(lines.map(\.text) == ["朝", "夕方", "光 空", "星"])
+    precondition(lines[0].subtitle(mode: .translation, language: "RU") == "Утро & свет")
+    precondition(lines[0].subtitle(mode: .translation, language: "uk") == nil)
+    precondition(lines[0].subtitle(mode: .romanization, language: "uk") == "asa")
+    precondition(lines[1].subtitle(mode: .romanization, language: "ru") == "yūgata")
+    precondition(lines[2].subtitle(mode: .translation, language: "ru") == "Свет и небо")
+    precondition(lines[3].subtitle(mode: .translation, language: "ru") == nil)
+    precondition(lines[0].subtitle(mode: .none, language: "ru") == nil)
+    precondition(Lyrics.parseDocument(xml, language: "en").first?.translation == "Morning")
+    precondition(Lyrics.parseDocument(xml, language: "ja").allSatisfy { $0.translation == nil })
+    precondition(Lyrics.parseDocument("\u{FEFF}[00:01.00]Текст", language: "ru").first?.time == 1)
+    let provider = Lyrics.Provider.betterLyrics
+    let object = try JSONSerialization.data(withJSONObject: ["ttml": xml])
+    precondition(provider.parse(object, duration: 10, language: "ru") == lines)
+    precondition(provider.url(title: "Без исполнителя", artist: "", duration: 9) == nil)
+    let suite = "ChatMods.subtitle." + UUID().uuidString
+    let d = UserDefaults(suiteName: suite)!
+    defer { d.removePersistentDomain(forName: suite) }
+    precondition(!provider.enabled(defaults: d) && Lyrics.Subtitle.read(defaults: d) == .translation)
+    d.set(true, forKey: "ChatMods.player.lyrics")
+    d.set(true, forKey: provider.key)
+    d.set(2, forKey: "ChatMods.player.subtitle")
+    precondition(ChatModsPlayerMode.lyricsAccess(hasSong: true, defaults: d) == .available(["LRCLIB", "LrcMux", "Better Lyrics"]))
+    let backup = try ChatModsSettingsArchive(sections: [.appearance], defaults: d).data()
+    d.removePersistentDomain(forName: suite)
+    ChatModsSettingsArchive(data: backup)!.restore([.appearance], defaults: d)
+    precondition(Lyrics.Subtitle.read(defaults: d) == .romanization && !provider.enabled(defaults: d) && !d.bool(forKey: "ChatMods.player.lyrics"))
+    let bad = [
+        "<tt><body><p begin=\"0\">unfinished", "<tt><body>" + String(repeating: "<div>", count: 40) + "<p begin=\"0\">x</p>" + String(repeating: "</div>", count: 40) + "</body></tt>",
+        "<?xml version=\"1.0\"?><!DOCTYPE tt><tt><body><p begin=\"0\">x</p></body></tt>", "<tt>" + String(repeating: "x", count: 524289) + "</tt>"
+    ]
+    for input in bad { precondition(Lyrics.parseDocument(input, language: "ru").isEmpty) }
+    let timed = Data(#"{"meta":{"level":"word"},"lines":[{"start":0,"text":"Sun Sky","words":[{"text":"Sun ","start":0,"end":1000},{"text":"Sky","start":3000,"end":4000}]}]}"#.utf8)
+    let words = Lyrics.Provider.lrcmux.parse(timed, duration: 6)
+    func fill(_ time: Double) -> Double { Lyrics.progress(at: time, index: 0, in: words, duration: 6) }
+    precondition(abs(fill(0.5) - 1.5 / 7) < 0.0001)
+    precondition(fill(1) == fill(2.5) && fill(3.2) > 0.5 && fill(4.5) == 1)
+    let unordered = Data(#"{"meta":{"level":"word"},"lines":[{"start":0,"text":"Sun Sky","words":[{"text":"Sun","start":3000},{"text":"Sky","start":1000}]}]}"#.utf8)
+    let fallback = Lyrics.Provider.lrcmux.parse(unordered, duration: 4)
+    precondition(Lyrics.progress(at: 2, index: 0, in: fallback, duration: 4) == 0.5)
+    print("TTML, locale, subtitle display, provider opt-in, word timing and malformed documents passed")
+}

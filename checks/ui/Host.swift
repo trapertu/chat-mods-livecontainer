@@ -228,13 +228,14 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         typealias Mode = ChatModsPlayerMode
         let d = UserDefaults.standard
         let network = "ChatMods.player.lyrics"
-        let keys = [network, Mode.key, "ChatMods.player.LrcMux", "ChatMods.player.LRCLIB", "ChatMods.player.progress"]
+        let keys = [network, Mode.key, "ChatMods.player.subtitle", "ChatMods.player.betterLyrics", "ChatMods.player.LrcMux", "ChatMods.player.LRCLIB", "ChatMods.player.progress"]
         let original = d.dictionaryRepresentation()
         defer { for key in keys { d.set(original[key], forKey: key) } }
         for key in keys { d.removeObject(forKey: key) }
         guard let parent = self.window?.rootViewController else { throw Failure("No player container") }
         let canvas = UIView(frame: host.bounds)
         canvas.backgroundColor = .systemGroupedBackground
+        canvas.overrideUserInterfaceStyle = .light
         host.addSubview(canvas)
         defer { canvas.removeFromSuperview() }
         let deck = ChatModsPlayerDeck()
@@ -314,6 +315,34 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         deck.updateTrack(version: 3, title: nil, artist: nil)
         try self.assertUI(load.isHidden && networkCalls == 1, "No action for missing metadata")
         d.set(false, forKey: network)
+        let xml = """
+        <tt xmlns:it="urn:example"><head><metadata>
+        <translation xml:lang="ru"><text for="L1">Город просыпается</text><text for="L2">В окнах горит рассвет</text><text for="L3">Слышен утренний трамвай</text></translation>
+        <transliteration><text for="L1">Machi ga mezameru</text><text for="L2">Mado ni asahi ga sasu</text><text for="L3">Asa no densha ga kikoeru</text></transliteration>
+        </metadata></head><body><div>
+        <p it:key="L1" begin="0s">街が目覚める</p>
+        <p it:key="L2" begin="2s">窓に朝日が差す</p>
+        <p it:key="L3" begin="4s">朝の電車が聞こえる</p>
+        <p it:key="L4" begin="6s">Строка без отдельного перевода</p>
+        </div></body></tt>
+        """
+        let tagged = ChatModsLyrics.parseDocument(xml, language: "ru-RU")
+        try self.assertUI(tagged.count == 4 && tagged[0].subtitle(mode: .translation, language: "de") == nil, "Respect Telegram language and missing TTML translations")
+        position = 3
+        deck.frame = normalFrame
+        for mode in [ChatModsLyrics.Subtitle.translation, .romanization] {
+            d.set(mode.rawValue, forKey: "ChatMods.player.subtitle")
+            d.set(mode == .translation ? 1 : 2, forKey: "ChatMods.player.progress")
+            let version = mode.rawValue + 3
+            deck.updateTrack(version: version, title: "Тест плеера", artist: "exteraGram")
+            deck.setLocalLyrics(version: version) {
+                ChatModsLyricsSheet(song: "Тест плеера", artist: "exteraGram", duration: 10, language: "ru", embedded: true, local: tagged, position: { position }, seek: { position = $0 })
+            }
+            try await self.capture(mode == .translation ? "24-translation" : "25-romanized")
+            let label = self.drawerTable(deck)?.cellForRow(at: IndexPath(row: 1, section: 0))?.accessibilityLabel
+            try self.assertUI(label?.contains(mode == .translation ? "В окнах горит рассвет" : "Mado ni asahi ga sasu") == true, "Rendered \(mode.title) below TTML line")
+        }
+        try self.assertUI(networkCalls == 1, "Local translation and romanization require no additional lookup")
         tab(.cover)
         deck.removeFromSuperview()
         try self.assertUI(!parent.children.contains(where: { $0 is ChatModsLyricsSheet }), "No retained child after removing player")
@@ -378,7 +407,7 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
             }
         }
         try self.assertUI(cases == 24, "Checked accent and text contrast on 24 cover/surface pairs")
-        try await self.capture("24-palette")
+        try await self.capture("26-palette")
     }
 
 
