@@ -4308,6 +4308,188 @@ index 00000000..33a6e17c
 +        })
 +    }))
 +}
+diff --git a/submodules/PhotoResources/Sources/ChatModsCoverPalette.swift b/submodules/PhotoResources/Sources/ChatModsCoverPalette.swift
+new file mode 100644
+index 00000000..b7afe0e0
+--- /dev/null
++++ b/submodules/PhotoResources/Sources/ChatModsCoverPalette.swift
+@@ -0,0 +1,97 @@
++import UIKit
++
++/// A small, deterministic swatch from a decoded Telegram thumbnail.
++/// Neutral covers fall back to the theme rather than adding a random hue.
++public struct ChatModsCoverPalette {
++    public let accent: UIColor
++    public let title: UIColor
++    public let subtitle: UIColor
++
++    private struct RGB {
++        let r: CGFloat
++        let g: CGFloat
++        let b: CGFloat
++
++        var color: UIColor { UIColor(red: self.r, green: self.g, blue: self.b, alpha: 1) }
++
++        var luminance: CGFloat {
++            func linear(_ x: CGFloat) -> CGFloat {
++                return x < 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
++            }
++            return linear(self.r) * 0.2126 + linear(self.g) * 0.7152 + linear(self.b) * 0.0722
++        }
++
++        func mixed(toward value: CGFloat, amount: CGFloat) -> Self {
++            return Self(r: self.r + (value - self.r) * amount,
++                        g: self.g + (value - self.g) * amount,
++                        b: self.b + (value - self.b) * amount)
++        }
++    }
++
++    private static func rgb(_ color: UIColor) -> RGB? {
++        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
++        guard color.getRed(&r, green: &g, blue: &b, alpha: &a), a > 0 else { return nil }
++        return RGB(r: min(1, max(r, 0)), g: min(1, max(g, 0)), b: min(1, max(b, 0)))
++    }
++
++    public static func contrast(_ color: UIColor, against background: UIColor) -> CGFloat {
++        guard let a = Self.rgb(color)?.luminance, let b = Self.rgb(background)?.luminance else { return 0 }
++        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
++    }
++
++    public static func seed(_ image: CGImage) -> UIColor? {
++        let side = 18
++        var pixels = [UInt8](repeating: 0, count: side * side * 4)
++        let rendered = pixels.withUnsafeMutableBytes { raw -> Bool in
++            guard let context = CGContext(data: raw.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return false }
++            context.interpolationQuality = .medium
++            context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
++            return true
++        }
++        guard rendered else { return nil }
++        var weights = [CGFloat](repeating: 0, count: 18)
++        var totals = Array(repeating: RGB(r: 0, g: 0, b: 0), count: weights.count)
++        for offset in stride(from: 0, to: pixels.count, by: 4) {
++            let alpha = CGFloat(pixels[offset + 3])
++            guard alpha >= 160 else { continue }
++            let r = CGFloat(pixels[offset]) / alpha
++            let g = CGFloat(pixels[offset + 1]) / alpha
++            let b = CGFloat(pixels[offset + 2]) / alpha
++            let high = max(r, g, b)
++            let delta = high - min(r, g, b)
++            guard delta > 0.09, high > 0.16 else { continue }
++            let hue: CGFloat
++            if high == r { hue = (g - b) / delta + 6 }
++            else if high == g { hue = 2 + (b - r) / delta }
++            else { hue = 4 + (r - g) / delta }
++            let bucket = Int((hue * 3).rounded()) % weights.count
++            let weight = delta * (alpha / 255)
++            let sum = totals[bucket]
++            totals[bucket] = RGB(r: sum.r + r * weight, g: sum.g + g * weight, b: sum.b + b * weight)
++            weights[bucket] += weight
++        }
++        guard let peak = weights.indices.max(by: { weights[$0] < weights[$1] }), weights[peak] > 1 else { return nil }
++        let sum = totals[peak]
++        let weight = weights[peak]
++        return RGB(r: min(1, sum.r / weight), g: min(1, sum.g / weight), b: min(1, sum.b / weight)).color
++    }
++
++    public init?(seed: UIColor?, background: UIColor) {
++        guard let seed, let color = Self.rgb(seed), let surface = Self.rgb(background) else { return nil }
++        let base = surface.luminance
++        let end: CGFloat = (base + 0.05) / 0.05 > 1.05 / (base + 0.05) ? 0 : 1
++        func readable(_ minimum: CGFloat, start: CGFloat) -> UIColor {
++            var amount = start
++            while amount < 1 {
++                let rgb = color.mixed(toward: end, amount: amount)
++                let value = rgb.luminance
++                if (max(base, value) + 0.05) / (min(base, value) + 0.05) >= minimum { return rgb.color }
++                amount += 0.025
++            }
++            return color.mixed(toward: end, amount: 1).color
++        }
++        self.accent = readable(3.2, start: 0)
++        self.title = readable(7, start: 0.58)
++        self.subtitle = readable(4.55, start: 0.18)
++    }
++}
+diff --git a/submodules/PhotoResources/Sources/ChatModsMiniCover.swift b/submodules/PhotoResources/Sources/ChatModsMiniCover.swift
+new file mode 100644
+index 00000000..e525412e
+--- /dev/null
++++ b/submodules/PhotoResources/Sources/ChatModsMiniCover.swift
+@@ -0,0 +1,73 @@
++import UIKit
++import AccountContext
++import Display
++import SwiftSignalKit
++import TelegramCore
++
++/// Both Telegram mini-player headers use this binding. No queries by song
++/// name or artist: only the thumbnail/file artwork already known to Telegram.
++public final class ChatModsMiniCover {
++    private static let key = "ChatMods.player.miniColors"
++    private static let drawingQueue = Queue(name: "org.exteragram.player.cover", qos: .utility)
++    private var observer: NSObjectProtocol?
++    private var enabled = UserDefaults.standard.bool(forKey: ChatModsMiniCover.key)
++    private let disposable = MetaDisposable()
++    private var revision = 0
++    private var seed: UIColor?
++    private var current: SharedMediaPlaylistItem?
++    private weak var context: AccountContext?
++    private let changed: () -> Void
++
++    public init(context: AccountContext, changed: @escaping () -> Void) {
++        self.context = context
++        self.changed = changed
++        self.observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main) { [weak self] _ in
++            guard let self else { return }
++            let active = UserDefaults.standard.bool(forKey: Self.key)
++            guard self.enabled != active else { return }
++            self.enabled = active
++            self.reload()
++        }
++    }
++
++    deinit {
++        if let observer = self.observer { NotificationCenter.default.removeObserver(observer) }
++        self.disposable.dispose()
++    }
++
++    public func set(_ item: SharedMediaPlaylistItem?) {
++        guard !arePlaylistItemsEqual(item, self.current) else { return }
++        self.current = item
++        self.reload()
++    }
++
++    public func palette(background: UIColor) -> ChatModsCoverPalette? {
++        return ChatModsCoverPalette(seed: self.seed, background: background)
++    }
++
++    private func reload() {
++        self.revision &+= 1
++        let revision = self.revision
++        self.disposable.set(nil)
++        if self.seed != nil {
++            self.seed = nil
++            self.changed()
++        }
++        guard self.enabled, let context = self.context,
++              case .music? = self.current?.displayData,
++              case let .telegramFile(file, _, once)? = self.current?.playbackData?.source, !once else { return }
++        self.disposable.set((playerAlbumArt(engine: context.engine, fileReference: file, albumArt: nil, thumbnail: true, drawPlaceholderWhenEmpty: false)
++        |> deliverOn(Self.drawingQueue)
++        |> map { draw -> UIColor? in
++            let size = CGSize(width: 24, height: 24)
++            let arguments = TransformImageArguments(corners: ImageCorners(radius: 0), imageSize: size, boundingSize: size, intrinsicInsets: .zero, scale: 1)
++            guard let image = draw(arguments)?.generateImage()?.cgImage else { return nil }
++            return ChatModsCoverPalette.seed(image)
++        }
++        |> deliverOnMainQueue).startStrict(next: { [weak self] color in
++            guard let self, self.revision == revision, let color, self.seed != color else { return }
++            self.seed = color
++            self.changed()
++        }))
++    }
++}
 diff --git a/submodules/SettingsUI/BUILD b/submodules/SettingsUI/BUILD
 index 026ef03b..9b410a9e 100644
 --- a/submodules/SettingsUI/BUILD
@@ -5517,10 +5699,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..0a1b00fe
+index 00000000..34b197ff
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2798 @@
+@@ -0,0 +1,2799 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -6244,6 +6426,7 @@ index 00000000..0a1b00fe
 +            section("Режим плеера", modeRows, "Плеер запомнит последний выбранный режим. На узких по высоте экранах и в редакторе музыки профиля останется обычная очередь Telegram.")
 +            section("Оформление", [
 +                pref("Цвета из обложки", "player.colors"),
++                pref("Цвета мини-плеера", "player.miniColors", note: "Подбирает цвета текста, кнопок и шкалы по обложке трека."),
 +                pref("Ритмический фон", "player.rhythm", note: "Меняет интенсивность фона по басам."),
 +                pref("Частицы", "player.particles")
 +            ], "Анимации отключаются при экономии энергии и уменьшении движения.")
@@ -6937,7 +7120,7 @@ index 00000000..0a1b00fe
 +            "Темы, акценты и обои"
 +        ]),
 +        (.icons, ["Наборы интерфейса", "Solar", "Remix", "Создать набор", "Редактировать набор", "Импортировать .icons", "Нижняя панель"]),
-+        (.player, ["Расширенный плеер", "Режим плеера", "Обложка", "Очередь", "Цвета из обложки", "Ритмический фон", "Частицы", "Скорость для всех треков", "Тексты песен", "Искать текст в сети", "LRCLIB", "LrcMux", "Прокручивать за музыкой"]),
++        (.player, ["Расширенный плеер", "Режим плеера", "Обложка", "Очередь", "Цвета из обложки", "Цвета мини-плеера", "Ритмический фон", "Частицы", "Скорость для всех треков", "Тексты песен", "Искать текст в сети", "LRCLIB", "LrcMux", "Прокручивать за музыкой"]),
 +        (.launcher, []),
 +        (.incoming, []),
 +        (.outgoing, []),
@@ -9366,6 +9549,118 @@ index ff6ddbf6..194e0dc1 100644
          // A swipe between tabs does not outlast the tab bar's time on screen, nor begins once it is leaving (a finger
          // already down when a push starts).
          self.finishTabSwipeImmediately()
+diff --git a/submodules/TelegramBaseController/BUILD b/submodules/TelegramBaseController/BUILD
+index cc8f0bd8..993779e1 100644
+--- a/submodules/TelegramBaseController/BUILD
++++ b/submodules/TelegramBaseController/BUILD
+@@ -10,6 +10,7 @@ swift_library(
+         "-warnings-as-errors",
+     ],
+     deps = [
++        "//submodules/PhotoResources:PhotoResources",
+     	"//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
+         "//submodules/TelegramCore:TelegramCore",
+         "//submodules/AsyncDisplayKit:AsyncDisplayKit",
+diff --git a/submodules/TelegramBaseController/Sources/MediaNavigationAccessoryHeaderNode.swift b/submodules/TelegramBaseController/Sources/MediaNavigationAccessoryHeaderNode.swift
+index 4733e17b..e80153a5 100644
+--- a/submodules/TelegramBaseController/Sources/MediaNavigationAccessoryHeaderNode.swift
++++ b/submodules/TelegramBaseController/Sources/MediaNavigationAccessoryHeaderNode.swift
+@@ -3,6 +3,7 @@ import UIKit
+ import AsyncDisplayKit
+ import Display
+ import SwiftSignalKit
++import PhotoResources
+ import TelegramCore
+ import TelegramPresentationData
+ import TelegramUIPreferences
+@@ -23,6 +24,7 @@ private func normalizeValue(_ value: CGFloat) -> CGFloat {
+ }
+ 
+ private class MediaHeaderItemNode: ASDisplayNode {
++    var modsPalette: ChatModsCoverPalette?
+     private let titleNode: TextNode
+     private let subtitleNode: TextNode
+     
+@@ -53,8 +55,8 @@ private class MediaHeaderItemNode: ASDisplayNode {
+                     let titleText: String = title ?? strings.MediaPlayer_UnknownTrack
+                     let subtitleText: String = performer ?? strings.MediaPlayer_UnknownArtist
+                     
+-                    titleString = NSAttributedString(string: titleText, font: titleFont, textColor: theme.rootController.navigationBar.primaryTextColor)
+-                    subtitleString = NSAttributedString(string: subtitleText, font: subtitleFont, textColor: theme.rootController.navigationBar.secondaryTextColor)
++                    titleString = NSAttributedString(string: titleText, font: titleFont, textColor: self.modsPalette?.title ?? theme.rootController.navigationBar.primaryTextColor)
++                    subtitleString = NSAttributedString(string: subtitleText, font: subtitleFont, textColor: self.modsPalette?.subtitle ?? theme.rootController.navigationBar.secondaryTextColor)
+                 case let .voice(author, peer):
+                     rateButtonHidden = false
+                     let titleText: String = author?.displayTitle(strings: strings, displayOrder: nameDisplayOrder) ?? ""
+@@ -144,6 +146,9 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
+     public static let minimizedHeight: CGFloat = 37.0
+     
+     private let context: AccountContext
++    private lazy var modsCover = ChatModsMiniCover(context: self.context, changed: { [weak self] in
++        self?.applyModsCover(relayout: true)
++    })
+     private var theme: PresentationTheme
+     private var strings: PresentationStrings
+     private var dateTimeFormat: PresentationDateTimeFormat
+@@ -199,7 +204,7 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
+             self.rateButton.accessibilityHint = self.strings.VoiceOver_Media_PlaybackRateChange
+             self.rateButton.accessibilityValue = playbackBaseRate.stringValue
+             
+-             self.rateButton.setContent(.image(optionsRateImage(rate: playbackBaseRate.stringValue.uppercased(), color: self.theme.rootController.navigationBar.controlColor)))
++             self.rateButton.setContent(.image(optionsRateImage(rate: playbackBaseRate.stringValue.uppercased(), color: self.currentItemNode.modsPalette?.subtitle ?? self.theme.rootController.navigationBar.controlColor)))
+         }
+     }
+     
+@@ -211,6 +216,7 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
+     
+     public var playbackItems: (SharedMediaPlaylistItem?, SharedMediaPlaylistItem?, SharedMediaPlaylistItem?)? {
+         didSet {
++            self.modsCover.set(self.playbackItems?.0)
+             if !arePlaylistItemsEqual(self.playbackItems?.0, oldValue?.0) || !arePlaylistItemsEqual(self.playbackItems?.1, oldValue?.1) || !arePlaylistItemsEqual(self.playbackItems?.2, oldValue?.2), let layout = validLayout {
+                 self.updateLayout(size: layout.0, leftInset: layout.1, rightInset: layout.2, transition: .immediate)
+             }
+@@ -378,19 +384,34 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
+         self.leftMaskNode.image = maskImage
+         self.rightMaskNode.image = maskImage
+         
+-        self.closeButton.setImage(PresentationResourcesRootController.navigationPlayerCloseButton(self.theme), for: [])
+-        self.playPauseIconNode.customColor = self.customTintColor ?? self.theme.rootController.navigationBar.accentTextColor
++        self.applyModsCover(relayout: false)
++        if let (size, leftInset, rightInset) = self.validLayout {
++            self.updateLayout(size: size, leftInset: leftInset, rightInset: rightInset, transition: .immediate)
++        }
++    }
++
++    private func applyModsCover(relayout: Bool) {
++        let palette = self.customTintColor == nil ? self.modsCover.palette(background: self.theme.rootController.navigationBar.opaqueBackgroundColor) : nil
++        self.currentItemNode.modsPalette = palette
++        let accent = palette?.accent ?? self.customTintColor ?? self.theme.rootController.navigationBar.accentTextColor
++        let closeImage = PresentationResourcesRootController.navigationPlayerCloseButton(self.theme)
++        if let palette {
++            self.closeButton.setImage(generateTintedImage(image: closeImage, color: palette.subtitle), for: [])
++        } else {
++            self.closeButton.setImage(closeImage, for: [])
++        }
++        self.playPauseIconNode.customColor = accent
+         self.separatorNode.backgroundColor = self.theme.rootController.navigationBar.separatorColor
+-        self.scrubbingNode.updateContent(.standard(lineHeight: 2.0, lineCap: .square, scrubberHandle: .none, backgroundColor: .clear, foregroundColor: self.customTintColor ?? self.theme.rootController.navigationBar.accentTextColor, bufferingColor: (self.customTintColor ?? self.theme.rootController.navigationBar.accentTextColor).withAlphaComponent(0.5), chapters: []))
+-        
++        self.scrubbingNode.updateContent(.standard(lineHeight: 2.0, lineCap: .square, scrubberHandle: .none, backgroundColor: .clear, foregroundColor: accent, bufferingColor: accent.withAlphaComponent(0.5), chapters: []))
++
+         if let playbackBaseRate = self.playbackBaseRate {
+-            self.rateButton.setContent(.image(optionsRateImage(rate: playbackBaseRate.stringValue.uppercased(), color: self.theme.rootController.navigationBar.controlColor)))
++            self.rateButton.setContent(.image(optionsRateImage(rate: playbackBaseRate.stringValue.uppercased(), color: palette?.subtitle ?? self.theme.rootController.navigationBar.controlColor)))
+         }
+-        if let (size, leftInset, rightInset) = self.validLayout {
++        if relayout, let (size, leftInset, rightInset) = self.validLayout {
+             self.updateLayout(size: size, leftInset: leftInset, rightInset: rightInset, transition: .immediate)
+         }
+     }
+-    
++
+     public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+         if scrollView.isDecelerating {
+             self.changeTrack()
 diff --git a/submodules/TelegramCore/Sources/Account/Account.swift b/submodules/TelegramCore/Sources/Account/Account.swift
 index c3f81b5f..79e927c3 100644
 --- a/submodules/TelegramCore/Sources/Account/Account.swift
@@ -13773,6 +14068,122 @@ index f24c21b8..5f0a2e32 100644
          transition.setAlpha(view: self.externalContentBackgroundView, alpha: backgroundAlpha)
          transition.setCornerRadius(layer: self.layer, cornerRadius: contentCornerRadius)
          
+diff --git a/submodules/TelegramUI/Components/MediaPlaybackHeaderPanelComponent/BUILD b/submodules/TelegramUI/Components/MediaPlaybackHeaderPanelComponent/BUILD
+index 9f853423..1b5fd431 100644
+--- a/submodules/TelegramUI/Components/MediaPlaybackHeaderPanelComponent/BUILD
++++ b/submodules/TelegramUI/Components/MediaPlaybackHeaderPanelComponent/BUILD
+@@ -10,6 +10,7 @@ swift_library(
+         "-warnings-as-errors",
+     ],
+     deps = [
++        "//submodules/PhotoResources:PhotoResources",
+         "//submodules/Display",
+         "//submodules/AsyncDisplayKit",
+         "//submodules/TelegramPresentationData",
+diff --git a/submodules/TelegramUI/Components/MediaPlaybackHeaderPanelComponent/Sources/MediaNavigationAccessoryHeaderNode.swift b/submodules/TelegramUI/Components/MediaPlaybackHeaderPanelComponent/Sources/MediaNavigationAccessoryHeaderNode.swift
+index 8dd97f4d..1851596d 100644
+--- a/submodules/TelegramUI/Components/MediaPlaybackHeaderPanelComponent/Sources/MediaNavigationAccessoryHeaderNode.swift
++++ b/submodules/TelegramUI/Components/MediaPlaybackHeaderPanelComponent/Sources/MediaNavigationAccessoryHeaderNode.swift
+@@ -3,6 +3,7 @@ import UIKit
+ import AsyncDisplayKit
+ import Display
+ import SwiftSignalKit
++import PhotoResources
+ import TelegramCore
+ import TelegramPresentationData
+ import TelegramUIPreferences
+@@ -23,6 +24,7 @@ private func normalizeValue(_ value: CGFloat) -> CGFloat {
+ }
+ 
+ private class MediaHeaderItemNode: ASDisplayNode {
++    var modsPalette: ChatModsCoverPalette?
+     private let titleNode: TextNode
+     private let subtitleNode: TextNode
+     
+@@ -53,8 +55,8 @@ private class MediaHeaderItemNode: ASDisplayNode {
+                     let titleText: String = title ?? strings.MediaPlayer_UnknownTrack
+                     let subtitleText: String = performer ?? strings.MediaPlayer_UnknownArtist
+                     
+-                    titleString = NSAttributedString(string: titleText, font: titleFont, textColor: theme.rootController.navigationBar.primaryTextColor)
+-                    subtitleString = NSAttributedString(string: subtitleText, font: subtitleFont, textColor: theme.rootController.navigationBar.secondaryTextColor)
++                    titleString = NSAttributedString(string: titleText, font: titleFont, textColor: self.modsPalette?.title ?? theme.rootController.navigationBar.primaryTextColor)
++                    subtitleString = NSAttributedString(string: subtitleText, font: subtitleFont, textColor: self.modsPalette?.subtitle ?? theme.rootController.navigationBar.secondaryTextColor)
+                 case let .voice(author, peer):
+                     rateButtonHidden = false
+                     let titleText: String = author?.displayTitle(strings: strings, displayOrder: nameDisplayOrder) ?? ""
+@@ -142,6 +144,9 @@ private func generateMaskImage(color: UIColor) -> UIImage? {
+ 
+ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollViewDelegate {
+     private let context: AccountContext
++    private lazy var modsCover = ChatModsMiniCover(context: self.context, changed: { [weak self] in
++        self?.applyModsCover(relayout: true)
++    })
+     private var theme: PresentationTheme
+     private var strings: PresentationStrings
+     private var dateTimeFormat: PresentationDateTimeFormat
+@@ -194,7 +199,7 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
+             self.rateButton.accessibilityHint = self.strings.VoiceOver_Media_PlaybackRateChange
+             self.rateButton.accessibilityValue = playbackBaseRate.stringValue
+             
+-             self.rateButton.setContent(.image(optionsRateImage(rate: playbackBaseRate.stringValue.uppercased(), color: self.theme.rootController.navigationBar.secondaryTextColor)))
++             self.rateButton.setContent(.image(optionsRateImage(rate: playbackBaseRate.stringValue.uppercased(), color: self.currentItemNode.modsPalette?.subtitle ?? self.theme.rootController.navigationBar.secondaryTextColor)))
+         }
+     }
+     
+@@ -206,6 +211,7 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
+     
+     public var playbackItems: (SharedMediaPlaylistItem?, SharedMediaPlaylistItem?, SharedMediaPlaylistItem?)? {
+         didSet {
++            self.modsCover.set(self.playbackItems?.0)
+             if !arePlaylistItemsEqual(self.playbackItems?.0, oldValue?.0) || !arePlaylistItemsEqual(self.playbackItems?.1, oldValue?.1) || !arePlaylistItemsEqual(self.playbackItems?.2, oldValue?.2), let layout = validLayout {
+                 self.updateLayout(size: layout.0, leftInset: layout.1, rightInset: layout.2, transition: .immediate)
+             }
+@@ -377,9 +383,20 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
+         self.leftMaskNode.image = maskImage
+         self.rightMaskNode.image = maskImage
+         
++        self.applyModsCover(relayout: false)
++        if let (size, leftInset, rightInset) = self.validLayout {
++            self.updateLayout(size: size, leftInset: leftInset, rightInset: rightInset, transition: .immediate)
++        }
++    }
++
++    private func applyModsCover(relayout: Bool) {
++        let palette = self.modsCover.palette(background: self.theme.rootController.navigationBar.opaqueBackgroundColor)
++        self.currentItemNode.modsPalette = palette
++        let accent = palette?.accent ?? self.theme.chat.inputPanel.panelControlColor
++        let closeColor = palette?.subtitle ?? self.theme.chat.inputPanel.panelControlColor
+         self.closeButton.setImage(generateImage(CGSize(width: 12.0, height: 12.0), contextGenerator: { size, context in
+             context.clear(CGRect(origin: CGPoint(), size: size))
+-            context.setStrokeColor(presentationData.theme.chat.inputPanel.panelControlColor.cgColor)
++            context.setStrokeColor(closeColor.cgColor)
+             context.setLineWidth(1.33)
+             context.setLineCap(.round)
+             context.move(to: CGPoint(x: 1.0, y: 1.0))
+@@ -389,17 +406,17 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
+             context.addLine(to: CGPoint(x: 1.0, y: size.height - 1.0))
+             context.strokePath()
+         }), for: [])
+-        self.playPauseIconNode.customColor = self.theme.chat.inputPanel.panelControlColor
+-        self.scrubbingNode.updateContent(.standard(lineHeight: 2.0, lineCap: .square, scrubberHandle: .none, backgroundColor: .clear, foregroundColor: self.theme.chat.inputPanel.panelControlColor, bufferingColor: self.theme.chat.inputPanel.panelControlColor.withAlphaComponent(0.5), chapters: []))
+-        
++        self.playPauseIconNode.customColor = accent
++        self.scrubbingNode.updateContent(.standard(lineHeight: 2.0, lineCap: .square, scrubberHandle: .none, backgroundColor: .clear, foregroundColor: accent, bufferingColor: accent.withAlphaComponent(0.5), chapters: []))
++
+         if let playbackBaseRate = self.playbackBaseRate {
+-            self.rateButton.setContent(.image(optionsRateImage(rate: playbackBaseRate.stringValue.uppercased(), color: self.theme.rootController.navigationBar.secondaryTextColor)))
++            self.rateButton.setContent(.image(optionsRateImage(rate: playbackBaseRate.stringValue.uppercased(), color: palette?.subtitle ?? self.theme.rootController.navigationBar.secondaryTextColor)))
+         }
+-        if let (size, leftInset, rightInset) = self.validLayout {
++        if relayout, let (size, leftInset, rightInset) = self.validLayout {
+             self.updateLayout(size: size, leftInset: leftInset, rightInset: rightInset, transition: .immediate)
+         }
+     }
+-    
++
+     public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+         if scrollView.isDecelerating {
+             self.changeTrack()
 diff --git a/submodules/TelegramUI/Components/NavigationBarComponent/Sources/NavigationBarComponentContent.swift b/submodules/TelegramUI/Components/NavigationBarComponent/Sources/NavigationBarComponentContent.swift
 index b363c134..33c6fc18 100644
 --- a/submodules/TelegramUI/Components/NavigationBarComponent/Sources/NavigationBarComponentContent.swift
@@ -20521,7 +20932,7 @@ index 00000000..f0f35c90
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..b275a392
+index 00000000..f813f217
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 @@ -0,0 +1,1100 @@
@@ -21055,7 +21466,7 @@ index 00000000..b275a392
 +            case .general:
 +                return ["exactCounts", "seconds", "haptics", "zalgo", "upload", "relativePresence", "hidePhone", "archiveOnPull", "noUnarchive"]
 +            case .appearance:
-+                return ["navigation.drawer", "navigation.drawerImmersive", "feed.enabled", "feed.archived", "feed.badge", "player.extended", "player.colors", "player.rhythm", "player.particles", "player.rate", "player.follow", "centerTitle", "stickyAvatar", "chatThemes", "systemEmoji", "separateTitles", "md.progress", "md.sliders", "md.switches", "md.title", "md.tabs", "md.compose", "md.profile", "md.player"]
++                return ["navigation.drawer", "navigation.drawerImmersive", "feed.enabled", "feed.archived", "feed.badge", "player.extended", "player.colors", "player.miniColors", "player.rhythm", "player.particles", "player.rate", "player.follow", "centerTitle", "stickyAvatar", "chatThemes", "systemEmoji", "separateTitles", "md.progress", "md.sliders", "md.switches", "md.title", "md.tabs", "md.compose", "md.profile", "md.player"]
 +                    + [2, 3, 6, 10, 11, 12, 14, 16, 17, 18, 19, 20, 21].map { "appearance.\($0)" }
 +            case .chats:
 +                return ["translateDraft", "disableMarkdown", "exportHistory", "exportPNG", "export.source", "export.authors", "export.time", "export.watermark", "reply.colors", "reply.emoji", "reply.background", "recentStickers", "quickAttach", "quickStickers", "reverseImage", "hideReactions.private", "hideReactions.groups", "hideReactions.channels", "wideFeed", "wideChannels", "ai.editor", "ai.summaries", "ai.instantView", "adminShortcuts", "nextChannel", "nextTopic", "pollCounts", "menu.copy", "menu.save", "menu.savedMessages", "menu.resend", "menu.clear", "menu.history", "menu.author", "menu.report", "groupMenu"]

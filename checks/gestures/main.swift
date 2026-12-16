@@ -393,6 +393,7 @@ do {
     d.set(false, forKey: "ChatMods.player.LrcMux")
     precondition(Mode.lyricsAccess(hasSong: true, defaults: d) == .noSource)
     d.set(true, forKey: Mode.enabledKey)
+    d.set(true, forKey: "ChatMods.player.miniColors")
     let data = try ChatModsSettingsArchive(sections: [.appearance], defaults: d).data()
     precondition(!String(decoding: data, as: UTF8.self).contains("player.lyrics"))
     ChatModsSettingsArchive.clear([.appearance], defaults: d)
@@ -401,6 +402,7 @@ do {
     let archive = ChatModsSettingsArchive(data: data)!
     archive.restore([.appearance], defaults: d)
     precondition(Mode.read(defaults: d) == .queue && d.bool(forKey: Mode.enabledKey))
+    precondition(d.bool(forKey: "ChatMods.player.miniColors") && !d.bool(forKey: "ChatMods.player.colors"))
     precondition(Mode.lyricsAccess(hasSong: true, defaults: d) == .disabled)
     var invalid = try JSONSerialization.jsonObject(with: data) as! [String: Any]
     for mode in [-1, 3, Int.max] {

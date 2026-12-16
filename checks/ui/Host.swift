@@ -184,6 +184,7 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         }
         try await self.checkWindowMotion(host)
         try await self.checkPlayer(host)
+        try await self.checkCoverPalette(host)
     }
 
     // Visualize the production AOSP samples using a real editor as the
@@ -316,6 +317,68 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         tab(.cover)
         deck.removeFromSuperview()
         try self.assertUI(!parent.children.contains(where: { $0 is ChatModsLyricsSheet }), "No retained child after removing player")
+    }
+
+
+    private func checkCoverPalette(_ host: UIView) async throws {
+        typealias Palette = ChatModsCoverPalette
+        let colors: [UIColor] = [.systemRed, .systemOrange, .systemYellow, .systemGreen, .systemTeal, .systemBlue, .systemIndigo, .systemPink]
+        let backgrounds: [UIColor] = [.white, UIColor(white: 0.06, alpha: 1), UIColor(white: 0.46, alpha: 1)]
+        func swatch(_ color: UIColor) -> CGImage {
+            return UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { output in
+                color.setFill()
+                output.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+            }.cgImage!
+        }
+        try self.assertUI([UIColor.black, .white, .clear, .gray].allSatisfy({ Palette.seed(swatch($0)) == nil }), "Transparent and neutral covers keep the existing theme")
+        let canvas = UIView(frame: host.bounds)
+        canvas.backgroundColor = .systemGroupedBackground
+        host.addSubview(canvas)
+        defer { canvas.removeFromSuperview() }
+        let title = UILabel()
+        title.text = "Цвета мини-плеера"
+        title.font = .preferredFont(forTextStyle: .title2)
+        title.frame = CGRect(x: 20, y: host.safeAreaInsets.top + 10, width: host.bounds.width - 40, height: 44)
+        canvas.addSubview(title)
+        let height = floor((host.bounds.height - title.frame.maxY - host.safeAreaInsets.bottom - 20) / CGFloat(colors.count))
+        let width = floor((host.bounds.width - 42) / 2)
+        var cases = 0
+        for (row, color) in colors.enumerated() {
+            let image = swatch(color)
+            guard let seed = Palette.seed(image) else { throw Failure("No swatch for \(row)") }
+            for (column, bg) in backgrounds.enumerated() {
+                guard let palette = Palette(seed: seed, background: bg),
+                      Palette.contrast(palette.accent, against: bg) >= 3,
+                      Palette.contrast(palette.title, against: bg) >= 4.5,
+                      Palette.contrast(palette.subtitle, against: bg) >= 4.5 else {
+                    throw Failure("Insufficient contrast in row \(row), column \(column)")
+                }
+                cases += 1
+                if column == 2 { continue }
+                let view = UIView(frame: CGRect(x: 16 + CGFloat(column) * (width + 10), y: title.frame.maxY + 6 + CGFloat(row) * height, width: width, height: height - 8))
+                view.backgroundColor = bg
+                view.layer.cornerRadius = 12
+                canvas.addSubview(view)
+                let sample = UIImageView(image: UIImage(cgImage: image))
+                sample.frame = CGRect(x: 10, y: view.bounds.midY - 15, width: 30, height: 30)
+                sample.layer.cornerRadius = 7
+                sample.clipsToBounds = true
+                view.addSubview(sample)
+                for index in 0...1 {
+                    let text = UILabel()
+                    text.font = .systemFont(ofSize: index == 0 ? 12 : 10)
+                    text.text = index == 0 ? "Тест плеера" : "exteraGram"
+                    text.textColor = index == 0 ? palette.title : palette.subtitle
+                    text.frame = CGRect(x: 48, y: view.bounds.midY + CGFloat(index) * 16 - 16, width: width - 58, height: 16)
+                    view.addSubview(text)
+                }
+                let line = UIView(frame: CGRect(x: 10, y: view.bounds.maxY - 8, width: width - 20, height: 2))
+                line.backgroundColor = palette.accent
+                view.addSubview(line)
+            }
+        }
+        try self.assertUI(cases == 24, "Checked accent and text contrast on 24 cover/surface pairs")
+        try await self.capture("24-palette")
     }
 
 
