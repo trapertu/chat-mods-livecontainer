@@ -4,6 +4,8 @@ import subprocess
 import sys
 
 FILES = (
+    "SettingsUI/Sources/ChatModsProxyEditor.swift",
+    "TelegramCore/Sources/SyncCore/ChatModsProxyBookmarks.swift",
     "BrowserUI/Sources/ChatModsBrowserFilter.swift",
     "Display/Source/ChatModsInterfaceIcons.swift",
     "Display/Source/Navigation/ChatModsSplitLayout.swift",

@@ -37,7 +37,7 @@ module Svg "$svg/Sources/Svg.swift"
 module Display "$src/Display/Source/ChatModsInterfaceIcons.swift" "$src"/Display/Source/Navigation/*.swift
 module TelegramUIPreferences "$src"/TelegramUIPreferences/Sources/*.swift
 "${swift[@]}" -module-name EditorCheck "$root/checks/ui/Host.swift" \
-    "$src"/BrowserUI/Sources/*.swift "$src"/MediaPlayer/Sources/*.swift "$src"/PhotoResources/Sources/*.swift "$src"/TelegramUI/Sources/*.swift "$src"/SettingsUI/Sources/*.swift "$src"/TabBarUI/Sources/*.swift "$src"/GalleryUI/Sources/Items/*.swift \
+    "$src"/TelegramCore/Sources/SyncCore/*.swift "$src"/BrowserUI/Sources/*.swift "$src"/MediaPlayer/Sources/*.swift "$src"/PhotoResources/Sources/*.swift "$src"/TelegramUI/Sources/*.swift "$src"/SettingsUI/Sources/*.swift "$src"/TabBarUI/Sources/*.swift "$src"/GalleryUI/Sources/Items/*.swift \
     "$build"/*.o -o "$app/Editors"
 cp checks/ui/Info.plist checks/ui/lyrics-check.m4a branding/ExteraInterfaceIcons.plist branding/ExteraBrowserRules.plist "$app/"
 plutil -lint "$app/Info.plist"

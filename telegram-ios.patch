@@ -6035,6 +6035,47 @@ index 00000000..6c05652a
 +        self.finish()
 +    }
 +}
+diff --git a/submodules/SettingsUI/Sources/ChatModsProxyEditor.swift b/submodules/SettingsUI/Sources/ChatModsProxyEditor.swift
+new file mode 100644
+index 00000000..ce160df2
+--- /dev/null
++++ b/submodules/SettingsUI/Sources/ChatModsProxyEditor.swift
+@@ -0,0 +1,35 @@
++import UIKit
++
++enum ChatModsProxyEditor {
++    static func title(address: String, port: Int32?, name: String?, pinned: Bool, font: UIFont, primary: UIColor, secondary: UIColor) -> NSAttributedString {
++        let title = NSMutableAttributedString(string: (pinned ? "📌 " : "") + (name ?? address), attributes: [.font: font, .foregroundColor: primary])
++        if name == nil, let port {
++            title.append(NSAttributedString(string: ":\(port)", attributes: [.font: font, .foregroundColor: secondary]))
++        }
++        return title
++    }
++
++    static func limit(russian: Bool) -> UIAlertController {
++        let alert = UIAlertController(title: russian ? "Можно закрепить до 10 прокси" : "Pin up to 10 proxies", message: russian ? "Сначала открепите один из сохранённых прокси." : "Unpin another proxy first.", preferredStyle: .alert)
++        alert.addAction(UIAlertAction(title: "OK", style: .default))
++        return alert
++    }
++
++    static func rename(name: String?, russian: Bool, cancel: String, apply: @escaping (String) -> Void) -> UIAlertController {
++        let alert = UIAlertController(title: russian ? "Имя прокси" : "Proxy name", message: russian ? "Имя видно только на этом устройстве. Очистите поле, чтобы вернуть адрес." : "This name stays on this device. Clear it to display the address.", preferredStyle: .alert)
++        alert.addTextField { field in
++            field.text = name
++            field.placeholder = russian ? "Например, Дом" : "For example, Home"
++            field.clearButtonMode = .whileEditing
++            field.autocorrectionType = .no
++        }
++        alert.addAction(UIAlertAction(title: cancel, style: .cancel))
++        let save = UIAlertAction(title: russian ? "Сохранить" : "Save", style: .default) { [weak alert] _ in
++            guard let text = alert?.textFields?.first?.text else { return }
++            apply(text)
++        }
++        alert.addAction(save)
++        alert.preferredAction = save
++        return alert
++    }
++}
 diff --git a/submodules/SettingsUI/Sources/ChatModsRadiusItem.swift b/submodules/SettingsUI/Sources/ChatModsRadiusItem.swift
 new file mode 100644
 index 00000000..194e05e1
@@ -6179,10 +6220,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..6e401dc9
+index 00000000..3e676fb8
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2810 @@
+@@ -0,0 +1,2816 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -7470,6 +7511,7 @@ index 00000000..6e401dc9
 +            "Форматировать время с секундами",
 +            "Вибрация в приложении",
 +            "Фильтр «Zalgo»",
++            "Прокси", "Сохранённые прокси", "Закрепить прокси", "Имя прокси",
 +            "Уведомления",
 +            "Уведомления и звуки",
 +            "Ускорение загрузки",
@@ -7754,6 +7796,11 @@ index 00000000..6e401dc9
 +            link(.notificationAccounts, "person.2", "Выберите, от каких аккаунтов получать сообщения"),
 +            link(.push, "bell.badge", "Разрешения iOS, APNs и регистрация в Telegram")
 +        ], "Для отдельной установки проверьте профиль подписи и регистрацию. LiveContainer не поддерживает удалённые push-уведомления гостевых приложений.")
++        section("Прокси", [
++            row("Сохранённые прокси", icon: "network", note: "Смахните строку влево, чтобы изменить имя или закрепить прокси") { screen in
++                screen.show(proxySettingsController(context: screen.context))
++            }
++        ], "Можно закрепить до 10 прокси. Меняйте их порядок через «Изм.». Имена остаются на устройстве.")
 +        section("Ускорение загрузки", [
 +            slider("Ускорение загрузки", "download", 0...2, number("download", 0), "Откл.", "Ультра"),
 +            pref("Ускорение отправки", "upload")
@@ -9202,6 +9249,250 @@ index 00000000..58df3bbd
 +    }
 +    return average
 +}
+diff --git a/submodules/SettingsUI/Sources/Data and Storage/ProxyListSettingsController.swift b/submodules/SettingsUI/Sources/Data and Storage/ProxyListSettingsController.swift
+index e42e4d60..88e31594 100644
+--- a/submodules/SettingsUI/Sources/Data and Storage/ProxyListSettingsController.swift	
++++ b/submodules/SettingsUI/Sources/Data and Storage/ProxyListSettingsController.swift	
+@@ -16,6 +16,8 @@ private final class ProxySettingsControllerArguments {
+     let addNewServer: () -> Void
+     let activateServer: (ProxyServerSettings) -> Void
+     let editServer: (ProxyServerSettings) -> Void
++    var bookmark: ((ProxyServerSettings, Bool, Bool) -> Void)?
++    var rename: ((ProxyServerSettings, String?) -> Void)?
+     let removeServer: (ProxyServerSettings) -> Void
+     let setServerWithRevealedOptions: (ProxyServerSettings?, ProxyServerSettings?) -> Void
+     let toggleUseForCalls: (Bool) -> Void
+@@ -233,6 +235,10 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
+                     arguments.activateServer(settings)
+                 }, infoAction: {
+                     arguments.editServer(settings)
++                }, togglePin: {
++                    arguments.bookmark?(settings, !editing.pinned, editing.canPin)
++                }, rename: {
++                    arguments.rename?(settings, editing.name)
+                 }, setServerWithRevealedOptions: { lhs, rhs in
+                     arguments.setServerWithRevealedOptions(lhs, rhs)
+                 }, removeServer: { _ in
+@@ -260,7 +266,8 @@ private func proxySettingsControllerEntries(theme: PresentationTheme, strings: P
+     entries.append(.addServer(theme, strings.SocksProxySetup_AddProxy, state.editing))
+     var index = 0
+     var existingServers = Set<ProxyServerSettings>()
+-    for server in proxySettings.servers {
++    let bookmarks = proxySettings.chatModsBookmarks
++    for server in bookmarks.ordered(proxySettings.servers) {
+         if !existingServers.insert(server).inserted {
+             continue
+         }
+@@ -310,7 +317,7 @@ private func proxySettingsControllerEntries(theme: PresentationTheme, strings: P
+                     displayStatus = DisplayProxyServerStatus(activity: false, text: text, textActive: false)
+             }
+         }
+-        entries.append(.server(index, theme, strings, server, server == proxySettings.activeServer, displayStatus, ProxySettingsServerItemEditing(editable: true, editing: state.editing, revealed: state.revealedServer == server), proxySettings.enabled))
++        entries.append(.server(index, theme, strings, server, server == proxySettings.activeServer, displayStatus, ProxySettingsServerItemEditing(editable: true, editing: state.editing, revealed: state.revealedServer == server, name: bookmarks.name(for: server), pinned: bookmarks.isPinned(server), canPin: bookmarks.pinned.count < ChatModsProxyBookmarks<ProxyServerSettings>.limit), proxySettings.enabled))
+         index += 1
+     }
+     if !existingServers.isEmpty {
+@@ -395,6 +402,7 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
+             var current = current
+             if let index = current.servers.firstIndex(of: server) {
+                 current.servers.remove(at: index)
++                current.chatModsBookmarks.remove(server)
+                 if current.activeServer == server {
+                     current.activeServer = nil
+                     current.enabled = false
+@@ -483,59 +491,51 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
+     dismissImpl = { [weak controller] in
+         controller?.dismiss()
+     }
++    let russian = presentationData.strings.baseLanguageCode.hasPrefix("ru")
++    let showAlert: (UIAlertController) -> Void = { [weak controller] alert in
++        var root = controller?.view.window?.rootViewController
++        while let child = root?.presentedViewController { root = child }
++        root?.present(alert, animated: true)
++    }
++    arguments.bookmark = { server, shouldPin, canPin in
++        if shouldPin && !canPin {
++            showAlert(ChatModsProxyEditor.limit(russian: russian))
++            return
++        }
++        let _ = updateProxySettingsInteractively(accountManager: accountManager, { current in
++            var current = current
++            if current.servers.contains(server) { current.chatModsBookmarks.setPinned(server, shouldPin) }
++            return current
++        }).start()
++    }
++    arguments.rename = { server, name in
++        let alert = ChatModsProxyEditor.rename(name: name, russian: russian, cancel: presentationData.strings.Common_Cancel) { text in
++            let _ = updateProxySettingsInteractively(accountManager: accountManager, { current in
++                var current = current
++                if current.servers.contains(server) { current.chatModsBookmarks.rename(server, to: text) }
++                return current
++            }).start()
++        }
++        showAlert(alert)
++    }
+     controller.setReorderEntry({ (fromIndex: Int, toIndex: Int, entries: [ProxySettingsControllerEntry]) -> Signal<Bool, NoError> in
+         let fromEntry = entries[fromIndex]
+         guard case let .server(_, _, _, fromServer, _, _, _, _) = fromEntry else {
+             return .single(false)
+         }
+-        var referenceServer: ProxyServerSettings?
+-        var beforeAll = false
+-        var afterAll = false
+-        if toIndex < entries.count {
+-            switch entries[toIndex] {
+-                case let .server(_, _, _, toServer, _, _, _, _):
+-                    referenceServer = toServer
+-                default:
+-                    if entries[toIndex] < fromEntry {
+-                        beforeAll = true
+-                    } else {
+-                        afterAll = true
+-                    }
+-            }
++        let reference: ProxyServerSettings?
++        if entries.indices.contains(toIndex), case let .server(_, _, _, server, _, _, _, _) = entries[toIndex] {
++            reference = server
+         } else {
+-            afterAll = true
++            reference = nil
+         }
+-
+         return updateProxySettingsInteractively(accountManager: accountManager, { current in
+             var current = current
+-            if let index = current.servers.firstIndex(of: fromServer) {
+-                current.servers.remove(at: index)
+-            }
+-            if let referenceServer = referenceServer {
+-                var inserted = false
+-                for i in 0 ..< current.servers.count {
+-                    if current.servers[i] == referenceServer {
+-                        if fromIndex < toIndex {
+-                            current.servers.insert(fromServer, at: i + 1)
+-                        } else {
+-                            current.servers.insert(fromServer, at: i)
+-                        }
+-                        inserted = true
+-                        break
+-                    }
+-                }
+-                if !inserted {
+-                    current.servers.append(fromServer)
+-                }
+-            } else if beforeAll {
+-                current.servers.insert(fromServer, at: 0)
+-            } else if afterAll {
+-                current.servers.append(fromServer)
+-            }
++            current.chatModsBookmarks.move(fromServer, relativeTo: reference, after: fromIndex < toIndex, servers: &current.servers)
+             return current
+         })
+     })
+-    
++
+     shareProxyListImpl = { [weak controller] in
+         guard let context = context, let strongController = controller else {
+             return
+diff --git a/submodules/SettingsUI/Sources/Data and Storage/ProxyServerSettingsController.swift b/submodules/SettingsUI/Sources/Data and Storage/ProxyServerSettingsController.swift
+index 61ce937b..966d8919 100644
+--- a/submodules/SettingsUI/Sources/Data and Storage/ProxyServerSettingsController.swift	
++++ b/submodules/SettingsUI/Sources/Data and Storage/ProxyServerSettingsController.swift	
+@@ -409,6 +409,7 @@ func proxyServerSettingsController(sharedContext: SharedAccountContext, context:
+                     var settings = settings
+                     if let currentSettings = currentSettings {
+                         if let index = settings.servers.firstIndex(of: currentSettings) {
++                            settings.chatModsBookmarks.replace(currentSettings, with: proxyServerSettings)
+                             settings.servers[index] = proxyServerSettings
+                             if settings.activeServer == currentSettings {
+                                 settings.activeServer = proxyServerSettings
+diff --git a/submodules/SettingsUI/Sources/Data and Storage/ProxySettingsServerItem.swift b/submodules/SettingsUI/Sources/Data and Storage/ProxySettingsServerItem.swift
+index ce1c6069..993ad91a 100644
+--- a/submodules/SettingsUI/Sources/Data and Storage/ProxySettingsServerItem.swift	
++++ b/submodules/SettingsUI/Sources/Data and Storage/ProxySettingsServerItem.swift	
+@@ -16,6 +16,9 @@ struct ProxySettingsServerItemEditing: Equatable {
+     let editable: Bool
+     let editing: Bool
+     let revealed: Bool
++    let name: String?
++    let pinned: Bool
++    let canPin: Bool
+ }
+ 
+ final class ProxySettingsServerItem: ListViewItem, ItemListItem, ItemListRevealOptionsStatefulItem {
+@@ -32,6 +35,8 @@ final class ProxySettingsServerItem: ListViewItem, ItemListItem, ItemListRevealO
+     let sectionId: ItemListSectionId
+     let action: () -> Void
+     let infoAction: () -> Void
++    let togglePin: () -> Void
++    let rename: () -> Void
+     let setServerWithRevealedOptions: (ProxyServerSettings?, ProxyServerSettings?) -> Void
+     let removeServer: (ProxyServerSettings) -> Void
+ 
+@@ -39,7 +44,7 @@ final class ProxySettingsServerItem: ListViewItem, ItemListItem, ItemListRevealO
+         return self.editing.revealed
+     }
+     
+-    init(theme: PresentationTheme, strings: PresentationStrings, systemStyle: ItemListSystemStyle = .legacy, server: ProxyServerSettings, activity: Bool, active: Bool, color: ItemListCheckboxItemColor, label: String, labelAccent: Bool, editing: ProxySettingsServerItemEditing, sectionId: ItemListSectionId, action: @escaping () -> Void, infoAction: @escaping () -> Void, setServerWithRevealedOptions: @escaping (ProxyServerSettings?, ProxyServerSettings?) -> Void, removeServer: @escaping (ProxyServerSettings) -> Void) {
++    init(theme: PresentationTheme, strings: PresentationStrings, systemStyle: ItemListSystemStyle = .legacy, server: ProxyServerSettings, activity: Bool, active: Bool, color: ItemListCheckboxItemColor, label: String, labelAccent: Bool, editing: ProxySettingsServerItemEditing, sectionId: ItemListSectionId, action: @escaping () -> Void, infoAction: @escaping () -> Void, togglePin: @escaping () -> Void, rename: @escaping () -> Void, setServerWithRevealedOptions: @escaping (ProxyServerSettings?, ProxyServerSettings?) -> Void, removeServer: @escaping (ProxyServerSettings) -> Void) {
+         self.theme = theme
+         self.strings = strings
+         self.systemStyle = systemStyle
+@@ -53,6 +58,8 @@ final class ProxySettingsServerItem: ListViewItem, ItemListItem, ItemListRevealO
+         self.sectionId = sectionId
+         self.action = action
+         self.infoAction = infoAction
++        self.togglePin = togglePin
++        self.rename = rename
+         self.setServerWithRevealedOptions = setServerWithRevealedOptions
+         self.removeServer = removeServer
+     }
+@@ -237,12 +244,16 @@ private final class ProxySettingsServerItemNode: ItemListRevealOptionsItemNode {
+             
+             let peerRevealOptions: [ItemListRevealOption]
+             if item.editing.editable {
+-                peerRevealOptions = [ItemListRevealOption(key: 0, title: item.strings.Common_Delete, icon: .none, color: item.theme.list.itemDisclosureActions.destructive.fillColor, iconColor: item.theme.list.itemDisclosureActions.destructive.foregroundColor, textColor: item.theme.list.itemSecondaryTextColor, isDestructive: true)]
++                let colors = item.theme.list.itemDisclosureActions
++                peerRevealOptions = [
++                    ItemListRevealOption(key: 1, title: item.editing.pinned ? item.strings.DialogList_Unpin : item.strings.DialogList_Pin, icon: .none, color: colors.constructive.fillColor, iconColor: colors.constructive.foregroundColor, textColor: colors.constructive.foregroundColor),
++                    ItemListRevealOption(key: 2, title: item.strings.baseLanguageCode.hasPrefix("ru") ? "Имя" : "Name", icon: .none, color: colors.accent.fillColor, iconColor: colors.accent.foregroundColor, textColor: colors.accent.foregroundColor),
++                    ItemListRevealOption(key: 0, title: item.strings.Common_Delete, icon: .none, color: item.theme.list.itemDisclosureActions.destructive.fillColor, iconColor: item.theme.list.itemDisclosureActions.destructive.foregroundColor, textColor: item.theme.list.itemSecondaryTextColor, isDestructive: true)
++                ]
+             } else {
+                 peerRevealOptions = []
+             }
+             
+-            let titleAttributedString = NSMutableAttributedString()
+             // A WEB relay shows its whole `host/base-path` address and no port: it is
+             // always HTTPS on 443, so the number carries no information (BASE_PATH.md §1).
+             // Not urlEncodedStringFromString for the WEB address: its allowed set omits `_`,
+@@ -250,10 +261,8 @@ private final class ProxySettingsServerItemNode: ItemListRevealOptionsItemNode {
+             // render as `host/my%5Fapp`. The address is already restricted to ASCII
+             // alphanumerics, `-`, `_`, `.` and `/` by canonicalHost/canonicalPath.
+             let webProxyAddress = item.server.webProxyAddress
+-            titleAttributedString.append(NSAttributedString(string: webProxyAddress ?? urlEncodedStringFromString(item.server.host), font: titleFont, textColor: item.theme.list.itemPrimaryTextColor))
+-            if webProxyAddress == nil {
+-                titleAttributedString.append(NSAttributedString(string: ":\(item.server.port)", font: titleFont, textColor: item.theme.list.itemSecondaryTextColor))
+-            }
++            let address = webProxyAddress ?? urlEncodedStringFromString(item.server.host)
++            let titleAttributedString = ChatModsProxyEditor.title(address: address, port: webProxyAddress == nil ? item.server.port : nil, name: item.editing.name, pinned: item.editing.pinned, font: titleFont, primary: item.theme.list.itemPrimaryTextColor, secondary: item.theme.list.itemSecondaryTextColor)
+             let statusAttributedString = NSAttributedString(string: item.label, font: statusFont, textColor: item.labelAccent ? item.theme.list.itemAccentColor : item.theme.list.itemSecondaryTextColor)
+             
+             var editableControlSizeAndApply: (CGFloat, (CGFloat) -> ItemListEditableControlNode)?
+@@ -540,8 +549,12 @@ private final class ProxySettingsServerItemNode: ItemListRevealOptionsItemNode {
+         self.setRevealOptionsOpened(false, animated: true)
+         self.revealOptionsInteractivelyClosed()
+         
+-         if let item = self.item {
+-            item.removeServer(item.server)
++        guard let item = self.item else { return }
++        switch option.key {
++        case 0: item.removeServer(item.server)
++        case 1: item.togglePin()
++        case 2: item.rename()
++        default: break
+         }
+     }
+     
 diff --git a/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift b/submodules/SettingsUI/Sources/Themes/ChatModsPluginsController.swift
 new file mode 100644
 index 00000000..413ce7f0
@@ -10382,6 +10673,159 @@ index fe1b5734..9b71ce77 100644
          }
          addSynchronizeRecentlyUsedMediaOperation(transaction: transaction, category: .stickers, operation: .add(id: resource.fileId, accessHash: resource.accessHash, fileReference: fileReference))
      }
+diff --git a/submodules/TelegramCore/Sources/SyncCore/ChatModsProxyBookmarks.swift b/submodules/TelegramCore/Sources/SyncCore/ChatModsProxyBookmarks.swift
+new file mode 100644
+index 00000000..cfa486a0
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/SyncCore/ChatModsProxyBookmarks.swift
+@@ -0,0 +1,116 @@
++import Foundation
++
++/// Stored alongside the existing server array. No endpoint or authentication
++/// fields are copied into bookmark metadata or into the settings export.
++struct ChatModsProxyBookmarkRecord: Codable, Equatable {
++    let index: Int
++    let name: String?
++    let pinned: Bool
++}
++
++public struct ChatModsProxyBookmarks<Server: Hashable>: Equatable {
++    public static var limit: Int { 10 }
++    public private(set) var pinned: [Server] = []
++    private var names: [Server: String] = [:]
++
++    public init() {}
++
++    init(records: [ChatModsProxyBookmarkRecord], servers: [Server]) {
++        var seen = Set<Server>()
++        for item in records where servers.indices.contains(item.index) {
++            let server = servers[item.index]
++            guard seen.insert(server).inserted else { continue }
++            if item.pinned && self.pinned.count < Self.limit { self.pinned.append(server) }
++            if let name = item.name { self.rename(server, to: name) }
++        }
++    }
++
++    func records(for servers: [Server]) -> [ChatModsProxyBookmarkRecord] {
++        var indices: [Server: Int] = [:]
++        for (index, server) in servers.enumerated() where indices[server] == nil { indices[server] = index }
++        var result: [ChatModsProxyBookmarkRecord] = []
++        for server in self.pinned + servers {
++            guard let index = indices.removeValue(forKey: server) else { continue }
++            let name = self.names[server]
++            let pinned = self.isPinned(server)
++            if name != nil || pinned {
++                result.append(ChatModsProxyBookmarkRecord(index: index, name: name, pinned: pinned))
++            }
++        }
++        return result
++    }
++
++    public func name(for server: Server) -> String? { self.names[server] }
++    public func isPinned(_ server: Server) -> Bool { self.pinned.contains(server) }
++
++    public func ordered(_ servers: [Server]) -> [Server] {
++        var remaining = Set(servers)
++        return (self.pinned + servers).filter { remaining.remove($0) != nil }
++    }
++
++    public mutating func rename(_ server: Server, to value: String) {
++        let cleaned = value.unicodeScalars.filter { scalar in
++            scalar.properties.generalCategory != .control && !(0x202a...0x202e).contains(scalar.value)
++                && !(0x2066...0x2069).contains(scalar.value) && scalar.value != 0x2028 && scalar.value != 0x2029
++        }
++        let trimmed = String(cleaned).trimmingCharacters(in: .whitespacesAndNewlines)
++        var name = ""
++        for character in trimmed.prefix(64) {
++            guard name.utf8.count + character.utf8.count <= 256 else { break }
++            name.append(character)
++        }
++        self.names[server] = name.isEmpty ? nil : name
++    }
++
++    @discardableResult
++    public mutating func setPinned(_ server: Server, _ value: Bool) -> Bool {
++        guard self.isPinned(server) != value else { return true }
++        if value {
++            guard self.pinned.count < Self.limit else { return false }
++            self.pinned.append(server)
++        } else {
++            self.pinned.removeAll(where: { $0 == server })
++        }
++        return true
++    }
++
++    public mutating func remove(_ server: Server) {
++        self.names.removeValue(forKey: server)
++        self.setPinned(server, false)
++    }
++
++    public mutating func replace(_ previous: Server, with next: Server) {
++        guard previous != next else { return }
++        if let name = self.names.removeValue(forKey: previous), self.names[next] == nil { self.names[next] = name }
++        if let index = self.pinned.firstIndex(of: previous) {
++            if self.isPinned(next) { self.pinned.remove(at: index) }
++            else { self.pinned[index] = next }
++        }
++    }
++
++    /// Dragging across the divider stops at the first or last row in the
++    /// same group. Pinning never changes the active endpoint or fallback order.
++    public mutating func move(_ server: Server, relativeTo reference: Server?, after: Bool, servers: inout [Server]) {
++        guard let source = servers.firstIndex(of: server), server != reference else { return }
++        if let reference, !servers.contains(reference) { return }
++        if let index = self.pinned.firstIndex(of: server) {
++            self.pinned.remove(at: index)
++            if let reference, let target = self.pinned.firstIndex(of: reference) {
++                self.pinned.insert(server, at: target + (after ? 1 : 0))
++            } else if reference != nil || after {
++                self.pinned.append(server)
++            } else {
++                self.pinned.insert(server, at: 0)
++            }
++        } else {
++            servers.remove(at: source)
++            if let reference, !self.isPinned(reference), let target = servers.firstIndex(of: reference) {
++                servers.insert(server, at: target + (after ? 1 : 0))
++            } else if reference == nil && after {
++                servers.append(server)
++            } else {
++                servers.insert(server, at: 0)
++            }
++        }
++    }
++}
+diff --git a/submodules/TelegramCore/Sources/SyncCore/SyncCore_ProxySettings.swift b/submodules/TelegramCore/Sources/SyncCore/SyncCore_ProxySettings.swift
+index 3fda88e0..d19bda86 100644
+--- a/submodules/TelegramCore/Sources/SyncCore/SyncCore_ProxySettings.swift
++++ b/submodules/TelegramCore/Sources/SyncCore/SyncCore_ProxySettings.swift
+@@ -96,6 +96,7 @@ public struct ProxySettings: Codable, Equatable {
+     public var servers: [ProxyServerSettings]
+     public var activeServer: ProxyServerSettings?
+     public var useForCalls: Bool
++    public var chatModsBookmarks = ChatModsProxyBookmarks<ProxyServerSettings>()
+     
+     public static var defaultSettings: ProxySettings {
+         return ProxySettings(enabled: false, servers: [], activeServer: nil, useForCalls: false)
+@@ -115,6 +116,9 @@ public struct ProxySettings: Codable, Equatable {
+         self.servers = try container.decode([ProxyServerSettings].self, forKey: "servers")
+         self.activeServer = try container.decodeIfPresent(ProxyServerSettings.self, forKey: "activeServer")
+         self.useForCalls = ((try? container.decode(Int32.self, forKey: "useForCalls")) ?? 0) != 0
++        if let records = try? container.decode([ChatModsProxyBookmarkRecord].self, forKey: "exteraBookmarks") {
++            self.chatModsBookmarks = ChatModsProxyBookmarks(records: records, servers: self.servers)
++        }
+     }
+     
+     public func encode(to encoder: Encoder) throws {
+@@ -124,6 +128,8 @@ public struct ProxySettings: Codable, Equatable {
+         try container.encode(self.servers, forKey: "servers")
+         try container.encodeIfPresent(self.activeServer, forKey: "activeServer")
+         try container.encode((self.useForCalls ? 1 : 0) as Int32, forKey: "useForCalls")
++        let bookmarks = self.chatModsBookmarks.records(for: self.servers)
++        if !bookmarks.isEmpty { try container.encode(bookmarks, forKey: "exteraBookmarks") }
+     }
+     
+     public var effectiveActiveServer: ProxyServerSettings? {
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/AccountData/RegisterNotificationToken.swift b/submodules/TelegramCore/Sources/TelegramEngine/AccountData/RegisterNotificationToken.swift
 index 1cf44fa0..f57e6b2f 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/AccountData/RegisterNotificationToken.swift

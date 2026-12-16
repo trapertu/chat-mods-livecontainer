@@ -192,6 +192,7 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         try self.checkMusicSpeed()
         try await self.checkProfileTint(host)
         try await self.checkBrowser(host)
+        try await self.checkBookmarks(host)
     }
 
     // Visualize the production AOSP samples using a real editor as the
@@ -630,6 +631,64 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         filter.toggle { callbacks += 1 }
         other.whenReady {}
         try self.assertUI(!filter.isActive && callbacks == 5 && !other.isEnabled && !other.isActive, "Restored browser switch state")
+    }
+
+
+    private func checkBookmarks(_ host: UIView) async throws {
+        let canvas = UIView(frame: host.bounds)
+        canvas.overrideUserInterfaceStyle = .light
+        canvas.backgroundColor = .systemGroupedBackground
+        host.addSubview(canvas)
+        defer { canvas.removeFromSuperview() }
+        var bookmarks = ChatModsProxyBookmarks<String>()
+        let servers = ["first.invalid", "second.invalid", "third.invalid/base", "fourth.invalid"]
+        bookmarks.rename(servers[2], to: " Работа ")
+        bookmarks.rename(servers[1], to: "Дом")
+        bookmarks.setPinned(servers[2], true)
+        bookmarks.setPinned(servers[1], true)
+        let data = try JSONEncoder().encode(bookmarks.records(for: servers))
+        let restored = ChatModsProxyBookmarks(records: try JSONDecoder().decode([ChatModsProxyBookmarkRecord].self, from: data), servers: servers)
+        try self.assertUI(restored == bookmarks && restored.ordered(servers) == [servers[2], servers[1], servers[0], servers[3]], "Proxy pin order and local names survive a round trip")
+        let top = host.safeAreaInsets.top + 52
+        let header = UILabel(frame: CGRect(x: 32, y: top, width: canvas.bounds.width - 64, height: 24))
+        header.font = .systemFont(ofSize: 14, weight: .medium)
+        header.text = "СОХРАНЁННЫЕ ПРОКСИ"
+        header.textColor = .secondaryLabel
+        canvas.addSubview(header)
+        let group = UIView(frame: CGRect(x: 16, y: top + 32, width: canvas.bounds.width - 32, height: 4 * 72))
+        group.backgroundColor = .secondarySystemGroupedBackground
+        group.layer.cornerRadius = 22
+        group.layer.cornerCurve = .continuous
+        canvas.addSubview(group)
+        let titles = ["📌 Работа", "📌 Дом", "first.invalid:1080", "fourth.invalid:1080"]
+        for (i, server) in restored.ordered(servers).enumerated() {
+            let item = ChatModsProxyEditor.title(address: server, port: server == servers[2] ? nil : 1080, name: restored.name(for: server), pinned: restored.isPinned(server), font: .systemFont(ofSize: 17), primary: .label, secondary: .secondaryLabel)
+            try self.assertUI(item.string == titles[i], "Proxy title and port formatting \(i + 1)")
+            let y = CGFloat(i) * 72
+            let title = UILabel(frame: CGRect(x: 22, y: y + 13, width: group.bounds.width - 44, height: 22))
+            title.attributedText = item
+            group.addSubview(title)
+            let detail = UILabel(frame: CGRect(x: 22, y: y + 37, width: group.bounds.width - 44, height: 20))
+            detail.text = server == servers[2] ? "WEB" : "SOCKS5"
+            detail.font = .systemFont(ofSize: 15)
+            detail.textColor = .secondaryLabel
+            group.addSubview(detail)
+            if i > 0 {
+                let separator = UIView(frame: CGRect(x: 22, y: y, width: group.bounds.width - 22, height: 0.5))
+                separator.backgroundColor = .separator
+                group.addSubview(separator)
+            }
+        }
+        try await self.capture("31-proxies")
+        guard let root = self.window?.rootViewController else { throw Failure("No presenter") }
+        let dialog = ChatModsProxyEditor.rename(name: restored.name(for: servers[1]), russian: true, cancel: "Отмена", apply: { _ in })
+        dialog.overrideUserInterfaceStyle = .light
+        root.present(dialog, animated: true)
+        try await self.capture("32-rename")
+        try self.assertUI(dialog.textFields?.first?.text == "Дом" && dialog.preferredAction?.title == "Сохранить", "Native proxy editor opens with existing name")
+        await dialog.dismiss(animated: true)
+        let maxPins = ChatModsProxyEditor.limit(russian: true)
+        try self.assertUI(maxPins.title?.contains("10") == true && maxPins.actions.count == 1, "Limit alert explains how to free a pin")
     }
 
 
