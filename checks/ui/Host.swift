@@ -24,7 +24,13 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         window.overrideUserInterfaceStyle = .light
         let tabs = ChatModsTabEditor(onSave: {})
         let navigation = UINavigationController(rootViewController: tabs)
-        window.rootViewController = navigation
+        let container = UIViewController()
+        window.rootViewController = container
+        container.addChild(navigation)
+        navigation.view.frame = container.view.bounds
+        navigation.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.view.addSubview(navigation.view)
+        navigation.didMove(toParent: container)
         window.makeKeyAndVisible()
         Task { @MainActor in
             do {
@@ -148,20 +154,23 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         try self.assertUI(menu.tableView.numberOfRows(inSection: 0) == visible, "Reinserted archive")
         menu.tableView(menu.tableView, didSelectRowAt: IndexPath(row: 1, section: 2))
         menu.tableView.setContentOffset(.zero, animated: false)
-        var selected: ChatModsDrawerPlan.Item?
-        let drawer = ChatModsDrawer(host: window, canOpen: { true }, content: { nav.view }, style: { window.overrideUserInterfaceStyle }, perform: { selected = $0 })
-        let edge = CGPoint(x: 8, y: window.bounds.midY)
+        var selected: [ChatModsDrawerPlan.Item] = []
+        guard let host = nav.view.superview, host.window === window else { throw Failure("No visible tab container") }
+        self.note("Drawer host \(host.bounds) safe area \(host.safeAreaInsets)")
+        let drawer = ChatModsDrawer(host: host, canOpen: { true }, content: { nav.view }, style: { window.overrideUserInterfaceStyle }, perform: { selected.append($0) })
+        let edge = CGPoint(x: 8, y: host.bounds.midY)
         UserDefaults.standard.set(false, forKey: ChatModsDrawerPlan.enabledKey)
         try self.assertUI(!drawer.wantsEdge(edge), "Inactive drawer leaves gestures alone")
         UserDefaults.standard.set(true, forKey: ChatModsDrawerPlan.enabledKey)
-        try self.assertUI(drawer.wantsEdge(edge) && !drawer.wantsEdge(CGPoint(x: 64, y: edge.y)), "Left edge only")
+        try self.assertUI(drawer.wantsEdge(edge), "Active left edge")
+        try self.assertUI(!drawer.wantsEdge(CGPoint(x: host.safeAreaInsets.left + 64, y: edge.y)), "Interior swipe remains available")
         try await self.capture("11-ready")
         for (index, immersive) in [false, true].enumerated() {
             UserDefaults.standard.set(immersive, forKey: ChatModsDrawerPlan.immersiveKey)
             window.overrideUserInterfaceStyle = immersive ? .dark : .light
             drawer.present()
             try await self.capture(index == 0 ? "12-drawer" : "14-immersive")
-            guard let panel = window.subviews.last, let table = self.drawerTable(panel) else { throw Failure("Drawer table missing") }
+            guard let panel = host.subviews.last, let table = self.drawerTable(panel) else { throw Failure("Drawer table missing") }
             let expected = ChatModsDrawerPlan.width(available: window.bounds.width) * (immersive ? 1 : 0.3)
             try self.assertUI(UIAccessibility.isReduceMotionEnabled || abs(nav.view.transform.tx - expected) < 0.5, "Content offset \(expected)")
             try self.assertUI(table.numberOfSections == 2, "Menu divider")
@@ -171,7 +180,7 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
                 table.delegate?.tableView?(table, didSelectRowAt: first)
             }
             try await self.capture(index == 0 ? "13-closed" : "15-closed")
-            try self.assertUI(selected == .archive && nav.view.transform.isIdentity && !drawer.isVisible, "Dismissal restores original geometry")
+            try self.assertUI(selected == [.archive] && nav.view.transform.isIdentity && !drawer.isVisible, "Dismissal restores original geometry")
         }
     }
 
