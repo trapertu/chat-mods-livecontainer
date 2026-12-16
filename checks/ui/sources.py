@@ -1,0 +1,38 @@
+"""Extract only the production Swift files under test, with no rewritten imports."""
+from pathlib import Path
+import subprocess
+import sys
+
+FILES = (
+    "Display/Source/ChatModsInterfaceIcons.swift",
+    "Display/Source/Navigation/ChatModsSplitLayout.swift",
+    "TelegramUIPreferences/Sources/ChatModsAppearance.swift",
+    "SettingsUI/Sources/ChatModsTabEditor.swift",
+    "SettingsUI/Sources/ChatModsIconEditor.swift",
+    "SettingsUI/Sources/ChatModsIconArchive.swift",
+    "GalleryUI/Sources/Items/ChatModsImageSearch.swift",
+    "GalleryUI/Sources/Items/ChatModsImageSearchProvider.swift",
+    "GalleryUI/Sources/Items/ChatModsImageSearchUpload.swift",
+)
+
+
+def extract(destination):
+    root = Path(__file__).resolve().parents[2]
+    base = destination.resolve()
+    base.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "--quiet"], cwd=base, check=True)
+    subprocess.run(
+        ["git", "-c", "core.autocrlf=false", "apply",
+         *("--include=submodules/" + name for name in FILES),
+         str(root / "telegram-ios.patch")],
+        cwd=base, check=True,
+    )
+    for name in FILES:
+        source = base / "submodules" / name
+        if not source.is_file() or source.stat().st_size == 0:
+            raise RuntimeError(f"Missing production source: {name}")
+    return base
+
+
+if __name__ == "__main__":
+    extract(Path(sys.argv[1]))

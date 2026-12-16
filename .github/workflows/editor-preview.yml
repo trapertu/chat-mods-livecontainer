@@ -1,0 +1,43 @@
+name: Check iPhone editors
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - name: Check out the port
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Fetch the pinned SVG renderer and Xcode version
+        run: |
+          revision="$(tr -d '\r\n' < upstream-revision.txt)"
+          git init -q "$RUNNER_TEMP/renderer"
+          cd "$RUNNER_TEMP/renderer"
+          git remote add origin https://github.com/TelegramMessenger/Telegram-iOS.git
+          git sparse-checkout init --no-cone
+          git sparse-checkout set --no-cone '/submodules/Svg/' '/versions.json'
+          git fetch --no-tags --filter=blob:none --depth=1 origin "$revision"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$revision"
+          version="$(python3 -c 'import json; print(json.load(open("versions.json"))["xcode"])')"
+          sudo xcode-select --switch "/Applications/Xcode_${version}.app/Contents/Developer"
+          xcodebuild -version
+
+      - name: Compile the real editor sources and run on iPhone Simulator
+        run: bash checks/ui/preview.sh
+
+      - name: Upload screenshots and recording
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: exteraGram-editor-preview
+          path: ${{ runner.temp }}/editor-captures
+          if-no-files-found: warn
+          retention-days: 7
