@@ -71,3 +71,72 @@ let duplicate = sample.chatModsBookmarks.ordered(sample.servers + sample.servers
 precondition(duplicate.count == sample.servers.count)
 print("Local proxy names, 10 pins, legacy settings and \(moves) reorder/round-trip combinations passed")
 
+
+typealias Transport = ChatModsProxyTransport
+typealias Route = ChatModsProxyRoute
+typealias Rules = ChatModsProxyRules
+precondition(!String(decoding: originalData, as: UTF8.self).contains("exteraDirectNetworks"))
+precondition(legacy.chatModsRules.isEmpty)
+let transports: [Transport] = [.unknown, .wifi, .mobile]
+let booleans = [true, false]
+var configurations = 0
+for satisfied in booleans {
+    for wifi in booleans {
+        for cellular in booleans {
+            for other in booleans {
+                let value = Transport.classify(satisfied: satisfied, wifi: wifi, cellular: cellular, other: other)
+                if !satisfied || other || wifi == cellular {
+                    precondition(value == .unknown)
+                } else {
+                    precondition(value == (wifi ? .wifi : .mobile))
+                }
+            }
+        }
+    }
+}
+for mask: Int32 in 0...3 {
+    for enabled in booleans {
+        for configured in booleans {
+            for calls in booleans {
+                var saved = original
+                saved.enabled = enabled
+                saved.activeServer = configured ? servers[0] : nil
+                saved.useForCalls = calls
+                saved.chatModsRules = Rules(mask: mask)
+                saved.chatModsRules.setDirect(true, for: .unknown)
+                let stored = try decoder.decode(ProxySettings.self, from: encoder.encode(saved))
+                precondition(stored == saved && stored.chatModsRules.mask == mask)
+                for transport in transports {
+                    let route = Route(settings: stored, transport: transport)
+                    let matches = (transport == .wifi && mask & 1 != 0) || (transport == .mobile && mask & 2 != 0)
+                    let permitted = enabled && configured && matches
+                    let server = enabled && configured && !matches ? servers[0] : nil
+                    precondition(route.directTransport == (permitted ? transport : nil))
+                    precondition(route.activeServer == server)
+                    precondition(route.callServer == (calls ? server : nil))
+                    precondition(route.settings == saved)
+                    let back = Route(settings: route.settings, transport: .unknown)
+                    precondition(back.activeServer == saved.effectiveActiveServer)
+                    configurations += 1
+                }
+            }
+        }
+    }
+}
+for corrupt: Any in [-1, 4, 5, Int32.max, "1", false, NSNull()] {
+    var payload = try JSONSerialization.jsonObject(with: originalData) as! [String: Any]
+    payload["exteraDirectNetworks"] = corrupt
+    let restored = try decoder.decode(ProxySettings.self, from: JSONSerialization.data(withJSONObject: payload))
+    precondition(restored == original)
+}
+var preference = Rules()
+preference.setDirect(true, for: .wifi)
+let label = Rules.confirmation(.wifi, russian: true)
+precondition(preference.wifi && !preference.mobile && label.text.contains("IP-адрес") && label.text.contains("Wi-Fi"))
+preference.setDirect(true, for: .mobile)
+precondition(preference.mask == 3)
+preference.setDirect(false, for: .wifi)
+precondition(!preference.wifi && preference.mobile)
+preference.setDirect(false, for: .mobile)
+precondition(preference.isEmpty)
+print("16 network classifications, \(configurations) proxy configurations, explicit confirmation labels and invalid policy recovery passed")

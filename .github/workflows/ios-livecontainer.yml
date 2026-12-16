@@ -75,7 +75,7 @@ jobs:
           "$RUNNER_TEMP/chat-mods-registration" "$GITHUB_WORKSPACE/branding/ExteraRegistrationDates.bin"
           core=Telegram-iOS/submodules/TelegramCore/Sources
           sed '/^import Postbox$/d' "$core/SyncCore/SyncCore_ProxySettings.swift" > "$RUNNER_TEMP/ProxyFixture.swift"
-          swiftc "$core/SyncCore/ChatModsProxyBookmarks.swift" "$core/TelegramEngine/Utils/StringCodingKey.swift" "$RUNNER_TEMP/ProxyFixture.swift" checks/proxy/main.swift -o "$RUNNER_TEMP/chat-mods-proxy"
+          swiftc "$core/SyncCore/ChatModsProxyRules.swift" "$core/SyncCore/ChatModsProxyBookmarks.swift" "$core/TelegramEngine/Utils/StringCodingKey.swift" "$RUNNER_TEMP/ProxyFixture.swift" checks/proxy/main.swift -o "$RUNNER_TEMP/chat-mods-proxy"
           "$RUNNER_TEMP/chat-mods-proxy"
           profile=Telegram-iOS/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources
           swiftc "$profile/ProfileBackdrop.swift" "$profile/ProfileCardStyle.swift" "$profile/ChatModsProfileTint.swift" checks/profile/main.swift -o "$RUNNER_TEMP/chat-mods-profile"

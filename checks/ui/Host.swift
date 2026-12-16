@@ -198,6 +198,7 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         try await self.checkLanguages()
         try await self.checkSettingsLinks(host)
         try await self.checkRegistrationDates(host)
+        try await self.checkDirectConnection()
         try await self.checkLocalImageRules()
     }
 
@@ -907,6 +908,27 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         canvas.addSubview(info)
         try await self.capture("37-dates")
         try self.assertUI(info.frame.maxY < canvas.bounds.height, "Registration labels fit, including the source note")
+    }
+
+    private func checkDirectConnection() async throws {
+        guard let root = self.window?.rootViewController else { throw Failure("No rule presenter") }
+        var rules = ChatModsProxyRules()
+        for transport: ChatModsProxyTransport in [.wifi, .mobile] {
+            let labels = ChatModsProxyRules.confirmation(transport, russian: true)
+            let dialog = ChatModsProxyEditor.directConnection(labels: labels, cancel: "Отмена", apply: {
+                rules.setDirect(true, for: transport)
+            })
+            dialog.overrideUserInterfaceStyle = transport == .wifi ? .light : .dark
+            try self.assertUI(dialog.preferredAction?.style == .cancel && dialog.actions.count == 2 && dialog.message?.contains(transport.title(russian: true)) == true, "Direct connection prompt identifies the network and defaults to Cancel")
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                root.present(dialog, animated: true) { done.resume() }
+            }
+            try await self.capture(transport == .wifi ? "38-wifi" : "39-mobile")
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                dialog.dismiss(animated: true) { done.resume() }
+            }
+            try self.assertUI(rules.isEmpty, "Dismissing the network prompt does not enable a direct connection")
+        }
     }
 
     private func drawerTable(_ view: UIView) -> UITableView? {

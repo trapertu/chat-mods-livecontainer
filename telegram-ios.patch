@@ -6223,10 +6223,10 @@ index 00000000..0c75e2d5
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsProxyEditor.swift b/submodules/SettingsUI/Sources/ChatModsProxyEditor.swift
 new file mode 100644
-index 00000000..ce160df2
+index 00000000..17a60540
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsProxyEditor.swift
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,44 @@
 +import UIKit
 +
 +enum ChatModsProxyEditor {
@@ -6236,6 +6236,15 @@ index 00000000..ce160df2
 +            title.append(NSAttributedString(string: ":\(port)", attributes: [.font: font, .foregroundColor: secondary]))
 +        }
 +        return title
++    }
++
++    static func directConnection(labels: (title: String, text: String, proceed: String), cancel: String, apply: @escaping () -> Void) -> UIAlertController {
++        let alert = UIAlertController(title: labels.title, message: labels.text, preferredStyle: .alert)
++        let dismiss = UIAlertAction(title: cancel, style: .cancel)
++        alert.addAction(dismiss)
++        alert.addAction(UIAlertAction(title: labels.proceed, style: .default) { _ in apply() })
++        alert.preferredAction = dismiss
++        return alert
 +    }
 +
 +    static func limit(russian: Bool) -> UIAlertController {
@@ -6406,10 +6415,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..c84b93d9
+index 00000000..afb58ade
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2875 @@
+@@ -0,0 +1,2917 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -6712,6 +6721,8 @@ index 00000000..c84b93d9
 +    private var serif = false
 +    private var premium = false
 +    private var archiveHidden = false
++    private var proxyRules: ChatModsProxyRules?
++    private var directTransport: ChatModsProxyTransport?
 +    private let accountData = MetaDisposable()
 +    private var notificationAccounts: [(id: Int64, title: String)] = []
 +    private var roleFolders: [ChatListFilter]?
@@ -6826,9 +6837,12 @@ index 00000000..c84b93d9
 +        if page == .general {
 +            accountData.set((combineLatest(
 +                context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId)),
-+                context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings))
-+            ) |> deliverOnMainQueue).start(next: { [weak self] peer, entry in
++                context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.chatArchiveSettings)),
++                chatModsProxyRouting(accountManager: context.sharedContext.accountManager)
++            ) |> deliverOnMainQueue).start(next: { [weak self] peer, entry, route in
 +                guard let self else { return }
++                self.proxyRules = route.settings.chatModsRules
++                self.directTransport = route.directTransport
 +                self.premium = peer?.isPremium ?? false
 +                self.archiveHidden = entry?.get(ChatArchiveSettings.self)?.isHiddenByDefault ?? false
 +                self.rebuild()
@@ -7237,6 +7251,11 @@ index 00000000..c84b93d9
 +            section("Настройки", [link(.backup, "externaldrive", "Экспорт, выборочный импорт и сброс")])
 +            section("Оформление", [row("Темы, акценты и обои", icon: "paintbrush") { $0.show(themeSettingsController(context: $0.context)) }, row("Взять акцент из обоев чата", icon: "eyedropper") { chatModsApplyWallpaperAccent(context: $0.context, controller: $0) }])
 +            section("История", [row("Ayu", icon: "clock.arrow.circlepath") { $0.show(chatModsAyuSettingsController(context: $0.context)) }])
++            section("Аккаунт", [
++                row("Удаление аккаунта", icon: "person.crop.circle.badge.minus", note: "Открыть настройки конфиденциальности Telegram") { screen in
++                    screen.show(privacyAndSecurityController(context: screen.context, focusOnItemTag: .accountTimeout))
++                }
++            ], "Откроется раздел Telegram со сроком неактивности. Переход на этот экран ничего не удаляет.")
 +        }
 +    }
 +
@@ -7708,6 +7727,7 @@ index 00000000..c84b93d9
 +            "Вибрация в приложении",
 +            "Фильтр «Zalgo»",
 +            "Прокси", "Сохранённые прокси", "Закрепить прокси", "Имя прокси",
++            "Не использовать прокси", "Напрямую по Wi-Fi", "Напрямую по мобильной сети",
 +            "Уведомления",
 +            "Уведомления и звуки",
 +            "Ускорение загрузки",
@@ -7846,7 +7866,7 @@ index 00000000..c84b93d9
 +        (.other, [
 +            "Браузер", "Блокировщик рекламы", "EasyList", "EasyPrivacy",
 +            "Ayu",
-+            "Темы, акценты и обои"
++            "Темы, акценты и обои", "Удаление аккаунта"
 +        ]),
 +        (.icons, ["Наборы интерфейса", "Solar", "Remix", "Создать набор", "Редактировать набор", "Импортировать .icons", "Нижняя панель"]),
 +        (.player, ["Расширенный плеер", "Режим плеера", "Обложка", "Очередь", "Цвета из обложки", "Цвета мини-плеера", "Ритмический фон", "Частицы", "Скорость для всех треков", "Менять высоту тона", "Тексты песен", "Искать текст в сети", "LRCLIB", "LrcMux", "Better Lyrics", "Под строкой", "Транслит", "Подсветка строки", "Прокручивать за музыкой"]),
@@ -7999,6 +8019,33 @@ index 00000000..c84b93d9
 +        presenter.present(navigation, animated: true)
 +    }
 +
++    private func directConnection(_ transport: ChatModsProxyTransport, title: String) -> UIView {
++        guard let rules = self.proxyRules else { return row(title, "…") }
++        let current = self.directTransport == transport
++        return toggle(title, rules.allowsDirect(transport), note: current ? "Прокси приостановлен в этой сети" : "") { screen, value in
++            let manager = screen.context.sharedContext.accountManager
++            let apply = {
++                let _ = updateProxySettingsInteractively(accountManager: manager, { stored in
++                    var updated = stored
++                    updated.chatModsRules.setDirect(value, for: transport)
++                    return updated
++                }).start()
++            }
++            if value {
++                // A native switch toggles itself before the handler runs.
++                // Keep it off until the user accepts the direct connection.
++                screen.rebuild()
++                let labels = ChatModsProxyRules.confirmation(transport, russian: true)
++                let cancel = screen.context.sharedContext.currentPresentationData.with { $0.strings.Common_Cancel }
++                guard let presenter = screen.widgetPresenter, !(presenter is UIAlertController) else { return }
++                let alert = ChatModsProxyEditor.directConnection(labels: labels, cancel: cancel, apply: apply)
++                presenter.present(alert, animated: true)
++            } else {
++                apply()
++            }
++        }
++    }
++
 +    private func general() {
 +        let locale = Locale(identifier: language)
 +        let name: (String) -> String = { ChatModsDraftLanguage.name($0, locale: locale) }
@@ -8039,6 +8086,10 @@ index 00000000..c84b93d9
 +                screen.show(proxySettingsController(context: screen.context))
 +            }
 +        ], "Можно закрепить до 10 прокси. Меняйте их порядок через «Изм.». Имена остаются на устройстве.")
++        section("Не использовать прокси", [
++            directConnection(.wifi, title: "Напрямую по Wi-Fi"),
++            directConnection(.mobile, title: "Напрямую по мобильной сети")
++        ], "Правила действуют во всех аккаунтах. В остальных сетях остаётся выбранный прокси. Правила не включают отключённый вручную прокси.")
 +        section("Ускорение загрузки", [
 +            slider("Ускорение загрузки", "download", 0...2, number("download", 0), "Откл.", "Ультра"),
 +            pref("Ускорение отправки", "upload")
@@ -9586,7 +9637,7 @@ index 00000000..58df3bbd
 +    return average
 +}
 diff --git a/submodules/SettingsUI/Sources/Data and Storage/ProxyListSettingsController.swift b/submodules/SettingsUI/Sources/Data and Storage/ProxyListSettingsController.swift
-index e42e4d60..88e31594 100644
+index e42e4d60..28e69a54 100644
 --- a/submodules/SettingsUI/Sources/Data and Storage/ProxyListSettingsController.swift	
 +++ b/submodules/SettingsUI/Sources/Data and Storage/ProxyListSettingsController.swift	
 @@ -16,6 +16,8 @@ private final class ProxySettingsControllerArguments {
@@ -9609,7 +9660,24 @@ index e42e4d60..88e31594 100644
                  }, setServerWithRevealedOptions: { lhs, rhs in
                      arguments.setServerWithRevealedOptions(lhs, rhs)
                  }, removeServer: { _ in
-@@ -260,7 +266,8 @@ private func proxySettingsControllerEntries(theme: PresentationTheme, strings: P
+@@ -252,21 +258,29 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
+     }
+ }
+ 
+-private func proxySettingsControllerEntries(theme: PresentationTheme, strings: PresentationStrings, state: ProxySettingsControllerState, proxySettings: ProxySettings, statuses: [ProxyServerSettings: ProxyServerStatus], connectionStatus: ConnectionStatus) -> [ProxySettingsControllerEntry] {
++private func proxySettingsControllerEntries(theme: PresentationTheme, strings: PresentationStrings, state: ProxySettingsControllerState, proxySettings: ProxySettings, directTransport: ChatModsProxyTransport?, statuses: [ProxyServerSettings: ProxyServerStatus], connectionStatus: ConnectionStatus) -> [ProxySettingsControllerEntry] {
+     var entries: [ProxySettingsControllerEntry] = []
+ 
+     entries.append(.enabled(theme, strings.ChatSettings_ConnectionType_UseProxy, proxySettings.enabled, proxySettings.servers.isEmpty))
+-    entries.append(.serversHeader(theme, strings.SocksProxySetup_SavedProxies))
++    let usingProxy = proxySettings.enabled && directTransport == nil
++    if let directTransport {
++        let russian = strings.baseLanguageCode == "ru"
++        let network = directTransport.title(russian: russian)
++        entries.append(.serversHeader(theme, (russian ? "Сейчас напрямую · " : "Direct connection · ") + network))
++    } else {
++        entries.append(.serversHeader(theme, strings.SocksProxySetup_SavedProxies))
++    }
      entries.append(.addServer(theme, strings.SocksProxySetup_AddProxy, state.editing))
      var index = 0
      var existingServers = Set<ProxyServerSettings>()
@@ -9619,16 +9687,33 @@ index e42e4d60..88e31594 100644
          if !existingServers.insert(server).inserted {
              continue
          }
-@@ -310,7 +317,7 @@ private func proxySettingsControllerEntries(theme: PresentationTheme, strings: P
+         let status: ProxyServerStatus = statuses[server] ?? .checking
+         let displayStatus: DisplayProxyServerStatus
+-        if proxySettings.enabled && server == proxySettings.activeServer {
++        if usingProxy && server == proxySettings.activeServer {
+             switch connectionStatus {
+                 case .waitingForNetwork:
+                     displayStatus = DisplayProxyServerStatus(activity: true, text: strings.State_WaitingForNetwork.lowercased(), textActive: false)
+@@ -280,6 +294,9 @@ private func proxySettingsControllerEntries(theme: PresentationTheme, strings: P
+                     }
+                     displayStatus = DisplayProxyServerStatus(activity: false, text: text, textActive: true)
+             }
++        } else if directTransport != nil && server == proxySettings.activeServer {
++            let text = strings.baseLanguageCode == "ru" ? "Не используется в этой сети" : "Paused on this network"
++            displayStatus = DisplayProxyServerStatus(activity: false, text: text, textActive: false)
+         } else if case .web = server.connection {
+             // ProxyServersStatuses never pings WEB servers, so consulting `status` here
+             // would leave the row reading "checking..." forever. Composed the same way as the
+@@ -310,7 +327,7 @@ private func proxySettingsControllerEntries(theme: PresentationTheme, strings: P
                      displayStatus = DisplayProxyServerStatus(activity: false, text: text, textActive: false)
              }
          }
 -        entries.append(.server(index, theme, strings, server, server == proxySettings.activeServer, displayStatus, ProxySettingsServerItemEditing(editable: true, editing: state.editing, revealed: state.revealedServer == server), proxySettings.enabled))
-+        entries.append(.server(index, theme, strings, server, server == proxySettings.activeServer, displayStatus, ProxySettingsServerItemEditing(editable: true, editing: state.editing, revealed: state.revealedServer == server, name: bookmarks.name(for: server), pinned: bookmarks.isPinned(server), canPin: bookmarks.pinned.count < ChatModsProxyBookmarks<ProxyServerSettings>.limit), proxySettings.enabled))
++        entries.append(.server(index, theme, strings, server, server == proxySettings.activeServer, displayStatus, ProxySettingsServerItemEditing(editable: true, editing: state.editing, revealed: state.revealedServer == server, name: bookmarks.name(for: server), pinned: bookmarks.isPinned(server), canPin: bookmarks.pinned.count < ChatModsProxyBookmarks<ProxyServerSettings>.limit), usingProxy))
          index += 1
      }
      if !existingServers.isEmpty {
-@@ -395,6 +402,7 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
+@@ -395,6 +412,7 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
              var current = current
              if let index = current.servers.firstIndex(of: server) {
                  current.servers.remove(at: index)
@@ -9636,7 +9721,28 @@ index e42e4d60..88e31594 100644
                  if current.activeServer == server {
                      current.activeServer = nil
                      current.enabled = false
-@@ -483,59 +491,51 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
+@@ -435,8 +453,9 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
+         return proxySettings.servers
+     })
+     
+-    let signal = combineLatest(updatedPresentationData, statePromise.get(), proxySettings.get(), statusesContext.statuses(), network.connectionStatus)
+-    |> map { presentationData, state, proxySettings, statuses, connectionStatus -> (ItemListControllerState, (ItemListNodeState, Any)) in
++    let signal = combineLatest(updatedPresentationData, statePromise.get(), chatModsProxyRouting(proxySettings.get()), statusesContext.statuses(), network.connectionStatus)
++    |> map { presentationData, state, route, statuses, connectionStatus -> (ItemListControllerState, (ItemListNodeState, Any)) in
++        let proxySettings = route.settings
+         var presentationData = presentationData
+         let updatedTheme = presentationData.theme.withModalBlocksBackground()
+         presentationData = presentationData.withUpdated(theme: updatedTheme)
+@@ -470,7 +489,7 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
+         }
+         
+         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(presentationData.strings.SocksProxySetup_Title), leftNavigationButton: leftNavigationButton, rightNavigationButton: rightNavigationButton, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
+-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: proxySettingsControllerEntries(theme: presentationData.theme, strings: presentationData.strings, state: state, proxySettings: proxySettings, statuses: statuses, connectionStatus: connectionStatus), style: .blocks, ensureVisibleItemTag: focusOnItemTag)
++        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: proxySettingsControllerEntries(theme: presentationData.theme, strings: presentationData.strings, state: state, proxySettings: proxySettings, directTransport: route.directTransport, statuses: statuses, connectionStatus: connectionStatus), style: .blocks, ensureVisibleItemTag: focusOnItemTag)
+         
+         return (controllerState, (listState, arguments))
+     }
+@@ -483,59 +502,51 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
      dismissImpl = { [weak controller] in
          controller?.dismiss()
      }
@@ -10779,11 +10885,49 @@ index 4733e17b..e80153a5 100644
      public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
          if scrollView.isDecelerating {
              self.changeTrack()
+diff --git a/submodules/TelegramCallsUI/Sources/PresentationCallManager.swift b/submodules/TelegramCallsUI/Sources/PresentationCallManager.swift
+index 78871f5e..9ea07774 100644
+--- a/submodules/TelegramCallsUI/Sources/PresentationCallManager.swift
++++ b/submodules/TelegramCallsUI/Sources/PresentationCallManager.swift
+@@ -289,15 +289,11 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
+             }
+         }
+         
+-        self.proxyServerDisposable = (accountManager.sharedData(keys: [SharedDataKeys.proxySettings])
+-        |> deliverOnMainQueue).start(next: { [weak self] sharedData in
+-            if let strongSelf = self, let settings = sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self) {
+-                if settings.enabled && settings.useForCalls {
+-                    strongSelf.proxyServer = settings.activeServer
+-                } else {
+-                    strongSelf.proxyServer = nil
+-                }
+-            }
++        self.proxyServerDisposable = (chatModsProxyRouting(accountManager: accountManager)
++        |> map { $0.callServer }
++        |> distinctUntilChanged
++        |> deliverOnMainQueue).start(next: { [weak self] server in
++            self?.proxyServer = server
+         })
+         
+         self.callSettingsDisposable = (accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.voiceCallSettings])
 diff --git a/submodules/TelegramCore/Sources/Account/Account.swift b/submodules/TelegramCore/Sources/Account/Account.swift
-index c3f81b5f..79e927c3 100644
+index c3f81b5f..5c5f6c8e 100644
 --- a/submodules/TelegramCore/Sources/Account/Account.swift
 +++ b/submodules/TelegramCore/Sources/Account/Account.swift
-@@ -1409,7 +1409,11 @@ public class Account {
+@@ -240,10 +240,8 @@ public class UnauthorizedAccount {
+             self.leanSyncCoreKeyDisposable.set(recordLoginLeanSyncCoreKey(accountManager: accountManager, accountId: id, network: network).start())
+         }
+ 
+-        self.proxySettingsDisposable.set((accountManager.sharedData(keys: [SharedDataKeys.proxySettings])
+-        |> map { sharedData -> ProxyServerSettings? in
+-            return sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self)?.effectiveActiveServer
+-        }
++        self.proxySettingsDisposable.set((chatModsProxyRouting(accountManager: accountManager)
++        |> map { $0.activeServer }
+         |> distinctUntilChanged).start(next: { [weak network] activeServer in
+             network?.updateProxySettings(activeServer)
+         }))
+@@ -1409,7 +1407,11 @@ public class Account {
          
          self.contactSyncManager = ContactSyncManager(postbox: postbox, network: network, accountPeerId: peerId, stateManager: self.stateManager)
          self.localInputActivityManager = PeerInputActivityManager()
@@ -10796,6 +10940,70 @@ index c3f81b5f..79e927c3 100644
          #if os(iOS)
          // iOS only for now: the Rust engine is the macOS default, and its online keepalive cadence
          // (pings every 1-2 s while the account is in front) has not been measured there.
+@@ -1640,14 +1642,8 @@ public class Account {
+                 strongSelf._importantTasksRunning.set(value)
+             }
+         }))
+-        self.managedOperationsDisposable.add((accountManager.sharedData(keys: [SharedDataKeys.proxySettings])
+-        |> map { sharedData -> ProxyServerSettings? in
+-            if let settings = sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self) {
+-                return settings.effectiveActiveServer
+-            } else {
+-                return nil
+-            }
+-        }
++        self.managedOperationsDisposable.add((chatModsProxyRouting(accountManager: accountManager)
++        |> map { $0.activeServer }
+         |> distinctUntilChanged).start(next: { activeServer in
+             network.updateProxySettings(activeServer)
+         }))
+diff --git a/submodules/TelegramCore/Sources/Network/ChatModsProxyNetwork.swift b/submodules/TelegramCore/Sources/Network/ChatModsProxyNetwork.swift
+new file mode 100644
+index 00000000..96c4ce4f
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/Network/ChatModsProxyNetwork.swift
+@@ -0,0 +1,41 @@
++import Foundation
++import SwiftSignalKit
++#if os(iOS)
++import Network
++
++/// Shared by the accounts, proxy settings screen and call manager. No Wi-Fi
++/// names, addresses or other networking identifiers are queried or persisted.
++private final class ChatModsProxyNetwork {
++    static let shared = ChatModsProxyNetwork()
++    private let monitor = NWPathMonitor()
++    let current = ValuePromise<ChatModsProxyTransport>(.unknown, ignoreRepeated: true)
++
++    private init() {
++        self.monitor.pathUpdateHandler = { [weak self] path in
++            let other = path.usesInterfaceType(.other) || path.usesInterfaceType(.wiredEthernet) || path.usesInterfaceType(.loopback)
++            self?.current.set(.classify(satisfied: path.status == .satisfied, wifi: path.usesInterfaceType(.wifi), cellular: path.usesInterfaceType(.cellular), other: other))
++        }
++        self.monitor.start(queue: DispatchQueue(label: "org.exteragram.proxy.path"))
++    }
++}
++#endif
++
++/// Re-evaluate the selected server on an interface change without writing a
++/// temporary disabled state into shared settings. On cold start Telegram uses
++/// the configured proxy until Network.framework confirms a matching path.
++public func chatModsProxyRouting(_ settings: Signal<ProxySettings, NoError>) -> Signal<ChatModsProxyRoute, NoError> {
++    return settings
++    |> distinctUntilChanged
++    |> mapToSignal { settings -> Signal<ChatModsProxyRoute, NoError> in
++        #if os(iOS)
++        if settings.effectiveActiveServer != nil && !settings.chatModsRules.isEmpty {
++            return ChatModsProxyNetwork.shared.current.get()
++            |> map { transport -> ChatModsProxyRoute in
++                return ChatModsProxyRoute(settings: settings, transport: transport)
++            }
++        }
++        #endif
++        return .single(ChatModsProxyRoute(settings: settings, transport: .unknown))
++    }
++    |> distinctUntilChanged
++}
 diff --git a/submodules/TelegramCore/Sources/Network/MultipartFetch.swift b/submodules/TelegramCore/Sources/Network/MultipartFetch.swift
 index 75d6f4f3..c0428635 100644
 --- a/submodules/TelegramCore/Sources/Network/MultipartFetch.swift
@@ -10863,6 +11071,25 @@ index 5d933383..b468b4ca 100644
                                                  var updatedFlags = message.flags
                                                  var updatedLocalTags = message.localTags
                                                  if previousMessage.localTags.contains(.OutgoingLiveLocation) {
+diff --git a/submodules/TelegramCore/Sources/Settings/ProxySettings.swift b/submodules/TelegramCore/Sources/Settings/ProxySettings.swift
+index 1245976b..d3b9f258 100644
+--- a/submodules/TelegramCore/Sources/Settings/ProxySettings.swift
++++ b/submodules/TelegramCore/Sources/Settings/ProxySettings.swift
+@@ -10,6 +10,14 @@ public func updateProxySettingsInteractively(accountManager: AccountManager<Tele
+     }
+ }
+ 
++public func chatModsProxyRouting(accountManager: AccountManager<TelegramAccountManagerTypes>) -> Signal<ChatModsProxyRoute, NoError> {
++    let stored = accountManager.sharedData(keys: [SharedDataKeys.proxySettings])
++    |> map { view -> ProxySettings in
++        return view.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self) ?? .defaultSettings
++    }
++    return chatModsProxyRouting(stored)
++}
++
+ extension ProxyServerSettings {
+     var isWebProxy: Bool {
+         if case .web = self.connection {
 diff --git a/submodules/TelegramCore/Sources/State/ApplyUpdateMessage.swift b/submodules/TelegramCore/Sources/State/ApplyUpdateMessage.swift
 index f99d09bd..e752f40a 100644
 --- a/submodules/TelegramCore/Sources/State/ApplyUpdateMessage.swift
@@ -11131,37 +11358,136 @@ index 00000000..cfa486a0
 +        }
 +    }
 +}
+diff --git a/submodules/TelegramCore/Sources/SyncCore/ChatModsProxyRules.swift b/submodules/TelegramCore/Sources/SyncCore/ChatModsProxyRules.swift
+new file mode 100644
+index 00000000..035b1e7a
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/SyncCore/ChatModsProxyRules.swift
+@@ -0,0 +1,64 @@
++import Foundation
++
++/// A path is eligible for a direct connection only when the system has
++/// identified exactly one supported interface. Unknown means keep the proxy.
++public enum ChatModsProxyTransport: Equatable {
++    case unknown, wifi, mobile
++
++    public static func classify(satisfied: Bool, wifi: Bool, cellular: Bool, other: Bool) -> Self {
++        guard satisfied, !other, wifi != cellular else { return .unknown }
++        return wifi ? .wifi : .mobile
++    }
++
++    public func title(russian: Bool) -> String {
++        switch self {
++        case .wifi: return "Wi-Fi"
++        case .mobile: return russian ? "Мобильная сеть" : "Mobile data"
++        case .unknown: return russian ? "Сеть не определена" : "Unknown network"
++        }
++    }
++}
++
++public struct ChatModsProxyRules: Equatable {
++    public var wifi: Bool
++    public var mobile: Bool
++
++    public init(wifi: Bool = false, mobile: Bool = false) {
++        self.wifi = wifi
++        self.mobile = mobile
++    }
++
++    init(mask: Int32) {
++        // Ignore unknown versions as a whole, including their lower bits.
++        let safe = (0...3).contains(mask) ? mask : 0
++        self.init(wifi: safe & 1 != 0, mobile: safe & 2 != 0)
++    }
++
++    var mask: Int32 { (self.wifi ? 1 : 0) | (self.mobile ? 2 : 0) }
++    public var isEmpty: Bool { !self.wifi && !self.mobile }
++
++    public func allowsDirect(_ transport: ChatModsProxyTransport) -> Bool {
++        switch transport {
++        case .unknown: return false
++        case .wifi: return self.wifi
++        case .mobile: return self.mobile
++        }
++    }
++
++    public mutating func setDirect(_ value: Bool, for transport: ChatModsProxyTransport) {
++        switch transport {
++        case .unknown: break
++        case .wifi: self.wifi = value
++        case .mobile: self.mobile = value
++        }
++    }
++
++    public static func confirmation(_ transport: ChatModsProxyTransport, russian: Bool) -> (title: String, text: String, proceed: String) {
++        let interface = transport.title(russian: russian)
++        if russian {
++            return ("Подключаться напрямую?", "Сеть «\(interface)». Telegram будет подключаться без выбранного прокси во всех аккаунтах. Серверу будет виден IP-адрес вашего подключения. В других сетях прокси снова заработает, если он включён.", "Разрешить")
++        } else {
++            return ("Connect directly?", "On \(interface), Telegram will skip the selected proxy for all accounts. The server will see the IP address of your connection. The proxy will resume on other networks if it is enabled.", "Allow")
++        }
++    }
++}
 diff --git a/submodules/TelegramCore/Sources/SyncCore/SyncCore_ProxySettings.swift b/submodules/TelegramCore/Sources/SyncCore/SyncCore_ProxySettings.swift
-index 3fda88e0..d19bda86 100644
+index 3fda88e0..71e8c729 100644
 --- a/submodules/TelegramCore/Sources/SyncCore/SyncCore_ProxySettings.swift
 +++ b/submodules/TelegramCore/Sources/SyncCore/SyncCore_ProxySettings.swift
-@@ -96,6 +96,7 @@ public struct ProxySettings: Codable, Equatable {
+@@ -96,6 +96,8 @@ public struct ProxySettings: Codable, Equatable {
      public var servers: [ProxyServerSettings]
      public var activeServer: ProxyServerSettings?
      public var useForCalls: Bool
 +    public var chatModsBookmarks = ChatModsProxyBookmarks<ProxyServerSettings>()
++    public var chatModsRules = ChatModsProxyRules()
      
      public static var defaultSettings: ProxySettings {
          return ProxySettings(enabled: false, servers: [], activeServer: nil, useForCalls: false)
-@@ -115,6 +116,9 @@ public struct ProxySettings: Codable, Equatable {
+@@ -115,6 +117,10 @@ public struct ProxySettings: Codable, Equatable {
          self.servers = try container.decode([ProxyServerSettings].self, forKey: "servers")
          self.activeServer = try container.decodeIfPresent(ProxyServerSettings.self, forKey: "activeServer")
          self.useForCalls = ((try? container.decode(Int32.self, forKey: "useForCalls")) ?? 0) != 0
++        self.chatModsRules = ChatModsProxyRules(mask: (try? container.decode(Int32.self, forKey: "exteraDirectNetworks")) ?? 0)
 +        if let records = try? container.decode([ChatModsProxyBookmarkRecord].self, forKey: "exteraBookmarks") {
 +            self.chatModsBookmarks = ChatModsProxyBookmarks(records: records, servers: self.servers)
 +        }
      }
      
      public func encode(to encoder: Encoder) throws {
-@@ -124,6 +128,8 @@ public struct ProxySettings: Codable, Equatable {
+@@ -124,6 +130,11 @@ public struct ProxySettings: Codable, Equatable {
          try container.encode(self.servers, forKey: "servers")
          try container.encodeIfPresent(self.activeServer, forKey: "activeServer")
          try container.encode((self.useForCalls ? 1 : 0) as Int32, forKey: "useForCalls")
++        if !self.chatModsRules.isEmpty {
++            try container.encode(self.chatModsRules.mask, forKey: "exteraDirectNetworks")
++        }
 +        let bookmarks = self.chatModsBookmarks.records(for: self.servers)
 +        if !bookmarks.isEmpty { try container.encode(bookmarks, forKey: "exteraBookmarks") }
      }
      
      public var effectiveActiveServer: ProxyServerSettings? {
+@@ -134,3 +145,23 @@ public struct ProxySettings: Codable, Equatable {
+         }
+     }
+ }
++
++/// The saved switch and server are intentionally unchanged while a rule applies.
++/// This value is never encoded as the stored proxy configuration.
++public struct ChatModsProxyRoute: Equatable {
++    public let settings: ProxySettings
++    public let directTransport: ChatModsProxyTransport?
++
++    public init(settings: ProxySettings, transport: ChatModsProxyTransport) {
++        self.settings = settings
++        self.directTransport = settings.effectiveActiveServer != nil && settings.chatModsRules.allowsDirect(transport) ? transport : nil
++    }
++
++    public var activeServer: ProxyServerSettings? {
++        return self.directTransport == nil ? self.settings.effectiveActiveServer : nil
++    }
++
++    public var callServer: ProxyServerSettings? {
++        return self.settings.useForCalls ? self.activeServer : nil
++    }
++}
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/AccountData/RegisterNotificationToken.swift b/submodules/TelegramCore/Sources/TelegramEngine/AccountData/RegisterNotificationToken.swift
 index 1cf44fa0..f57e6b2f 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/AccountData/RegisterNotificationToken.swift
@@ -26785,10 +27111,10 @@ index 00000000..3b3c0fa9
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsSettingsLinks.swift b/submodules/TelegramUIPreferences/Sources/ChatModsSettingsLinks.swift
 new file mode 100644
-index 00000000..aeaaa425
+index 00000000..6cf121c7
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsSettingsLinks.swift
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,241 @@
 +import Foundation
 +
 +public enum ChatModsSettingsPage: String {
@@ -26845,6 +27171,7 @@ index 00000000..aeaaa425
 +        Destination("formatTimeWithSeconds", .general, "Форматировать время с секундами"),
 +        Destination("inAppVibration", .general, "Вибрация в приложении"),
 +        Destination("filterZalgo", .general, "Фильтр «Zalgo»"),
++        Destination("doNotUseProxy", .general, "Не использовать прокси"),
 +        Destination("downloadSpeedBoost", .general, "Ускорение загрузки"),
 +        Destination("uploadSpeedBoost", .general, "Ускорение отправки"),
 +        Destination("customSavePath", .general, "Папка для сохранения"),

@@ -10,6 +10,7 @@ FILES = (
     "SettingsUI/Sources/ChatModsLanguagePicker.swift",
     "SettingsUI/Sources/ChatModsProxyEditor.swift",
     "TelegramCore/Sources/SyncCore/ChatModsProxyBookmarks.swift",
+    "TelegramCore/Sources/SyncCore/ChatModsProxyRules.swift",
     "BrowserUI/Sources/ChatModsBrowserFilter.swift",
     "Display/Source/ChatModsInterfaceIcons.swift",
     "Display/Source/Navigation/ChatModsSplitLayout.swift",
