@@ -42,11 +42,18 @@ codesign --force --sign - "$app"
 
 xcrun simctl list devices available -j > "$build/devices.json"
 udid="$(python3 - "$build/devices.json" <<'PY'
-import json, sys
+import json, re, sys
 devices = json.load(open(sys.argv[1]))["devices"]
-phones = [(tuple(map(int, key.rsplit("iOS-", 1)[1].split("-"))), item["name"], item["udid"])
-          for key, items in devices.items() if "iOS-" in key for item in items
-          if item["name"].startswith("iPhone") and item["isAvailable"]]
+phones = []
+for key, items in devices.items():
+    # Recent runtimes can include a hardware suffix, such as iPhone19,1.
+    match = re.search(r"iOS-(\d+(?:-\d+)*)", key)
+    if not match:
+        continue
+    version = tuple(map(int, match.group(1).split("-")))
+    for item in items:
+        if item.get("isAvailable") and item["name"].startswith("iPhone"):
+            phones.append((version, item["name"], item["udid"]))
 if phones:
     print(max(phones, key=lambda x: (x[0], x[1] in ("iPhone 18 Pro", "iPhone 17 Pro"), x[1]))[2])
 PY
