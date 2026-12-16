@@ -6598,7 +6598,7 @@ index 00000000..714b1c29
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..849f51e8
+index 00000000..51098c7f
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 @@ -0,0 +1,2828 @@
@@ -6732,7 +6732,7 @@ index 00000000..849f51e8
 +    ChatModsRowLayout.inset(view, y, x)
 +}
 +private func fit(_ v: UIView, to parent: UIView) {
-+    ChatModsRowLayout.fit(v, parent)
++    ChatModsRowLayout.fit(v, to: parent)
 +}
 +private func symbol(_ name: String, _ color: UIColor = .label) -> UIImageView {
 +    ChatModsRowLayout.symbol(name, color)

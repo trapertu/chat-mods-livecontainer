@@ -994,7 +994,27 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
             guard stack.frame.maxY < canvas.bounds.height - host.safeAreaInsets.bottom else { throw Failure("Camera content exceeds sample") }
             for item in items {
                 let rect = item.convert(item.bounds, to: stack)
-                guard rect.width >= 42, rect.height >= 30, rect.minX >= -1, rect.maxX <= stack.bounds.width + 1 else { throw Failure("Camera control clipped") }
+                let identifier = item.accessibilityIdentifier ?? "no id"
+                let fit = item.intrinsicContentSize
+                let full = stack.bounds.insetBy(dx: -1, dy: -1)
+                let metric = "\(count) \(identifier) frame \(rect), intrinsic \(fit), parent \(stack.bounds)"
+                if item is UISwitch || !full.contains(rect) || rect.height < 30 || rect.width < 42 {
+                    self.note("Geometry " + metric)
+                }
+                guard full.contains(rect) else { throw Failure("Control exceeds its group. " + metric) }
+                if item is UISwitch {
+                    // UIKit supplies both dimensions and can vary them between iOS releases.
+                    guard fit.width > 0, fit.height > 0, rect.width + 1 >= fit.width, rect.height + 1 >= fit.height else {
+                        throw Failure("System switch compressed below its ideal size. " + metric)
+                    }
+                } else {
+                    guard rect.width >= 44, rect.height >= 44 else { throw Failure("Small custom control. " + metric) }
+                }
+                let center = CGPoint(x: rect.midX, y: rect.midY)
+                let hit = stack.hitTest(center, with: nil)
+                guard hit === item || hit?.isDescendant(of: item) == true else {
+                    throw Failure("The control cannot receive a center tap. " + metric)
+                }
             }
         }
         render()
@@ -1024,9 +1044,25 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         master.isOn = true
         master.sendActions(for: .valueChanged)
         render(multi: false, wide: false)
+        try await self.capture("43-single")
         try verify("3/3", children: 3)
         try self.assertUI(changed == 4 && !Camera.Option.wide.enabled(in: defaults) && !Camera.Option.seamless.enabled(in: defaults), "Native master leaves absent lenses unchanged")
-        try await self.capture("43-single")
+        // Repeat on a narrow phone with all lenses. Verify in both switch styles.
+        let original = canvas.frame
+        canvas.frame = CGRect(x: 0, y: 0, width: 320, height: original.height)
+        title.frame.size.width = canvas.bounds.width - 56
+        render()
+        try await self.capture("44-narrow")
+        try verify("3/5", children: 5)
+        defaults.set(true, forKey: "ChatMods.md.switches")
+        canvas.overrideUserInterfaceStyle = .light
+        render()
+        try await self.capture("45-compact")
+        try verify("3/5", children: 5)
+        canvas.frame = original
+        title.frame.size.width = canvas.bounds.width - 56
+        defaults.set(false, forKey: "ChatMods.md.switches")
+        render(multi: false, wide: false)
         try control(Camera.group).sendActions(for: .touchUpInside)
         render(multi: false, wide: false)
         try verify("3/3", children: 0)
