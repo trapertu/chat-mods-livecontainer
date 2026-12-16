@@ -11,3 +11,5 @@ Expected recording, in order
 5. The recording is variable-rate. Review the push and pop against actual frame timestamps using the pinned Telegram tools/animation_sheet.py. A simulator result covers these editors only. Device tests are still needed for the real tab bar, split navigation, file picker and Telegram integration.
 
 6. The drawer editor must show distinct visible and hidden groups. The runtime drawer slides from the left in about 300 ms. Its title, close button, rows and section line must move as one, with no gap at the left. The light variant shifts the underlying screen by 30% of the panel width and the dark immersive variant by 100%. Both must return exactly to the starting position. A row selection must dispatch once. Escape must dismiss without dispatching a second action.
+
+7. The final pair of transitions previews the AOSP motion samples on the tab editor over the menu editor. The foreground should fade in while sliding 96 points from the right, and fade out while moving back to the right, over 450 ms. The background must cover the screen for every frame. This tests the same pose samples, without the Telegram navigation stack.

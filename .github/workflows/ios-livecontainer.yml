@@ -97,6 +97,9 @@ jobs:
           swiftc Telegram-iOS/submodules/Display/Source/Navigation/ChatModsSplitLayout.swift \
             checks/split/main.swift -o "$RUNNER_TEMP/chat-mods-split"
           "$RUNNER_TEMP/chat-mods-split"
+          swiftc Telegram-iOS/submodules/Display/Source/Navigation/ChatModsWindowMotion.swift \
+            checks/motion/main.swift -o "$RUNNER_TEMP/chat-mods-motion"
+          "$RUNNER_TEMP/chat-mods-motion"
 
       - name: Restore Bazel build cache
         id: bazel_cache

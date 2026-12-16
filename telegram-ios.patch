@@ -2401,6 +2401,102 @@ index 00000000..24bd4d97
 +        return min(Self.range.upperBound, max(Self.range.lowerBound, value))
 +    }
 +}
+diff --git a/submodules/Display/Source/Navigation/ChatModsWindowMotion.swift b/submodules/Display/Source/Navigation/ChatModsWindowMotion.swift
+new file mode 100644
+index 00000000..97951999
+--- /dev/null
++++ b/submodules/Display/Source/Navigation/ChatModsWindowMotion.swift
+@@ -0,0 +1,77 @@
++import Foundation
++#if canImport(CoreGraphics)
++import CoreGraphics
++#endif
++#if canImport(UIKit)
++import UIKit
++#endif
++
++/// WindowTransitionAnimationHelper and the two segments of Android's
++/// CubicBezierInterpolator.Emphasized. The system slide remains the default.
++public enum ChatModsWindowMotion: Int, CaseIterable {
++    case standard, aosp, spring
++    public static let key = "ChatMods.navigation.transition"
++    public static let duration: Double = 0.45
++    public static let distance: CGFloat = 96
++
++    public var title: String {
++        switch self {
++        case .standard: return "Как в Telegram"
++        case .aosp: return "Сдвиг и затухание (AOSP)"
++        case .spring: return "Пружина"
++        }
++    }
++
++    public static func selected(defaults: UserDefaults = .standard, reduceMotion: Bool, interactive: Bool, expansion: Bool, flat: Bool) -> Self {
++        guard !reduceMotion, !interactive, !expansion, !flat else { return .standard }
++        return Self(rawValue: defaults.integer(forKey: self.key)) ?? .standard
++    }
++
++    public struct Pose: Equatable {
++        public let x: CGFloat
++        public let alpha: CGFloat
++        public let fraction: CGFloat
++    }
++
++    public static func pose(open: Bool, progress: CGFloat, width: CGFloat) -> Pose {
++        let t = bounded(progress)
++        let slide = emphasized(t)
++        let fraction = open ? slide : 1 - slide
++        let travel = min(max(0, width), self.distance)
++        let fade = bounded((t * 450 - (open ? 50 : 35)) / 83)
++        return Pose(x: (1 - fraction) * travel, alpha: open ? fade : 1 - fade, fraction: fraction)
++    }
++
++    public static func frames(open: Bool, progress: [CGFloat], width: CGFloat) -> [Pose] {
++        return progress.map { self.pose(open: open, progress: $0, width: width) }
++    }
++
++    private static func bounded(_ value: CGFloat) -> CGFloat {
++        return value.isFinite ? min(1, max(0, value)) : 0
++    }
++
++    public static func emphasized(_ progress: CGFloat) -> CGFloat {
++        let x = bounded(progress)
++        if x == 0 || x == 1 { return x }
++        if x < 0.166666 {
++            return bezier(x, (0, 0), (0.05, 0), (0.133333, 0.06), (0.166666, 0.4))
++        }
++        return bezier(x, (0.166666, 0.4), (0.208333, 0.82), (0.25, 1), (1, 1))
++    }
++
++    private static func bezier(_ x: CGFloat, _ a: (CGFloat, CGFloat), _ b: (CGFloat, CGFloat), _ c: (CGFloat, CGFloat), _ d: (CGFloat, CGFloat)) -> CGFloat {
++        func sample(_ t: CGFloat, _ p0: CGFloat, _ p1: CGFloat, _ p2: CGFloat, _ p3: CGFloat) -> CGFloat {
++            let u = 1 - t
++            let lhs = u * u * u * p0 + 3 * u * u * t * p1
++            let rhs = 3 * u * t * t * p2 + t * t * t * p3
++            return lhs + rhs
++        }
++        var lo: CGFloat = 0
++        var hi: CGFloat = 1
++        for _ in 0..<18 {
++            let middle = (lo + hi) / 2
++            if sample(middle, a.0, b.0, c.0, d.0) < x { lo = middle } else { hi = middle }
++        }
++        return sample((lo + hi) / 2, a.1, b.1, c.1, d.1)
++    }
++}
+diff --git a/submodules/Display/Source/Navigation/NavigationContainer.swift b/submodules/Display/Source/Navigation/NavigationContainer.swift
+index c5c693a5..9a98349d 100644
+--- a/submodules/Display/Source/Navigation/NavigationContainer.swift
++++ b/submodules/Display/Source/Navigation/NavigationContainer.swift
+@@ -864,7 +864,7 @@ public final class NavigationContainer: ASDisplayNode, ASGestureRecognizerDelega
+                 if transitionType == .push, let currentTransition = self.state.transition, currentTransition.type == .push, currentTransition.coordinator.isInteractive, !currentTransition.coordinator.isExpansion {
+                     self.scheduleSwipeStatusBarStyle(timeline: timeline, top: currentTransition.destination.value, beneath: currentTransition.previous.value)
+                 }
+-            }, style: style))
++            }, style: style, allowsCustomMotion: (layout.inputHeight ?? 0) <= 0 && !topController.hasActiveInput && !bottomController.hasActiveInput))
+             self.transitionKeyboardLeftEdge = keyboardLeftEdge
+             if transitionType == .push {
+                 topTransition.coordinator.backTapped = { [weak topController] in
 diff --git a/submodules/Display/Source/Navigation/NavigationLayout.swift b/submodules/Display/Source/Navigation/NavigationLayout.swift
 index 4cdd19d0..66185dc1 100644
 --- a/submodules/Display/Source/Navigation/NavigationLayout.swift
@@ -2579,6 +2675,176 @@ index a6447fc5..93b0431f 100644
 +        }
 +    }
 +}
+diff --git a/submodules/Display/Source/NavigationSpringCurve.swift b/submodules/Display/Source/NavigationSpringCurve.swift
+index 4c66a90f..a1b83891 100644
+--- a/submodules/Display/Source/NavigationSpringCurve.swift
++++ b/submodules/Display/Source/NavigationSpringCurve.swift
+@@ -35,6 +35,15 @@ public struct NavigationSpringCurve: Equatable {
+     public let rest: NavigationSpringRest
+     /// When the curve comes to rest (or, not overshooting, reaches its target); on the same clock as `startTime`.
+     public let restTime: Double
++    private var linearWindowTime = false
++
++    // AOSP defines its translation and opacity separately in elapsed time.
++    // Keep the navigation clock and owner cleanup shared with the system slide.
++    static func chatModsWindowTime() -> NavigationSpringCurve {
++        var curve = NavigationSpringCurve(startTime: 0, from: 0, velocity: 0, target: 1, spring: .noninteractive, overshoots: false, rest: .progress, restTime: ChatModsWindowMotion.duration)
++        curve.linearWindowTime = true
++        return curve
++    }
+ 
+     /// How finely rest and the crossing are searched for, before the crossing is bisected.
+     private static let searchStep: Double = 1.0 / 480.0
+@@ -69,6 +78,7 @@ public struct NavigationSpringCurve: Equatable {
+         if time <= self.startTime {
+             return self.from
+         }
++        if self.linearWindowTime { return CGFloat((time - self.startTime) / (self.restTime - self.startTime)) }
+         return self.spring.advance(value: self.from, velocity: self.initialVelocity, target: self.target, time: CGFloat(time - self.startTime)).value
+     }
+ 
+@@ -76,6 +86,7 @@ public struct NavigationSpringCurve: Equatable {
+         if time >= self.restTime || time < self.startTime {
+             return 0.0
+         }
++        if self.linearWindowTime { return CGFloat(1.0 / (self.restTime - self.startTime)) }
+         return self.spring.advance(value: self.from, velocity: self.initialVelocity, target: self.target, time: CGFloat(time - self.startTime)).velocity
+     }
+ 
+@@ -86,7 +97,9 @@ public struct NavigationSpringCurve: Equatable {
+ 
+     /// The same motion on a clock whose zero is this one's `time` (a new bake's origin).
+     public func rebased(by time: Double) -> NavigationSpringCurve {
+-        return NavigationSpringCurve(startTime: self.startTime - time, from: self.from, velocity: self.initialVelocity, target: self.target, spring: self.spring, overshoots: self.overshoots, rest: self.rest, restTime: self.restTime - time)
++        var copy = NavigationSpringCurve(startTime: self.startTime - time, from: self.from, velocity: self.initialVelocity, target: self.target, spring: self.spring, overshoots: self.overshoots, rest: self.rest, restTime: self.restTime - time)
++        copy.linearWindowTime = self.linearWindowTime
++        return copy
+     }
+ 
+     private static func settleDuration(from: CGFloat, velocity: CGFloat, target: CGFloat, spring: NavigationTransitionSpring, overshoots: Bool, rest: NavigationSpringRest) -> Double {
+diff --git a/submodules/Display/Source/NavigationTransitionCoordinator.swift b/submodules/Display/Source/NavigationTransitionCoordinator.swift
+index 5798a181..8ee57dd7 100644
+--- a/submodules/Display/Source/NavigationTransitionCoordinator.swift
++++ b/submodules/Display/Source/NavigationTransitionCoordinator.swift
+@@ -46,6 +46,7 @@ final class NavigationTransitionCoordinator {
+     
+     private let container: NavigationContainer
+     private let transition: NavigationTransition
++    private let modsMotion: ChatModsWindowMotion
+     /// A swipe steers it: from the start (a swipe back), or since a swipe caught it (`catchBySwipe`).
+     private(set) var isInteractive: Bool
+     let isFlat: Bool
+@@ -130,13 +131,16 @@ final class NavigationTransitionCoordinator {
+         return self.transition == .Push ? progress : 1.0 - progress
+     }
+     
+-    init(transition: NavigationTransition, isInteractive: Bool, isFlat: Bool, container: NavigationContainer, topNode: ASDisplayNode, topNavigationBar: NavigationBar?, topTransitionSource: NavigationBarTransitionSource?, bottomNode: ASDisplayNode, bottomNavigationBar: NavigationBar?, bottomTransitionSource: NavigationBarTransitionSource?, screenCornerRadii: CornerRadii, didUpdateProgress: ((CGFloat, ContainedViewLayoutTransition, CGRect, CGRect) -> Void)? = nil, didStartProgressAnimation: ((NavigationTransitionTimeline) -> Void)? = nil, style: NavigationTransitionStyle = .slide) {
++    init(transition: NavigationTransition, isInteractive: Bool, isFlat: Bool, container: NavigationContainer, topNode: ASDisplayNode, topNavigationBar: NavigationBar?, topTransitionSource: NavigationBarTransitionSource?, bottomNode: ASDisplayNode, bottomNavigationBar: NavigationBar?, bottomTransitionSource: NavigationBarTransitionSource?, screenCornerRadii: CornerRadii, didUpdateProgress: ((CGFloat, ContainedViewLayoutTransition, CGRect, CGRect) -> Void)? = nil, didStartProgressAnimation: ((NavigationTransitionTimeline) -> Void)? = nil, style: NavigationTransitionStyle = .slide, allowsCustomMotion: Bool = false) {
+         self.transition = transition
+         if case let .expand(renderer) = style {
+             self.expansion = renderer
+         } else {
+             self.expansion = nil
+         }
++        self.modsMotion = allowsCustomMotion ? ChatModsWindowMotion.selected(
++            reduceMotion: UIAccessibility.isReduceMotionEnabled, interactive: isInteractive, expansion: self.expansion != nil, flat: isFlat
++        ) : .standard
+         self.expansionIsOpening = transition == .Push
+         self.isInteractive = isInteractive
+         self.isFlat = isFlat
+@@ -189,7 +193,7 @@ final class NavigationTransitionCoordinator {
+         }
+         
+         // An expansion's screens stay still; its renderer draws the card.
+-        if self.expansion == nil, !self.isFlat {
++        if self.expansion == nil, !self.isFlat, self.modsMotion != .aosp {
+             // UIKit: the dim between the two screens, the top card's shadow above it.
+             self.container.insertSubnode(self.dimNode, belowSubnode: topNode)
+             self.container.insertSubnode(self.shadowNode, belowSubnode: topNode)
+@@ -321,6 +325,14 @@ final class NavigationTransitionCoordinator {
+             let bounds = CGRect(origin: CGPoint(), size: self.container.bounds.size)
+             return NavigationTransitionScreenLayout(topFrame: bounds, bottomFrame: bounds, dimFrame: bounds, dimAlpha: 0.0, fraction: expansion.barFraction(time: self.expansionTime(progress: progress), isOpening: self.expansionIsOpening))
+         }
++        if self.modsMotion == .aosp {
++            let frame = CGRect(origin: .zero, size: self.container.bounds.size)
++            let pose = ChatModsWindowMotion.pose(open: self.transition == .Push, progress: progress, width: frame.width)
++            // Keep the underlying view full-bleed throughout the fade. Android
++            // fills this band with a stretched copy of the window's edge.
++            let x = pose.alpha == 0 ? frame.width : floorToScreenPixels(pose.x)
++            return NavigationTransitionScreenLayout(topFrame: frame.offsetBy(dx: x, dy: 0), bottomFrame: frame, dimFrame: frame, dimAlpha: 0, fraction: pose.fraction)
++        }
+         let position: CGFloat
+         switch self.transition {
+         case .Push:
+@@ -396,7 +408,7 @@ final class NavigationTransitionCoordinator {
+     /// Lifts both bars' contents into a layer above the two screens when both take part and the app can render the
+     /// morph; otherwise the bars slide with their screens.
+     func maybeCreateNavigationBarTransition() {
+-        guard self.navigationBarTransitionLayer == nil, let bottomSource = self.bottomTransitionSource, let topSource = self.topTransitionSource, let makeRenderer = defaultNavigationBarTransitionRenderer else {
++        guard self.modsMotion != .aosp, self.navigationBarTransitionLayer == nil, let bottomSource = self.bottomTransitionSource, let topSource = self.topTransitionSource, let makeRenderer = defaultNavigationBarTransitionRenderer else {
+             return
+         }
+         guard let bottomInfo = bottomSource.takeView() else {
+@@ -516,7 +528,7 @@ final class NavigationTransitionCoordinator {
+     /// alongside it instead, which this container does not do (measured on the iOS 27 simulator, 2026-10-14).
+     /// An expansion is caught only on its way open (a push): pops are never kept.
+     var canBeCaughtBySwipe: Bool {
+-        guard let runningTarget = self.runningTarget else {
++        guard self.modsMotion != .aosp, let runningTarget = self.runningTarget else {
+             return false
+         }
+         if self.expansion != nil {
+@@ -658,7 +670,20 @@ final class NavigationTransitionCoordinator {
+         func center(_ frame: CGRect) -> NSValue {
+             return NSValue(cgPoint: CGPoint(x: frame.midX, y: frame.midY))
+         }
+-        add(self.topNode.layer, "position", layouts.map { center($0.topFrame) })
++        if self.modsMotion == .aosp {
++            let open = self.transition == .Push
++            let width = self.container.bounds.width
++            let opacity = self.topNode.layer.opacity
++            let poses = ChatModsWindowMotion.frames(open: open, progress: timing.sampleTimes.map { curve.value(at: $0) }, width: width)
++            add(self.topNode.layer, "opacity", poses.map { NSNumber(value: opacity * Float($0.alpha)) })
++            // The final hidden model frame stays offscreen if UIKit detaches
++            // the outgoing view a frame after Core Animation finishes.
++            add(self.topNode.layer, "position", poses.map { pose -> NSValue in
++                return center(CGRect(origin: CGPoint(x: floorToScreenPixels(pose.x), y: 0), size: self.container.bounds.size))
++            })
++        } else {
++            add(self.topNode.layer, "position", layouts.map { center($0.topFrame) })
++        }
+         add(self.bottomNode.layer, "position", layouts.map { center($0.bottomFrame) })
+         add(self.shadowNode.layer, "position", layouts.map { center($0.topFrame) })
+         add(self.dimNode.layer, "position", layouts.map { center($0.dimFrame) })
+@@ -839,7 +864,9 @@ final class NavigationTransitionCoordinator {
+             }
+         }
+         
+-        if abs(velocity) < CGFloat.ulpOfOne && abs(self.progress) < CGFloat.ulpOfOne {
++        if self.modsMotion == .aosp {
++            self.runProgressCurve(.chatModsWindowTime(), continuing: false, completion: f)
++        } else if abs(velocity) < CGFloat.ulpOfOne && abs(self.progress) < CGFloat.ulpOfOne {
+             // A tap push or pop: UIKit's critically damped spring, from rest, on the render server; an expansion's own
+             // spring, overshooting (its landings live past 0 and 1).
+             let spring: NavigationTransitionSpring
+@@ -848,7 +875,7 @@ final class NavigationTransitionCoordinator {
+                 spring = self.transition == .Push ? expansion.openSpring : expansion.closeSpring
+                 rest = .expansion
+             } else {
+-                spring = .noninteractive
++                spring = self.modsMotion == .spring ? NavigationTransitionSpring(dampingRatio: 0.88, response: 0.40) : .noninteractive
+                 rest = .progress
+             }
+             self.runProgressCurve(NavigationSpringCurve(from: self.progress, target: 1.0, spring: spring, overshoots: true, rest: rest), continuing: false, completion: {
+@@ -866,7 +893,7 @@ final class NavigationTransitionCoordinator {
+     
+     /// A push running toward its top screen on its own can be turned back (back, at any moment).
+     var canReverse: Bool {
+-        return self.transition == .Push && self.runningTarget == 1.0 && self.progressCurve != nil && self.clock.isRunning
++        return self.modsMotion != .aosp && self.transition == .Push && self.runningTarget == 1.0 && self.progressCurve != nil && self.clock.isRunning
+     }
+ 
+     /// Back mid-push: the push runs back to its start from where it is, at its speed — the slide on its tap spring, an
 diff --git a/submodules/GalleryUI/Sources/ChatVideoGalleryItemScrubberView.swift b/submodules/GalleryUI/Sources/ChatVideoGalleryItemScrubberView.swift
 index dabc5a19..c75e4714 100644
 --- a/submodules/GalleryUI/Sources/ChatVideoGalleryItemScrubberView.swift
@@ -5251,10 +5517,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..8cbf186c
+index 00000000..581413b5
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2792 @@
+@@ -0,0 +1,2793 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -6564,7 +6830,7 @@ index 00000000..8cbf186c
 +            "Системные шрифты",
 +            "Системные эмодзи",
 +            "Material Design 3",
-+            "«Липкая» анимация аватарок",
++            "«Липкая» анимация аватарок", "Анимация переходов", "AOSP", "Пружина", "Сдвиг и затухание",
 +            "Различные темы в чатах",
 +            "Внешний вид",
 +            "Секции",
@@ -7229,6 +7495,7 @@ index 00000000..8cbf186c
 +            ("Кнопки профиля", "md.profile", false),
 +            ("Плеер", "md.player", false)
 +        ])
++        styles.append(picker("Анимация переходов", "navigation.transition", ChatModsWindowMotion.allCases.map { $0.title }, 0))
 +        styles.append(pref("«Липкая» анимация аватарок", "stickyAvatar", true, note: "При прокрутке профиля аватар сливается с верхней частью экрана"))
 +        styles.append(pref("Различные темы в чатах", "chatThemes", true))
 +        section("Внешний вид", styles, "Слайдеры и переключатели меняются в exteraGram. Для обновления остальных элементов откройте нужный экран заново.")
@@ -19628,7 +19895,7 @@ index 00000000..f0f35c90
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..69ee2538
+index 00000000..bd1b1262
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 @@ -0,0 +1,1059 @@
@@ -20177,7 +20444,7 @@ index 00000000..69ee2538
 +        fileprivate var numbers: [String: ClosedRange<Int>] {
 +            switch self {
 +            case .general: return ["download": 0...2, "album": 0...1, "profileTab": 0...2, "peerId": 0...2, "translationProvider": 0...1]
-+            case .appearance: return ["player.progress": 0...2, "appearance.avatarRadius": 0...ChatModsAppearanceOption.defaultAvatarRadius, "appearance.sectionRadius": 0...ChatModsAppearanceOption.maxSectionRadius, "appearance.headerBlurStyle": 0...2, "appearance.chatListTitleMode": 0...4, "appearance.folderBadgeMode": 0...2, "appearance.sectionDividerStyle": 0...2, "appearance.folderTabStyle": 0...2, "glassOutline": 0...2, "iconStyle": 0...2, "tabIcons": 0...3, "interfaceIconBase": 0...2, "navigation.mode": 0...2, "navigation.initial": 1...6, "navigation.hidden": 0...23, "navigation.order": 123456...654321, "navigation.tablet": 0...2, "navigation.splitWidth": 20...60]
++            case .appearance: return ["player.progress": 0...2, "appearance.avatarRadius": 0...ChatModsAppearanceOption.defaultAvatarRadius, "appearance.sectionRadius": 0...ChatModsAppearanceOption.maxSectionRadius, "appearance.headerBlurStyle": 0...2, "appearance.chatListTitleMode": 0...4, "appearance.folderBadgeMode": 0...2, "appearance.sectionDividerStyle": 0...2, "appearance.folderTabStyle": 0...2, "glassOutline": 0...2, "iconStyle": 0...2, "tabIcons": 0...3, "interfaceIconBase": 0...2, "navigation.mode": 0...2, "navigation.initial": 1...6, "navigation.hidden": 0...23, "navigation.order": 123456...654321, "navigation.tablet": 0...2, "navigation.splitWidth": 20...60, "navigation.transition": 0...2]
 +            case .chats: return ["stickerSize": ChatModsStickerLayout.sizeRange, "stickerTime": 0...2, "stickerShape": 0...2, "channelButton": 0...2]
 +            case .camera: return ["camera": 0...2, "photoCamera": 0...1, "seek": 5...60, "roundFlashWarmth": 0...100, "roundFlashIntensity": 0...100]
 +            case .calculation: return ["calc.angle": 0...1, "calc.currency": 0...7, "calc.system": 0...2]

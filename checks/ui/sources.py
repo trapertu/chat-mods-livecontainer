@@ -6,6 +6,7 @@ import sys
 FILES = (
     "Display/Source/ChatModsInterfaceIcons.swift",
     "Display/Source/Navigation/ChatModsSplitLayout.swift",
+    "Display/Source/Navigation/ChatModsWindowMotion.swift",
     "TelegramUIPreferences/Sources/ChatModsAppearance.swift",
     "SettingsUI/Sources/ChatModsTabEditor.swift",
     "SettingsUI/Sources/ChatModsDrawerEditor.swift",

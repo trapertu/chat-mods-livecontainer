@@ -182,6 +182,42 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
             try await self.capture(index == 0 ? "13-closed" : "15-closed")
             try self.assertUI(selected == [.archive] && nav.view.transform.isIdentity && !drawer.isVisible, "Dismissal restores original geometry")
         }
+        try await self.checkWindowMotion(host)
+    }
+
+    // Visualize the production AOSP samples using a real editor as the
+    // foreground. The Telegram navigation coordinator is covered by the IPA.
+    private func checkWindowMotion(_ host: UIView) async throws {
+        let foreground = UINavigationController(rootViewController: ChatModsTabEditor(onSave: {}))
+        guard let parent = self.window?.rootViewController else { throw Failure("No foreground container") }
+        parent.addChild(foreground)
+        foreground.view.frame = host.bounds
+        host.addSubview(foreground.view)
+        foreground.didMove(toParent: parent)
+        let layer = foreground.view.layer
+        for open in [true, false] {
+            let progress = (0...54).map { CGFloat($0) / 54 }
+            let samples = ChatModsWindowMotion.frames(open: open, progress: progress, width: host.bounds.width)
+            let x = CAKeyframeAnimation(keyPath: "position.x")
+            x.values = samples.map { NSNumber(value: Double(host.bounds.midX + $0.x)) }
+            let fade = CAKeyframeAnimation(keyPath: "opacity")
+            fade.values = samples.map { NSNumber(value: Double($0.alpha)) }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.opacity = open ? 1 : 0
+            layer.position.x = host.bounds.midX + (open ? 0 : ChatModsWindowMotion.distance)
+            for effect in [x, fade] {
+                effect.duration = ChatModsWindowMotion.duration
+                effect.calculationMode = .linear
+                layer.add(effect, forKey: effect.keyPath)
+            }
+            CATransaction.commit()
+            try await self.capture(open ? "16-slidein" : "17-slideout")
+            try self.assertUI(layer.animationKeys()?.isEmpty != false, open ? "Enter settled" : "Exit settled")
+        }
+        foreground.willMove(toParent: nil)
+        foreground.view.removeFromSuperview()
+        foreground.removeFromParent()
     }
 
     private func drawerTable(_ view: UIView) -> UITableView? {

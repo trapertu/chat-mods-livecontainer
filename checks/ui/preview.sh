@@ -32,7 +32,7 @@ module() {
         -emit-module-path "$build/$name.swiftmodule" "$@" -o "$build/$name.o"
 }
 module Svg "$svg/Sources/Svg.swift"
-module Display "$src/Display/Source/ChatModsInterfaceIcons.swift" "$src/Display/Source/Navigation/ChatModsSplitLayout.swift"
+module Display "$src/Display/Source/ChatModsInterfaceIcons.swift" "$src"/Display/Source/Navigation/*.swift
 module TelegramUIPreferences "$src/TelegramUIPreferences/Sources/ChatModsAppearance.swift"
 "${swift[@]}" -module-name EditorCheck "$root/checks/ui/Host.swift" \
     "$src"/SettingsUI/Sources/*.swift "$src"/TabBarUI/Sources/*.swift "$src"/GalleryUI/Sources/Items/*.swift \
