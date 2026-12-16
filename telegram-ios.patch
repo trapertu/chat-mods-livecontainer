@@ -239,6 +239,19 @@ index b740ff67..59d1c993 100644
          context.addArc(center: CGPoint(x: size.width / 2.0, y: size.height / 2.0), radius: size.width / 2.0 - lineWidth / 2.0, startAngle: 0.0, endAngle: CGFloat.pi * 2.0 - cutoutAngle, clockwise: false)
          context.strokePath()
      })
+diff --git a/submodules/AttachmentUI/Sources/AttachmentController.swift b/submodules/AttachmentUI/Sources/AttachmentController.swift
+index f22e4094..9132fa38 100644
+--- a/submodules/AttachmentUI/Sources/AttachmentController.swift
++++ b/submodules/AttachmentUI/Sources/AttachmentController.swift
+@@ -1610,7 +1610,7 @@ public class AttachmentController: ViewController, MinimizableController {
+                     let size = CGSize(width: 390.0, height: min(670.0, availableHeight))
+ 
+                     let insets = layout.insets(options: [.input])
+-                    let masterWidth = splitMasterWidth(containerSize: layout.size, division: layout.division)
++                    let masterWidth = splitMasterWidth(containerSize: layout.size, division: layout.division, safeInsets: layout.safeInsets)
+ 
+                     let position: CGPoint
+                     let positionY = layout.size.height - size.height - insets.bottom - (inputHeight > 0.0 ? 0.0 : 54.0)
 diff --git a/submodules/AvatarNode/Sources/AvatarNode.swift b/submodules/AvatarNode/Sources/AvatarNode.swift
 index b3f8fcf6..abbb47c3 100644
 --- a/submodules/AvatarNode/Sources/AvatarNode.swift
@@ -2312,6 +2325,260 @@ index 9b585969..82bf706d 100644
          if self.impl == nil {
              self.impl = HapticFeedbackImpl()
          }
+diff --git a/submodules/Display/Source/Navigation/ChatModsSplitLayout.swift b/submodules/Display/Source/Navigation/ChatModsSplitLayout.swift
+new file mode 100644
+index 00000000..24bd4d97
+--- /dev/null
++++ b/submodules/Display/Source/Navigation/ChatModsSplitLayout.swift
+@@ -0,0 +1,70 @@
++import Foundation
++#if canImport(CoreGraphics)
++import CoreGraphics
++#endif
++
++public struct ChatModsSplitLayout: Equatable {
++    public enum Mode: Int {
++        case automatic, on, off
++    }
++
++    public static let changed = Notification.Name("ChatMods.splitLayout.changed")
++    public static let defaultPercent = 35
++    public static let range = 20...60
++    public static let minimumWidth: CGFloat = 320 + 12 + 360
++
++    public let mode: Mode
++    public let percent: Int?
++
++    public init(mode: Mode, percent: Int?) {
++        self.mode = mode
++        self.percent = percent.flatMap { Self.range.contains($0) ? $0 : nil }
++    }
++
++    public static func read(defaults: UserDefaults = .standard) -> ChatModsSplitLayout {
++        return ChatModsSplitLayout(
++            mode: Mode(rawValue: defaults.integer(forKey: "ChatMods.navigation.tablet")) ?? .automatic,
++            percent: defaults.object(forKey: "ChatMods.navigation.splitWidth") as? Int
++        )
++    }
++
++    public static func setPercent(_ percent: Int?, defaults: UserDefaults = .standard) {
++        if let percent {
++            defaults.set(min(Self.range.upperBound, max(Self.range.lowerBound, percent)), forKey: "ChatMods.navigation.splitWidth")
++        } else {
++            defaults.removeObject(forKey: "ChatMods.navigation.splitWidth")
++        }
++        if defaults === UserDefaults.standard {
++            NotificationCenter.default.post(name: self.changed, object: nil)
++        }
++    }
++
++    public func usesTwoColumns(regular: Bool, width: CGFloat, left: CGFloat, right: CGFloat, hasHinge: Bool) -> Bool {
++        guard !hasHinge else { return regular }
++        switch self.mode {
++        case .automatic: return regular
++        case .on: return width - left - right >= Self.minimumWidth
++        case .off: return false
++        }
++    }
++
++    public func customMasterWidth(width: CGFloat, left: CGFloat, right: CGFloat) -> CGFloat? {
++        let available = width - left - right
++        guard self.mode != .off, self.percent != nil || self.mode == .on,
++              available.isFinite, available >= Self.minimumWidth else { return nil }
++        let fraction = CGFloat(self.percent ?? Self.defaultPercent) / 100.0
++        let maximum = min(floor(available * 0.6), available - 372)
++        return left + min(maximum, max(320, (available * fraction).rounded()))
++    }
++
++    public static func draggedPercent(position: CGFloat, width: CGFloat, left: CGFloat, right: CGFloat) -> Int? {
++        let available = width - left - right
++        guard available.isFinite, position.isFinite, available >= Self.minimumWidth else { return nil }
++        let maximum = min(floor(available * 0.6), available - 372)
++        let clamped = min(maximum, max(320, position - left))
++        let standard = min(maximum, max(320, (available * 0.35).rounded()))
++        if abs(clamped - standard) <= 12.0 { return Self.defaultPercent }
++        let value = Int((clamped / available * 100.0).rounded())
++        return min(Self.range.upperBound, max(Self.range.lowerBound, value))
++    }
++}
+diff --git a/submodules/Display/Source/Navigation/NavigationLayout.swift b/submodules/Display/Source/Navigation/NavigationLayout.swift
+index 4cdd19d0..66185dc1 100644
+--- a/submodules/Display/Source/Navigation/NavigationLayout.swift
++++ b/submodules/Display/Source/Navigation/NavigationLayout.swift
+@@ -31,6 +31,12 @@ func presentsModalInLargeLayout(_ layout: ContainerViewLayout) -> Bool {
+     return min(layout.size.width, layout.size.height) >= 700.0
+ }
+ 
++public func chatModsUsesSplitLayout(_ layout: ContainerViewLayout) -> Bool {
++    let regular: Bool
++    if case .regular = layout.metrics.widthClass { regular = true } else { regular = false }
++    return ChatModsSplitLayout.read().usesTwoColumns(regular: regular, width: layout.size.width, left: layout.safeInsets.left, right: layout.safeInsets.right, hasHinge: layout.division != nil)
++}
++
+ func makeNavigationLayout(mode: NavigationControllerMode, layout: ContainerViewLayout, controllers: [ViewController]) -> NavigationLayout {
+     var rootControllers: [ViewController] = []
+     var modalStack: [ModalContainerLayout] = []
+@@ -102,10 +108,9 @@ func makeNavigationLayout(mode: NavigationControllerMode, layout: ContainerViewL
+     case .single:
+         rootLayout = .flat(rootControllers)
+     case .automaticMasterDetail:
+-        switch layout.metrics.widthClass {
+-        case .compact:
++        if !chatModsUsesSplitLayout(layout) {
+             rootLayout = .flat(rootControllers)
+-        case .regular:
++        } else {
+             let masterControllers = rootControllers.filter {
+                 if case .master = $0.navigationPresentation {
+                     return true
+diff --git a/submodules/Display/Source/Navigation/NavigationSplitContainer.swift b/submodules/Display/Source/Navigation/NavigationSplitContainer.swift
+index a6447fc5..93b0431f 100644
+--- a/submodules/Display/Source/Navigation/NavigationSplitContainer.swift
++++ b/submodules/Display/Source/Navigation/NavigationSplitContainer.swift
+@@ -12,10 +12,13 @@ enum NavigationSplitContainerScrollToTop {
+ /// container (iPhone Duo half-open in landscape), the split sits on the hinge's midline, so the
+ /// chat list and the chat each get one side of the fold. Otherwise a third of the width, at least
+ /// 320pt and at most half.
+-public func splitMasterWidth(containerSize: CGSize, division: CGRect?) -> CGFloat {
++public func splitMasterWidth(containerSize: CGSize, division: CGRect?, safeInsets: UIEdgeInsets = .zero) -> CGFloat {
+     if let division, division.width < containerSize.width, division.minY <= 0.5, division.maxY >= containerSize.height - 0.5 {
+         return floorToScreenPixels(division.midX)
+     }
++    if division == nil, let width = ChatModsSplitLayout.read().customMasterWidth(width: containerSize.width, left: safeInsets.left, right: safeInsets.right) {
++        return width
++    }
+     return min(max(320.0, floor(containerSize.width / 3.0)), floor(containerSize.width / 2.0))
+ }
+ 
+@@ -25,6 +28,7 @@ final class NavigationSplitContainer: ASDisplayNode {
+     private let masterContainer: NavigationContainer
+     private let detailContainer: NavigationContainer
+     private let separator: ASDisplayNode
++    private var resizeHandle: ChatModsSplitHandle?
+     
+     private(set) var masterControllers: [ViewController] = []
+     private(set) var detailControllers: [ViewController] = []
+@@ -93,7 +97,7 @@ final class NavigationSplitContainer: ASDisplayNode {
+     }
+ 
+     func scrollToTopProxyFrames(layout: ContainerViewLayout) -> (master: CGRect, detail: CGRect) {
+-        let masterWidth = splitMasterWidth(containerSize: layout.size, division: layout.division)
++        let masterWidth = splitMasterWidth(containerSize: layout.size, division: layout.division, safeInsets: layout.safeInsets)
+         let detailWidth = layout.size.width - masterWidth
+         let scrollToTopHeight = max(layout.statusBarHeight ?? layout.safeInsets.top, 1.0)
+         
+@@ -104,12 +108,26 @@ final class NavigationSplitContainer: ASDisplayNode {
+     }
+ 
+     func update(layout: ContainerViewLayout, masterControllers: [ViewController], detailControllers: [ViewController], detailsPlaceholderNode: NavigationDetailsPlaceholderNode?, transition: ContainedViewLayoutTransition) {
+-        let masterWidth = splitMasterWidth(containerSize: layout.size, division: layout.division)
++        let masterWidth = splitMasterWidth(containerSize: layout.size, division: layout.division, safeInsets: layout.safeInsets)
+         let detailWidth = layout.size.width - masterWidth
+         
+         transition.updateFrame(node: self.masterContainer, frame: CGRect(origin: CGPoint(), size: CGSize(width: masterWidth, height: layout.size.height)))
+         transition.updateFrame(node: self.detailContainer, frame: CGRect(origin: CGPoint(x: masterWidth, y: 0.0), size: CGSize(width: detailWidth, height: layout.size.height)))
+         transition.updateFrame(node: self.separator, frame: CGRect(origin: CGPoint(x: masterWidth, y: 0.0), size: CGSize(width: UIScreenPixel, height: layout.size.height)))
++
++        let split = ChatModsSplitLayout.read()
++        if layout.division == nil, split.customMasterWidth(width: layout.size.width, left: layout.safeInsets.left, right: layout.safeInsets.right) != nil {
++            let handle = self.resizeHandle ?? ChatModsSplitHandle()
++            if handle.superview == nil {
++                self.resizeHandle = handle
++                self.view.addSubview(handle)
++            }
++            self.view.bringSubviewToFront(handle)
++            handle.update(width: layout.size.width, height: layout.size.height, left: layout.safeInsets.left, right: layout.safeInsets.right, master: masterWidth, percent: split.percent ?? ChatModsSplitLayout.defaultPercent)
++        } else if let handle = self.resizeHandle {
++            handle.removeFromSuperview()
++            self.resizeHandle = nil
++        }
+         
+         if let detailsPlaceholderNode {
+             let needsTiling = layout.size.width > layout.size.height
+@@ -165,3 +183,83 @@ final class NavigationSplitContainer: ASDisplayNode {
+         }
+     }
+ }
++
++private final class ChatModsSplitHandle: UIView {
++    private let mark = UIView()
++    private var fullWidth: CGFloat = 0
++    private var insetLeft: CGFloat = 0
++    private var insetRight: CGFloat = 0
++    private var originX: CGFloat = 0
++    private var currentPercent = ChatModsSplitLayout.defaultPercent
++    private var dragging = false
++
++    init() {
++        super.init(frame: .zero)
++        self.isAccessibilityElement = true
++        self.accessibilityLabel = "Ширина списка чатов"
++        self.accessibilityTraits = .adjustable
++        self.backgroundColor = .clear
++        self.mark.backgroundColor = .tertiaryLabel
++        self.mark.layer.cornerRadius = 2.5
++        self.mark.isUserInteractionEnabled = false
++        self.addSubview(self.mark)
++        let pan = UIPanGestureRecognizer(target: self, action: #selector(self.resize(_:)))
++        pan.maximumNumberOfTouches = 1
++        self.addGestureRecognizer(pan)
++        let reset = UITapGestureRecognizer(target: self, action: #selector(self.resetWidth))
++        reset.numberOfTapsRequired = 2
++        self.addGestureRecognizer(reset)
++    }
++
++    required init?(coder: NSCoder) { fatalError() }
++
++    func update(width: CGFloat, height: CGFloat, left: CGFloat, right: CGFloat, master: CGFloat, percent: Int) {
++        if self.fullWidth != width || self.insetLeft != left || self.insetRight != right {
++            self.dragging = false
++            self.mark.backgroundColor = .tertiaryLabel
++        }
++        self.fullWidth = width
++        self.insetLeft = left
++        self.insetRight = right
++        self.originX = master
++        self.currentPercent = percent
++        self.accessibilityValue = "\(percent)%"
++        if !self.dragging {
++            self.frame = CGRect(x: master - 15.0, y: floor(height * 0.5) - 36.0, width: 30.0, height: 72.0)
++            self.mark.frame = CGRect(x: 12.5, y: 16.0, width: 5.0, height: 40.0)
++        }
++    }
++
++    @objc private func resetWidth() {
++        ChatModsSplitLayout.setPercent(ChatModsSplitLayout.defaultPercent)
++    }
++
++    override func accessibilityIncrement() { ChatModsSplitLayout.setPercent(self.currentPercent + 5) }
++    override func accessibilityDecrement() { ChatModsSplitLayout.setPercent(self.currentPercent - 5) }
++
++    @objc private func resize(_ gesture: UIPanGestureRecognizer) {
++        guard let parent = self.superview else { return }
++        if gesture.state == .began {
++            self.dragging = true
++            self.mark.backgroundColor = self.tintColor
++        }
++        guard self.dragging else { return }
++        let position = self.originX + gesture.translation(in: parent).x
++        if gesture.state == .cancelled || gesture.state == .failed {
++            self.dragging = false
++            self.mark.backgroundColor = .tertiaryLabel
++            self.center.x = self.originX
++            return
++        }
++        guard let percent = ChatModsSplitLayout.draggedPercent(position: position, width: self.fullWidth, left: self.insetLeft, right: self.insetRight) else { return }
++        let preview = ChatModsSplitLayout(mode: .on, percent: percent)
++        if let x = preview.customMasterWidth(width: self.fullWidth, left: self.insetLeft, right: self.insetRight) {
++            self.center.x = x
++        }
++        if gesture.state == .ended {
++            self.dragging = false
++            self.mark.backgroundColor = .tertiaryLabel
++            ChatModsSplitLayout.setPercent(percent)
++        }
++    }
++}
 diff --git a/submodules/GalleryUI/Sources/ChatVideoGalleryItemScrubberView.swift b/submodules/GalleryUI/Sources/ChatVideoGalleryItemScrubberView.swift
 index dabc5a19..c75e4714 100644
 --- a/submodules/GalleryUI/Sources/ChatVideoGalleryItemScrubberView.swift
@@ -4818,10 +5085,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..aff4a876
+index 00000000..1b211019
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2752 @@
+@@ -0,0 +1,2778 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -5568,6 +5835,24 @@ index 00000000..aff4a876
 +                pref("Включать архивные каналы", "feed.archived"),
 +                pref("Счётчик ленты", "feed.badge", true)
 +            ], "Лента показывает сохранённые на устройстве публикации. Выберите каналы и категории на самой вкладке. Счётчик учитывает непрочитанные записи в загруженной части ленты.")
++            let split = ChatModsSplitLayout.read()
++            let modes = ["Автоматически", "Включён", "Выключен"]
++            var splitRows = [
++                select("Планшетный режим", modes[split.mode.rawValue], modes) { _, value in
++                    save("navigation.tablet", value)
++                    NotificationCenter.default.post(name: ChatModsSplitLayout.changed, object: nil)
++                }
++            ]
++            if split.mode != .off {
++                splitRows.append(slider("Ширина списка чатов", "navigation.splitWidth", ChatModsSplitLayout.range, split.percent ?? ChatModsSplitLayout.defaultPercent, "20%", "60%"))
++                if split.percent != nil {
++                    splitRows.append(row("Сбросить ширину", icon: "arrow.counterclockwise") { screen in
++                        ChatModsSplitLayout.setPercent(nil)
++                        screen.rebuild()
++                    })
++                }
++            }
++            section("Две колонки", splitRows, "Автоматический режим сохраняет раскладку Telegram. Для двух колонок требуется 692 точки свободной ширины. При включённом режиме или своей ширине перетащите ручку между колонками. Двойное нажатие вернёт 35%. На узком экране ширина ограничена размером окна.")
 +            let plan = ChatModsNavigation.current
 +            let startup = plan.order.filter { !plan.hidden.contains($0) }
 +            section("Нижняя панель", [
@@ -5696,6 +5981,7 @@ index 00000000..aff4a876
 +                NotificationCenter.default.post(name: ChatModsFolderBadgeMode.didChange, object: nil)
 +                if selection.contains(.appearance) {
 +                    NotificationCenter.default.post(name: ChatModsInterfaceIcons.didChange, object: nil)
++                    NotificationCenter.default.post(name: ChatModsSplitLayout.changed, object: nil)
 +                }
 +                NotificationCenter.default.post(name: Notification.Name("ChatMods.feed.changed"), object: nil)
 +                self.endBackupImport()
@@ -6181,6 +6467,7 @@ index 00000000..aff4a876
 +        (.navigation, [
 +            "Лента каналов", "Вкладка «Лента»", "Включать архивные каналы", "Счётчик ленты",
 +            "Вид панели", "Порядок вкладок", "При запуске", "Свернуть в кнопку", "Плавающая компактная",
++            "Планшетный режим", "Ширина списка чатов", "Две колонки",
 +            "Скрыть подписи вкладок",
 +            "Отключить свайп по вкладкам"
 +        ]),
@@ -6451,7 +6738,7 @@ index 00000000..aff4a876
 +            } else if key == "sections" {
 +                badge.text = "\(n) pt"
 +            } else {
-+                if key == "roundFlashWarmth" || key == "roundFlashIntensity" {
++                if key == "roundFlashWarmth" || key == "roundFlashIntensity" || key == "navigation.splitWidth" {
 +                    badge.text = "  \(n)%  "
 +                    bar?.accessibilityValue = "\(n)%"
 +                    if key == "roundFlashWarmth" {
@@ -6473,13 +6760,19 @@ index 00000000..aff4a876
 +            refresh(n)
 +            switch key {
 +            case "avatar": ChatModsAppearanceOption.setAvatarRadius(n)
++            case "navigation.splitWidth":
++                save(key, n)
++                if !bar.isTracking { NotificationCenter.default.post(name: ChatModsSplitLayout.changed, object: nil) }
 +            case "sections":
 +                ChatModsAppearanceOption.useCustomSectionRadius.setEnabled(true)
 +                ChatModsAppearanceOption.setSectionRadius(n)
 +            default: save(key, n)
 +            }
 +        }, for: .valueChanged)
-+        bar.addAction(UIAction { [weak self] _ in self?.rebuild() }, for: [.touchUpInside, .touchUpOutside, .touchCancel])
++        bar.addAction(UIAction { [weak self] _ in
++            if key == "navigation.splitWidth" { NotificationCenter.default.post(name: ChatModsSplitLayout.changed, object: nil) }
++            self?.rebuild()
++        }, for: [.touchUpInside, .touchUpOutside, .touchCancel])
 +        if key == "stickerSize", let preview {
 +            let container = stack()
 +            container.addArrangedSubview(box)
@@ -8055,6 +8348,19 @@ index c7d79fbf..ef7b236f 100644
                              }
                          
                              imageNode.setup(theme: item.theme, icon: image, title: NSAttributedString(string: name, font: selected ? selectedTextFont : textFont, textColor: selected  ? item.theme.list.itemAccentColor : item.theme.list.itemPrimaryTextColor, paragraphAlignment: .center), locked: !item.isPremium && icon.isPremium, color: item.theme.list.itemPrimaryTextColor, bordered: bordered, selected: selected, action: {
+diff --git a/submodules/StickerPackPreviewUI/Sources/StickerPackScreen.swift b/submodules/StickerPackPreviewUI/Sources/StickerPackScreen.swift
+index 7afc4185..0b188dc8 100644
+--- a/submodules/StickerPackPreviewUI/Sources/StickerPackScreen.swift
++++ b/submodules/StickerPackPreviewUI/Sources/StickerPackScreen.swift
+@@ -2555,7 +2555,7 @@ private final class StickerPackScreenNode: ViewControllerTracingNode {
+                 self.arrowNode.isHidden = false
+     
+             } else {
+-                let masterWidth = splitMasterWidth(containerSize: layout.size, division: layout.division)
++                let masterWidth = splitMasterWidth(containerSize: layout.size, division: layout.division, safeInsets: layout.safeInsets)
+                 let detailWidth = layout.size.width - masterWidth
+                 contentRect = CGRect(origin:  CGPoint(x: masterWidth + floor((detailWidth - size.width) / 2.0), y: floor((layout.size.height - size.height) / 2.0)), size: size)
+                 self.arrowNode.isHidden = true
 diff --git a/submodules/TabBarUI/BUILD b/submodules/TabBarUI/BUILD
 index 950db811..5f36e449 100644
 --- a/submodules/TabBarUI/BUILD
@@ -18187,7 +18493,7 @@ index 4c17d35e..ee8349c5 100644
                  guard let strongSelf = self, let context = context else {
                      return
 diff --git a/submodules/TelegramUI/Sources/TelegramRootController.swift b/submodules/TelegramUI/Sources/TelegramRootController.swift
-index 66e74ffe..e218b3ca 100644
+index 66e74ffe..bd10b2d1 100644
 --- a/submodules/TelegramUI/Sources/TelegramRootController.swift
 +++ b/submodules/TelegramUI/Sources/TelegramRootController.swift
 @@ -5,6 +5,7 @@ import AsyncDisplayKit
@@ -18208,6 +18514,33 @@ index 66e74ffe..e218b3ca 100644
      public var newsController: NewsScreen?
      
      private var permissionsDisposable: Disposable?
+@@ -110,6 +114,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+         self.presentationData = context.sharedContext.currentPresentationData.with { $0 }
+         
+         super.init(mode: .automaticMasterDetail, theme: NavigationControllerTheme(presentationTheme: self.presentationData.theme))
++        NotificationCenter.default.addObserver(self, selector: #selector(self.modsSplitDidChange), name: ChatModsSplitLayout.changed, object: nil)
+         
+         self.presentationDataDisposable = (context.sharedContext.presentationData
+         |> deliverOnMainQueue).startStrict(next: { [weak self] presentationData in
+@@ -177,13 +182,12 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+         return self.accountSettingsController?.notificationExceptions
+     }
+     
++    @objc private func modsSplitDidChange() {
++        self.requestLayout(transition: .immediate)
++    }
++
+     override public func containerLayoutUpdated(_ layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) {
+-        let needsRootWallpaperBackgroundNode: Bool
+-        if case .regular = layout.metrics.widthClass {
+-            needsRootWallpaperBackgroundNode = true
+-        } else {
+-            needsRootWallpaperBackgroundNode = false
+-        }
++        let needsRootWallpaperBackgroundNode = chatModsUsesSplitLayout(layout)
+         
+         if needsRootWallpaperBackgroundNode {
+             let detailsPlaceholderNode: DetailsChatPlaceholderNode
 @@ -203,7 +207,41 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
          super.containerLayoutUpdated(layout, transition: transition)
      }
@@ -18681,7 +19014,7 @@ index 00000000..f0f35c90
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..a42fc69c
+index 00000000..f0de053f
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 @@ -0,0 +1,941 @@
@@ -19230,7 +19563,7 @@ index 00000000..a42fc69c
 +        fileprivate var numbers: [String: ClosedRange<Int>] {
 +            switch self {
 +            case .general: return ["download": 0...2, "album": 0...1, "profileTab": 0...2, "peerId": 0...2, "translationProvider": 0...1]
-+            case .appearance: return ["player.progress": 0...2, "appearance.avatarRadius": 0...ChatModsAppearanceOption.defaultAvatarRadius, "appearance.sectionRadius": 0...ChatModsAppearanceOption.maxSectionRadius, "appearance.headerBlurStyle": 0...2, "appearance.chatListTitleMode": 0...4, "appearance.folderBadgeMode": 0...2, "appearance.sectionDividerStyle": 0...2, "appearance.folderTabStyle": 0...2, "glassOutline": 0...2, "iconStyle": 0...2, "tabIcons": 0...3, "interfaceIconBase": 0...2, "navigation.mode": 0...2, "navigation.initial": 1...6, "navigation.hidden": 0...23, "navigation.order": 123456...654321]
++            case .appearance: return ["player.progress": 0...2, "appearance.avatarRadius": 0...ChatModsAppearanceOption.defaultAvatarRadius, "appearance.sectionRadius": 0...ChatModsAppearanceOption.maxSectionRadius, "appearance.headerBlurStyle": 0...2, "appearance.chatListTitleMode": 0...4, "appearance.folderBadgeMode": 0...2, "appearance.sectionDividerStyle": 0...2, "appearance.folderTabStyle": 0...2, "glassOutline": 0...2, "iconStyle": 0...2, "tabIcons": 0...3, "interfaceIconBase": 0...2, "navigation.mode": 0...2, "navigation.initial": 1...6, "navigation.hidden": 0...23, "navigation.order": 123456...654321, "navigation.tablet": 0...2, "navigation.splitWidth": 20...60]
 +            case .chats: return ["stickerSize": ChatModsStickerLayout.sizeRange, "stickerTime": 0...2, "stickerShape": 0...2, "channelButton": 0...2]
 +            case .camera: return ["camera": 0...2, "photoCamera": 0...1, "seek": 5...60, "roundFlashWarmth": 0...100, "roundFlashIntensity": 0...100]
 +            case .calculation: return ["calc.angle": 0...1, "calc.currency": 0...7, "calc.system": 0...2]

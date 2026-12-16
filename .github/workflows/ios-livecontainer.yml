@@ -94,6 +94,9 @@ jobs:
             Telegram-iOS/submodules/SettingsUI/Sources/ChatModsIconArchive.swift \
             checks/icons/main.swift -o "$RUNNER_TEMP/chat-mods-icons"
           "$RUNNER_TEMP/chat-mods-icons"
+          swiftc Telegram-iOS/submodules/Display/Source/Navigation/ChatModsSplitLayout.swift \
+            checks/split/main.swift -o "$RUNNER_TEMP/chat-mods-split"
+          "$RUNNER_TEMP/chat-mods-split"
 
       - name: Restore Bazel build cache
         id: bazel_cache
