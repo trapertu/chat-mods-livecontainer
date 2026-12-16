@@ -685,10 +685,14 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         guard let root = self.window?.rootViewController else { throw Failure("No presenter") }
         let dialog = ChatModsProxyEditor.rename(name: restored.name(for: servers[1]), russian: true, cancel: "Отмена", apply: { _ in })
         dialog.overrideUserInterfaceStyle = .light
-        await root.present(dialog, animated: true)
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            root.present(dialog, animated: true) { done.resume() }
+        }
         try await self.capture("32-rename")
         try self.assertUI(dialog.textFields?.first?.text == "Дом" && dialog.preferredAction?.title == "Сохранить", "Native proxy editor opens with existing name")
-        await dialog.dismiss(animated: true)
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            dialog.dismiss(animated: true) { done.resume() }
+        }
         let maxPins = ChatModsProxyEditor.limit(russian: true)
         try self.assertUI(maxPins.title?.contains("10") == true && maxPins.actions.count == 1, "Limit alert explains how to free a pin")
     }
@@ -705,7 +709,9 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         let nav = UINavigationController(rootViewController: picker)
         nav.overrideUserInterfaceStyle = .light
         nav.modalPresentationStyle = .pageSheet
-        await root.present(nav, animated: true)
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            root.present(nav, animated: true) { done.resume() }
+        }
         try await self.capture("33-languages")
         try self.assertUI(picker.tableView.numberOfSections == 3 && picker.tableView.numberOfRows(inSection: 1) == 3 && picker.tableView.numberOfRows(inSection: 2) == 13, "Three recent languages with no duplicates")
         let top = IndexPath(row: 0, section: 1)
