@@ -366,3 +366,57 @@ do {
     precondition(!Plan.settle(open: false, progress: 0.02, velocity: CGPoint(x: 520, y: 800)))
     print("Side menu editing, 441 reorder pairs, archive compatibility and gesture thresholds passed")
 }
+
+do {
+    typealias Mode = ChatModsPlayerMode
+    let suite = "ChatMods.player.check." + UUID().uuidString
+    let d = UserDefaults(suiteName: suite)!
+    defer { d.removePersistentDomain(forName: suite) }
+    precondition(Mode.allCases == [.cover, .lyrics, .queue])
+    precondition(Mode.read(defaults: d) == .cover && !d.bool(forKey: Mode.enabledKey))
+    precondition(Mode.lyricsAccess(hasSong: true, defaults: d) == .disabled)
+    for value in [-1, 3, 500] {
+        d.set(value, forKey: Mode.key)
+        precondition(Mode.read(defaults: d) == .cover)
+    }
+    for mode in Mode.allCases {
+        mode.save(defaults: d)
+        precondition(Mode.read(defaults: d) == mode)
+        precondition(!mode.title.isEmpty)
+    }
+    let network = "ChatMods.player.lyrics"
+    d.set(true, forKey: network)
+    precondition(Mode.lyricsAccess(hasSong: false, defaults: d) == .missingTrack)
+    precondition(Mode.lyricsAccess(hasSong: true, defaults: d) == .available(["LRCLIB", "LrcMux"]))
+    d.set(false, forKey: "ChatMods.player.LRCLIB")
+    precondition(Mode.lyricsAccess(hasSong: true, defaults: d) == .available(["LrcMux"]))
+    d.set(false, forKey: "ChatMods.player.LrcMux")
+    precondition(Mode.lyricsAccess(hasSong: true, defaults: d) == .noSource)
+    d.set(true, forKey: Mode.enabledKey)
+    let data = try ChatModsSettingsArchive(sections: [.appearance], defaults: d).data()
+    precondition(!String(decoding: data, as: UTF8.self).contains("player.lyrics"))
+    ChatModsSettingsArchive.clear([.appearance], defaults: d)
+    precondition(Mode.read(defaults: d) == .cover && !d.bool(forKey: Mode.enabledKey))
+    d.set(false, forKey: network)
+    let archive = ChatModsSettingsArchive(data: data)!
+    archive.restore([.appearance], defaults: d)
+    precondition(Mode.read(defaults: d) == .queue && d.bool(forKey: Mode.enabledKey))
+    precondition(Mode.lyricsAccess(hasSong: true, defaults: d) == .disabled)
+    var invalid = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+    for mode in [-1, 3, Int.max] {
+        invalid["numbers"] = ["player.mode": mode]
+        let bad = try JSONSerialization.data(withJSONObject: invalid)
+        precondition(ChatModsSettingsArchive(data: bad) == nil)
+    }
+    invalid["toggles"] = ["player.lyrics": true]
+    invalid["numbers"] = ["player.mode": 1]
+    let bad = try JSONSerialization.data(withJSONObject: invalid)
+    precondition(ChatModsSettingsArchive(data: bad) == nil)
+    precondition(Mode.canPresent(width: 280, height: 600, top: 54, controls: 280))
+    precondition(!Mode.canPresent(width: 279, height: 600, top: 54, controls: 280))
+    precondition(!Mode.canPresent(width: 280, height: 599, top: 54, controls: 280))
+    precondition(!Mode.canPresent(width: 812, height: 375, top: 0, controls: 223))
+    precondition(!Mode.canPresent(width: .nan, height: 930, top: 45, controls: 280))
+    precondition(!Mode.canPresent(width: 375, height: .infinity, top: 45, controls: 280))
+    print("Player modes, consent, providers, layout thresholds and archive validation passed")
+}

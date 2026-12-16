@@ -183,6 +183,7 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
             try self.assertUI(selected == [.archive] && nav.view.transform.isIdentity && !drawer.isVisible, "Dismissal restores original geometry")
         }
         try await self.checkWindowMotion(host)
+        try await self.checkPlayer(host)
     }
 
     // Visualize the production AOSP samples using a real editor as the
@@ -219,6 +220,104 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         foreground.view.removeFromSuperview()
         foreground.removeFromParent()
     }
+
+    // Only the production artwork/lyrics/queue selector is hosted here. No
+    // mock Telegram playlist or account, and no outbound lyrics requests.
+    private func checkPlayer(_ host: UIView) async throws {
+        typealias Mode = ChatModsPlayerMode
+        let d = UserDefaults.standard
+        let network = "ChatMods.player.lyrics"
+        let keys = [network, Mode.key, "ChatMods.player.LrcMux", "ChatMods.player.LRCLIB", "ChatMods.player.progress"]
+        let original = d.dictionaryRepresentation()
+        defer { for key in keys { d.set(original[key], forKey: key) } }
+        for key in keys { d.removeObject(forKey: key) }
+        guard let parent = self.window?.rootViewController else { throw Failure("No player container") }
+        let canvas = UIView(frame: host.bounds)
+        canvas.backgroundColor = .systemGroupedBackground
+        host.addSubview(canvas)
+        defer { canvas.removeFromSuperview() }
+        let deck = ChatModsPlayerDeck()
+        let normalFrame = CGRect(x: 16, y: host.safeAreaInsets.top + 26, width: host.bounds.width - 32, height: host.bounds.height - host.safeAreaInsets.top - 280)
+        var networkCalls = 0
+        var position = 4.5
+        deck.parentController = { [weak parent] in parent }
+        deck.makeLyrics = { networkCalls += 1; return nil }
+        deck.onModeChanged = { [weak deck] in
+            guard let deck else { return }
+            deck.frame = normalFrame
+            if deck.mode == .queue { deck.frame.size.height = 44 }
+            deck.layoutIfNeeded()
+        }
+        deck.frame = normalFrame
+        deck.updateTrack(version: 1, title: "Тест плеера", artist: "exteraGram")
+        canvas.addSubview(deck)
+        deck.layoutIfNeeded()
+        guard let selector = deck.subviews.compactMap({ $0 as? UISegmentedControl }).first else { throw Failure("Missing player tabs") }
+        func tab(_ mode: Mode) {
+            selector.selectedSegmentIndex = mode.rawValue
+            selector.sendActions(for: .valueChanged)
+        }
+        func find(_ view: UIView, _ id: String) -> UIView? {
+            if view.accessibilityIdentifier == id { return view }
+            for child in view.subviews { if let match = find(child, id) { return match } }
+            return nil
+        }
+        guard let load = find(deck, "exteraGram.player.load") as? UIButton else { throw Failure("Missing lyrics action") }
+        try self.assertUI(Mode.read() == .cover && selector.numberOfSegments == 3, "Artwork is the initial mode")
+        try await self.capture("18-cover")
+        tab(.lyrics)
+        try self.assertUI(Mode.read() == .lyrics && load.isHidden && networkCalls == 0, "Opening lyrics with network off is local only")
+        try await self.capture("19-offline")
+        guard let url = Bundle.main.url(forResource: "lyrics-check", withExtension: "m4a") else { throw Failure("Missing M4A fixture") }
+        let lines = await ChatModsEmbeddedLyrics.read(url)
+        try self.assertUI(lines.map { $0.time ?? -1 } == [0, 2, 4, 6, 8] && lines[2].text == "Слышен утренний трамвай", "Read five timestamps and Cyrillic text from local M4A")
+        let ignored = await ChatModsEmbeddedLyrics.read(URL(string: "https://example.invalid/test.m4a")!)
+        try self.assertUI(ignored.isEmpty, "Rejected remote URL without opening it")
+        try self.assertUI(ChatModsEmbeddedLyrics.audioExtension(name: "MUSIC.MP3", mimeType: "") == "mp3" && ChatModsEmbeddedLyrics.audioExtension(name: nil, mimeType: "audio/mp4") == "m4a" && ChatModsEmbeddedLyrics.audioExtension(name: "playlist.m3u8", mimeType: "text/plain") == nil, "Audio allowlist excludes playlists")
+        var localShows = 0
+        deck.setLocalLyrics(version: 1) {
+            localShows += 1
+            return ChatModsLyricsSheet(song: "Тест плеера", artist: "exteraGram", duration: 10, embedded: true, local: lines, position: { position }, seek: { position = $0 })
+        }
+        try await self.capture("20-lyrics")
+        guard let sheet = parent.children.compactMap({ $0 as? ChatModsLyricsSheet }).first else { throw Failure("No embedded lyric sheet") }
+        let table = sheet.tableView!
+        let current = table.cellForRow(at: IndexPath(row: 2, section: 0))
+        try self.assertUI(table.numberOfRows(inSection: 0) == 5 && current?.accessibilityTraits.contains(.selected) == true && networkCalls == 0, "Highlighted third line at 4.5 seconds without network")
+        sheet.tableView(table, didSelectRowAt: IndexPath(row: 3, section: 0))
+        try self.assertUI(position == 6, "Selecting line four seeks to 6s")
+        canvas.overrideUserInterfaceStyle = .dark
+        try await self.capture("21-seek")
+        try self.assertUI(table.cellForRow(at: IndexPath(row: 3, section: 0))?.accessibilityTraits.contains(.selected) == true, "Selection follows playback")
+        tab(.queue)
+        try self.assertUI(Mode.read() == .queue && ChatModsPlayerDeck().mode == .queue && deck.frame.height == 44 && !deck.frame.contains(CGPoint(x: deck.frame.midX, y: deck.frame.maxY + 1)), "Queue leaves space for Telegram and restores on reopen")
+        tab(.lyrics)
+        try self.assertUI(localShows == 1, "Reuse local text on tab change")
+        deck.isHidden = true
+        deck.clearLyrics()
+        try self.assertUI(sheet.parent == nil, "Detached embedded controller when vertical space runs out")
+        deck.isHidden = false
+        try self.assertUI(localShows == 2, "Restored local text when space returned")
+        d.set(true, forKey: network)
+        deck.updateTrack(version: 2, title: "Без встроенного текста", artist: "exteraGram")
+        deck.setLocalLyrics(version: 1) { localShows += 1; return nil }
+        try self.assertUI(localShows == 2 && networkCalls == 0 && !load.isHidden && self.drawerTable(deck) == nil, "Track change rejects stale lines and requests no data")
+        try await self.capture("22-confirm")
+        deck.frame = CGRect(x: normalFrame.minX, y: normalFrame.minY, width: 280, height: 234)
+        deck.layoutIfNeeded()
+        try await self.capture("23-small")
+        let buttonBounds = load.convert(load.bounds, to: deck)
+        try self.assertUI(buttonBounds.width <= 280 && buttonBounds.height > 0 && buttonBounds.minX >= 0 && buttonBounds.maxX <= 280, "Lyrics action fits narrow layout")
+        load.sendActions(for: .touchUpInside)
+        try self.assertUI(networkCalls == 1, "Only the explicit action reaches the network factory stub")
+        deck.updateTrack(version: 3, title: nil, artist: nil)
+        try self.assertUI(load.isHidden && networkCalls == 1, "No action for missing metadata")
+        d.set(false, forKey: network)
+        tab(.cover)
+        deck.removeFromSuperview()
+        try self.assertUI(!parent.children.contains(where: { $0 is ChatModsLyricsSheet }), "No retained child after removing player")
+    }
+
 
     private func drawerTable(_ view: UIView) -> UITableView? {
         if let table = view as? UITableView { return table }

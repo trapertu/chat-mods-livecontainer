@@ -5517,10 +5517,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..581413b5
+index 00000000..0a1b00fe
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2793 @@
+@@ -0,0 +1,2798 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -6237,6 +6237,11 @@ index 00000000..581413b5
 +        case .folderRoles: folderRoleSettings()
 +        case .backup: backupSettings()
 +        case .player:
++            var modeRows = [pref("Расширенный плеер", "player.extended", note: "Переключайте обложку, текст и очередь над кнопками воспроизведения.")]
++            if flag("player.extended") {
++                modeRows.append(picker("Режим плеера", "player.mode", ChatModsPlayerMode.allCases.map { $0.title }, 0))
++            }
++            section("Режим плеера", modeRows, "Плеер запомнит последний выбранный режим. На узких по высоте экранах и в редакторе музыки профиля останется обычная очередь Telegram.")
 +            section("Оформление", [
 +                pref("Цвета из обложки", "player.colors"),
 +                pref("Ритмический фон", "player.rhythm", note: "Меняет интенсивность фона по басам."),
@@ -6244,12 +6249,12 @@ index 00000000..581413b5
 +            ], "Анимации отключаются при экономии энергии и уменьшении движения.")
 +            section("Воспроизведение", [pref("Скорость для всех треков", "player.rate", note: "Удерживайте кнопку скорости в развёрнутом плеере для точной настройки.")])
 +            section("Тексты песен", [
-+                pref("Искать текст в сети", "player.lyrics", note: "Добавить кнопку текста слева под шкалой трека."),
++                pref("Искать текст в сети", "player.lyrics", note: "В расширенном плеере нажмите «Загрузить текст» для нужного трека. В обычном плеере появится кнопка слева под шкалой."),
 +                pref("LRCLIB", "player.LRCLIB", true),
 +                pref("LrcMux", "player.LrcMux", true),
 +                pref("Прокручивать за музыкой", "player.follow", true),
 +                picker("Подсветка строки", "player.progress", ["Целиком", "По горизонтали", "По вертикали"], 1)
-+            ], "При нажатии на кнопку текста выбранным сервисам передаются название, исполнитель и длительность. Сначала проверяется LRCLIB. Для перехода по треку нажмите на строку синхронизированного текста. После изменения настроек заново откройте плеер.")
++            ], "В расширенном плеере текст из загруженного аудиофайла открывается без сети. Нажмите на строку с отметкой времени, чтобы перейти к ней. При поиске в сети сервисы получают название, исполнителя и длительность. Первым проверяется LRCLIB, если он включён.")
 +        case .navigation:
 +            var drawerRows = [pref("Боковое меню", "navigation.drawer")]
 +            if flag("navigation.drawer") {
@@ -6932,7 +6937,7 @@ index 00000000..581413b5
 +            "Темы, акценты и обои"
 +        ]),
 +        (.icons, ["Наборы интерфейса", "Solar", "Remix", "Создать набор", "Редактировать набор", "Импортировать .icons", "Нижняя панель"]),
-+        (.player, ["Цвета из обложки", "Ритмический фон", "Частицы", "Скорость для всех треков", "Тексты песен", "Искать текст в сети", "LRCLIB", "LrcMux", "Прокручивать за музыкой"]),
++        (.player, ["Расширенный плеер", "Режим плеера", "Обложка", "Очередь", "Цвета из обложки", "Ритмический фон", "Частицы", "Скорость для всех треков", "Тексты песен", "Искать текст в сети", "LRCLIB", "LrcMux", "Прокручивать за музыкой"]),
 +        (.launcher, []),
 +        (.incoming, []),
 +        (.outgoing, []),
@@ -18573,6 +18578,584 @@ index 43adb0dd..d09f5b0a 100644
          self.downButtonImageNode.isUserInteractionEnabled = false
          
          self.upButtonNode = HighlightableButtonNode()
+diff --git a/submodules/TelegramUI/Sources/ChatModsEmbeddedLyrics.swift b/submodules/TelegramUI/Sources/ChatModsEmbeddedLyrics.swift
+new file mode 100644
+index 00000000..656fb117
+--- /dev/null
++++ b/submodules/TelegramUI/Sources/ChatModsEmbeddedLyrics.swift
+@@ -0,0 +1,37 @@
++import Foundation
++import AVFoundation
++import TelegramUIPreferences
++
++enum ChatModsEmbeddedLyrics {
++    static func audioExtension(name: String?, mimeType: String) -> String? {
++        let ext = ((name ?? "") as NSString).pathExtension.lowercased()
++        if ["mp3", "m4a", "aac", "flac", "aiff", "aif", "wav", "alac"].contains(ext) { return ext }
++        switch mimeType.lowercased() {
++        case "audio/mpeg", "audio/mp3": return "mp3"
++        case "audio/mp4", "audio/x-m4a", "audio/m4a": return "m4a"
++        case "audio/aac": return "aac"
++        case "audio/flac", "audio/x-flac": return "flac"
++        default: return nil
++        }
++    }
++
++    /// Inspect only a complete local audio file. Never open a playlist or a URL
++    /// provided by the track's metadata. A missing tag is a normal result.
++    static func read(_ url: URL) async -> [ChatModsLyrics.Line] {
++        guard url.isFileURL, !Task.isCancelled,
++              let file = try? FileHandle(forReadingFrom: url) else { return [] }
++        let header = (try? file.read(upToCount: 16)) ?? Data()
++        try? file.close()
++        guard header.count >= 8 else { return [] }
++        let bytes = [UInt8](header)
++        let knownHeader = ["ID3", "fLaC", "RIFF", "FORM"].contains { header.starts(with: $0.utf8) }
++            || header.dropFirst(4).starts(with: "ftyp".utf8)
++            || (bytes[0] == 0xff && bytes[1] & 0xe0 == 0xe0)
++        guard knownHeader else { return [] }
++        let asset = AVURLAsset(url: url, options: [
++            AVURLAssetReferenceRestrictionsKey: NSNumber(value: AVAssetReferenceRestrictions.forbidAll.rawValue)
++        ])
++        guard let text = try? await asset.load(.lyrics), !Task.isCancelled else { return [] }
++        return ChatModsLyrics.parseLRC(text)
++    }
++}
+diff --git a/submodules/TelegramUI/Sources/ChatModsLyricsSheet.swift b/submodules/TelegramUI/Sources/ChatModsLyricsSheet.swift
+new file mode 100644
+index 00000000..935bb1cb
+--- /dev/null
++++ b/submodules/TelegramUI/Sources/ChatModsLyricsSheet.swift
+@@ -0,0 +1,274 @@
++import Foundation
++import UIKit
++import TelegramUIPreferences
++
++// Opened only from the player, with a separate opt-in for each network source.
++// The request contains track metadata only. Keep the result in memory for this sheet.
++private final class ChatModsLyricCell: UITableViewCell {
++    private let overlay = UILabel()
++    private let clip = CALayer()
++    private var fraction: CGFloat = 0
++    private var vertical = false
++
++    func updateFill(_ value: Double?, vertical: Bool) {
++        guard let value else {
++            self.overlay.isHidden = true
++            return
++        }
++        if self.overlay.superview == nil {
++            self.overlay.isUserInteractionEnabled = false
++            self.overlay.isAccessibilityElement = false
++            self.overlay.numberOfLines = 0
++            self.overlay.layer.mask = self.clip
++            self.clip.backgroundColor = UIColor.black.cgColor
++            self.contentView.addSubview(self.overlay)
++        }
++        self.overlay.isHidden = false
++        self.fraction = CGFloat(value)
++        self.vertical = vertical
++        self.setNeedsLayout()
++    }
++
++    override func layoutSubviews() {
++        super.layoutSubviews()
++        guard !self.overlay.isHidden, self.overlay.superview != nil, let label = self.textLabel else { return }
++        self.overlay.frame = label.convert(label.bounds, to: self.contentView)
++        self.overlay.text = label.text
++        self.overlay.font = label.font
++        self.overlay.textAlignment = label.textAlignment
++        self.overlay.lineBreakMode = label.lineBreakMode
++        self.overlay.textColor = self.tintColor
++        let bounds = self.overlay.bounds
++        var rect = self.overlay.textRect(forBounds: bounds, limitedToNumberOfLines: 0)
++        if self.vertical {
++            rect.size.height *= self.fraction
++        } else {
++            let width = rect.width * self.fraction
++            if label.effectiveUserInterfaceLayoutDirection == .rightToLeft { rect.origin.x += rect.width - width }
++            rect.size.width = width
++        }
++        CATransaction.begin()
++        CATransaction.setDisableActions(true)
++        self.clip.frame = rect
++        CATransaction.commit()
++    }
++}
++
++final class ChatModsLyricsSheet: UITableViewController {
++    private let embedded: Bool
++    private let embeddedLines: [ChatModsLyrics.Line]
++    private let progressMode = UIAccessibility.isReduceMotionEnabled ? 0 : (UserDefaults.standard.object(forKey: "ChatMods.player.progress") as? Int ?? 1)
++    private func fill(_ cell: ChatModsLyricCell, index: Int, position: Double?) {
++        guard self.progressMode > 0, index == self.active, let position else {
++            cell.updateFill(nil, vertical: false)
++            return
++        }
++        let value = ChatModsLyrics.progress(at: position, index: index, in: self.lines, duration: self.duration)
++        cell.updateFill(value, vertical: self.progressMode == 2)
++    }
++
++    private let song: String
++    private let artist: String
++    private let duration: Double
++    private let position: () -> Double?
++    private let seek: (Double) -> Void
++    private let providers: [ChatModsLyrics.Provider]
++    private var request: URLSessionDataTask?
++    private var closed = false
++    private var embeddedVisible = false
++    private var clock: Foundation.Timer?
++    private var lines: [ChatModsLyrics.Line] = []
++    private var active: Int?
++    private var manualScrollUntil: Double = 0
++    private let follow = UserDefaults.standard.object(forKey: "ChatMods.player.follow") as? Bool != false
++    private let session: URLSession = {
++        let config = URLSessionConfiguration.ephemeral
++        config.timeoutIntervalForRequest = 9
++        config.timeoutIntervalForResource = 15
++        config.httpShouldSetCookies = false
++        config.urlCache = nil
++        return URLSession(configuration: config)
++    }()
++
++    init(song: String, artist: String, duration: Double, embedded: Bool = false, local: [ChatModsLyrics.Line] = [], position: @escaping () -> Double?, seek: @escaping (Double) -> Void) {
++        self.embedded = embedded
++        self.embeddedLines = local
++        self.song = song
++        self.artist = artist
++        self.duration = duration
++        self.position = position
++        self.seek = seek
++        self.providers = ChatModsLyrics.Provider.allCases.filter { UserDefaults.standard.object(forKey: "ChatMods.player." + $0.rawValue) as? Bool != false }
++        super.init(style: .plain)
++    }
++
++    required init?(coder: NSCoder) { fatalError() }
++
++    deinit {
++        self.clock?.invalidate()
++        self.session.invalidateAndCancel()
++    }
++
++    override func viewDidLoad() {
++        super.viewDidLoad()
++        self.title = self.song
++        self.navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(self.closeSheet))
++        self.tableView.separatorStyle = .none
++        self.tableView.rowHeight = UITableView.automaticDimension
++        self.tableView.estimatedRowHeight = 68
++        self.tableView.contentInset = UIEdgeInsets(top: 18, left: 0, bottom: 80, right: 0)
++        if self.embedded {
++            self.tableView.contentInsetAdjustmentBehavior = .never
++            self.tableView.contentInset = UIEdgeInsets(top: 14, left: 0, bottom: 24, right: 0)
++            self.tableView.backgroundColor = .clear
++        }
++        if self.embeddedLines.isEmpty {
++            self.fetch(0)
++        } else {
++            self.lines = self.embeddedLines
++            self.navigationItem.prompt = "Из аудиофайла"
++            self.tableView.reloadData()
++        }
++    }
++
++    override func viewDidAppear(_ animated: Bool) {
++        super.viewDidAppear(animated)
++        self.startClock()
++    }
++
++    func setEmbeddedVisible(_ visible: Bool) {
++        guard self.embedded else { return }
++        self.embeddedVisible = visible
++        if visible {
++            self.startClock()
++        } else {
++            self.clock?.invalidate()
++            self.clock = nil
++        }
++    }
++
++    override func willMove(toParent parent: UIViewController?) {
++        if self.embedded && parent == nil { self.stop() }
++        super.willMove(toParent: parent)
++    }
++
++    private func stop() {
++        self.closed = true
++        self.clock?.invalidate()
++        self.clock = nil
++        self.request?.cancel()
++        self.request = nil
++        self.session.invalidateAndCancel()
++    }
++
++    private func startClock() {
++        guard !self.closed, self.clock == nil, !self.embedded || self.embeddedVisible else { return }
++        self.clock = Foundation.Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in self?.refresh() }
++    }
++
++    override func viewDidDisappear(_ animated: Bool) {
++        super.viewDidDisappear(animated)
++        self.clock?.invalidate()
++        self.clock = nil
++        if self.navigationController?.isBeingDismissed == true || self.isBeingDismissed { self.stop() }
++    }
++
++    @objc private func closeSheet() {
++        self.stop()
++        if !self.embedded { self.dismiss(animated: true) }
++    }
++
++    private func status(_ text: String) {
++        let label = UILabel()
++        label.numberOfLines = 0
++        label.text = text
++        label.textColor = .secondaryLabel
++        label.textAlignment = .center
++        self.tableView.backgroundView = label
++    }
++
++    private func fetch(_ index: Int) {
++        guard !self.closed, self.embeddedLines.isEmpty else { return }
++        guard UserDefaults.standard.bool(forKey: "ChatMods.player.lyrics"), index < self.providers.count else {
++            self.status(self.providers.isEmpty ? "Выберите источник в настройках плеера." : "Не удалось загрузить текст песни.")
++            return
++        }
++        let provider = self.providers[index]
++        if UserDefaults.standard.object(forKey: "ChatMods.player." + provider.rawValue) as? Bool == false {
++            self.fetch(index + 1)
++            return
++        }
++        guard let url = provider.url(title: self.song, artist: self.artist, duration: self.duration) else {
++            self.status("Не удалось определить трек.")
++            return
++        }
++        self.status("Загрузка из " + provider.rawValue + "…")
++        var request = URLRequest(url: url)
++        request.setValue("exteraGram-iOS/1.0 (https://github.com/trapertu/chat-mods-livecontainer)", forHTTPHeaderField: "User-Agent")
++        let seconds = self.duration
++        self.request = self.session.dataTask(with: request) { [weak self] data, response, error in
++            var lines: [ChatModsLyrics.Line] = []
++            if error == nil, let data, let http = response as? HTTPURLResponse, http.statusCode == 200 {
++                lines = provider.parse(data, duration: seconds)
++            }
++            let result = lines
++            DispatchQueue.main.async { [weak self] in
++                guard let self, !self.closed, self.position() != nil else { return }
++                if result.isEmpty { self.fetch(index + 1); return }
++                self.tableView.backgroundView = nil
++                self.lines = result
++                self.navigationItem.prompt = provider.rawValue
++                self.tableView.reloadData()
++                self.refresh()
++            }
++        }
++        self.request?.resume()
++    }
++
++    private func refresh() {
++        if self.embedded && (self.viewIfLoaded?.isHidden == true || self.viewIfLoaded?.window == nil) { return }
++        guard let position = self.position() else { self.closeSheet(); return }
++        let index = ChatModsLyrics.activeIndex(at: position, in: self.lines)
++        guard self.active != index else {
++            if self.progressMode > 0, let index, let cell = self.tableView.cellForRow(at: IndexPath(row: index, section: 0)) as? ChatModsLyricCell {
++                self.fill(cell, index: index, position: position)
++            }
++            return
++        }
++        let previous = self.active
++        self.active = index
++        let paths = [previous, index].compactMap { $0 }.map { IndexPath(row: $0, section: 0) }
++        self.tableView.reloadRows(at: paths, with: .none)
++        if let index, self.follow, !self.tableView.isDragging, !self.tableView.isDecelerating, CACurrentMediaTime() > self.manualScrollUntil {
++            self.tableView.scrollToRow(at: IndexPath(row: index, section: 0), at: .middle, animated: !UIAccessibility.isReduceMotionEnabled)
++        }
++    }
++
++    override func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
++        self.manualScrollUntil = CACurrentMediaTime() + 6
++    }
++
++    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { self.lines.count }
++
++    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
++        let cell = (tableView.dequeueReusableCell(withIdentifier: "line") as? ChatModsLyricCell) ?? ChatModsLyricCell(style: .default, reuseIdentifier: "line")
++        let line = self.lines[indexPath.row]
++        if self.embedded { cell.backgroundColor = .clear }
++        cell.textLabel?.numberOfLines = 0
++        cell.textLabel?.font = UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 22, weight: .semibold))
++        cell.textLabel?.text = line.text
++        cell.textLabel?.textColor = self.active == indexPath.row ? (self.progressMode == 0 ? self.view.tintColor : UIColor.label) : (line.time == nil ? .label : .secondaryLabel)
++        self.fill(cell, index: indexPath.row, position: self.active == indexPath.row ? self.position() : nil)
++        cell.selectionStyle = line.time == nil ? .none : .default
++        cell.accessibilityTraits = line.time == nil ? .staticText : .button
++        if self.active == indexPath.row { cell.accessibilityTraits.insert(.selected) }
++        return cell
++    }
++
++    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
++        tableView.deselectRow(at: indexPath, animated: true)
++        guard let time = self.lines[indexPath.row].time, self.position() != nil else { return }
++        self.manualScrollUntil = 0
++        self.seek(time)
++    }
++}
+diff --git a/submodules/TelegramUI/Sources/ChatModsPlayerDeck.swift b/submodules/TelegramUI/Sources/ChatModsPlayerDeck.swift
+new file mode 100644
+index 00000000..0876e1d7
+--- /dev/null
++++ b/submodules/TelegramUI/Sources/ChatModsPlayerDeck.swift
+@@ -0,0 +1,249 @@
++import UIKit
++import TelegramUIPreferences
++
++/// The queue is Telegram's own history. Cover and lyrics replace only that
++/// area, leaving the transport, scrubber and speed controls in place.
++final class ChatModsPlayerDeck: UIView {
++    typealias Mode = ChatModsPlayerMode
++    private(set) var mode: Mode = .read()
++    private let selector = UISegmentedControl(items: Mode.allCases.map { $0.title })
++    private let body = UIView()
++    private let cover = UIView()
++    private let symbol = UIImageView(image: UIImage(systemName: "music.note"))
++    private let backdrop = CAGradientLayer()
++    private let message = UILabel()
++    private let load = UIButton(type: .system)
++    private let prompt = UIStackView()
++    private let promptScroll = UIScrollView()
++    private var lyrics: UIViewController?
++    private var trackVersion = -1
++    private var hasSong = false
++    private var hasImage = false
++    private weak var artwork: UIView?
++    var onModeChanged: (() -> Void)?
++    var makeLyrics: (() -> UIViewController?)?
++    private var localLyrics: (() -> UIViewController?)?
++
++    func setLocalLyrics(version: Int, make: @escaping () -> UIViewController?) {
++        guard self.trackVersion == version else { return }
++        self.localLyrics = make
++        if self.mode == .lyrics && self.lyrics == nil { self.showLocalLyrics() }
++    }
++
++    private func showLocalLyrics() {
++        guard !self.isHidden, self.window != nil, self.mode == .lyrics, self.lyrics == nil,
++              let parent = self.parentController?(), let view = self.localLyrics?() else { return }
++        self.showLyrics(view, parent: parent)
++    }
++    var parentController: (() -> UIViewController?)?
++    var onEnlarge: (() -> Void)?
++    var onArtworkSize: ((CGSize) -> Void)?
++    private var lastArtworkSize = CGSize.zero
++
++    init() {
++        super.init(frame: .zero)
++        self.selector.selectedSegmentIndex = self.mode.rawValue
++        self.selector.accessibilityIdentifier = "exteraGram.player.mode"
++        self.selector.addAction(UIAction { [weak self] _ in
++            guard let self, let mode = Mode(rawValue: self.selector.selectedSegmentIndex) else { return }
++            self.select(mode)
++        }, for: .valueChanged)
++        self.addSubview(self.selector)
++        self.body.layer.cornerCurve = .continuous
++        self.body.layer.cornerRadius = 20
++        self.body.clipsToBounds = true
++        self.addSubview(self.body)
++        self.cover.layer.cornerCurve = .continuous
++        self.cover.layer.cornerRadius = 18
++        self.cover.clipsToBounds = true
++        self.cover.layer.addSublayer(self.backdrop)
++        self.backdrop.startPoint = CGPoint(x: 0, y: 0)
++        self.backdrop.endPoint = CGPoint(x: 1, y: 1)
++        self.cover.isAccessibilityElement = true
++        self.cover.accessibilityTraits = .image
++        self.cover.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.enlarge)))
++        self.symbol.contentMode = .scaleAspectFit
++        self.symbol.tintColor = .white
++        self.symbol.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 96, weight: .medium)
++        self.cover.addSubview(self.symbol)
++        self.body.addSubview(self.cover)
++
++        self.message.font = .preferredFont(forTextStyle: .callout)
++        self.message.adjustsFontForContentSizeCategory = true
++        self.message.numberOfLines = 0
++        self.message.textAlignment = .center
++        self.message.textColor = .secondaryLabel
++        self.load.configuration = .tinted()
++        self.load.configuration?.cornerStyle = .capsule
++        self.load.configuration?.title = "Загрузить текст"
++        self.load.configuration?.image = UIImage(systemName: "text.quote")
++        self.load.configuration?.imagePadding = 7
++        self.load.accessibilityIdentifier = "exteraGram.player.load"
++        self.load.addAction(UIAction { [weak self] _ in self?.loadLyrics() }, for: .touchUpInside)
++        self.prompt.axis = .vertical
++        self.prompt.alignment = .center
++        self.prompt.spacing = 14
++        self.prompt.addArrangedSubview(self.message)
++        self.prompt.addArrangedSubview(self.load)
++        self.promptScroll.contentInsetAdjustmentBehavior = .never
++        self.promptScroll.addSubview(self.prompt)
++        self.body.addSubview(self.promptScroll)
++        self.updateTheme(background: .secondarySystemGroupedBackground, accent: .systemBlue)
++        self.updateMode()
++    }
++
++    required init?(coder: NSCoder) { fatalError() }
++
++    func updateTheme(background: UIColor, accent: UIColor) {
++        self.body.backgroundColor = background
++        self.tintColor = accent
++        CATransaction.begin()
++        CATransaction.setDisableActions(true)
++        self.backdrop.colors = [accent.withAlphaComponent(0.7).cgColor, accent.cgColor, UIColor.systemIndigo.cgColor]
++        CATransaction.commit()
++    }
++
++    func attachArtwork(_ view: UIView) {
++        if self.artwork !== view {
++            self.artwork?.removeFromSuperview()
++            self.artwork = view
++            view.isUserInteractionEnabled = false
++            self.cover.addSubview(view)
++            view.frame = self.cover.bounds
++            if self.cover.bounds.width > 0 { self.onArtworkSize?(self.cover.bounds.size) }
++        }
++        self.updateImageVisibility()
++    }
++
++    func updateTrack(version: Int, title: String?, artist: String?) {
++        guard version != self.trackVersion else { return }
++        self.trackVersion = version
++        self.localLyrics = nil
++        self.promptScroll.setContentOffset(.zero, animated: false)
++        self.clearLyrics()
++        self.hasSong = title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
++        let label = [title, artist].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
++        self.cover.accessibilityLabel = label.isEmpty ? "Обложка" : "Обложка, " + label
++        self.setArtworkAvailable(false)
++        self.updateMode()
++    }
++
++    func setArtworkAvailable(_ available: Bool) {
++        self.hasImage = available
++        self.updateImageVisibility()
++    }
++
++    private func updateImageVisibility() {
++        self.artwork?.isHidden = !self.hasImage
++        self.symbol.isHidden = self.hasImage
++        self.cover.accessibilityTraits = self.hasImage ? [.image, .button] : .image
++    }
++
++    @objc private func enlarge() {
++        if self.hasImage { self.onEnlarge?() }
++    }
++
++    func select(_ newMode: Mode) {
++        guard self.mode != newMode else { return }
++        self.mode = newMode
++        newMode.save()
++        self.selector.selectedSegmentIndex = newMode.rawValue
++        self.updateMode()
++        self.onModeChanged?()
++        if newMode == .lyrics { self.showLocalLyrics() }
++        UIAccessibility.post(notification: .layoutChanged, argument: self.selector)
++    }
++
++    private func updateMode() {
++        self.body.isHidden = self.mode == .queue
++        self.cover.isHidden = self.mode != .cover
++        self.lyrics?.viewIfLoaded?.isHidden = self.mode != .lyrics
++        (self.lyrics as? ChatModsLyricsSheet)?.setEmbeddedVisible(self.mode == .lyrics)
++        self.promptScroll.isHidden = self.mode != .lyrics || self.lyrics != nil
++        self.load.isHidden = true
++        let permission = Mode.lyricsAccess(hasSong: self.hasSong)
++        switch permission {
++        case .disabled: self.message.text = "Включите «Искать текст в сети» в настройках музыкального плеера."
++        case .noSource: self.message.text = "Выберите источник текста в настройках музыкального плеера."
++        case .missingTrack: self.message.text = "У трека нет названия для поиска."
++        case let .available(names):
++            self.message.text = "Название трека, исполнитель и длительность будут переданы для поиска в " + names.joined(separator: ", ") + "."
++            self.load.isHidden = false
++        }
++        self.setNeedsLayout()
++    }
++
++    /// Reading the saved mode, presenting this view and switching tracks never
++    /// start a network request. Only an explicit tap for this track can do it.
++    private func loadLyrics() {
++        guard self.mode == .lyrics, !self.isHidden, self.window != nil, self.lyrics == nil,
++              case .available = Mode.lyricsAccess(hasSong: self.hasSong),
++              let parent = self.parentController?(), let lyrics = self.makeLyrics?() else {
++            self.updateMode()
++            return
++        }
++        self.showLyrics(lyrics, parent: parent)
++    }
++
++    private func showLyrics(_ lyrics: UIViewController, parent: UIViewController) {
++        self.lyrics = lyrics
++        parent.addChild(lyrics)
++        lyrics.view.frame = self.body.bounds
++        self.body.addSubview(lyrics.view)
++        lyrics.didMove(toParent: parent)
++        self.updateMode()
++    }
++
++    func clearLyrics() {
++        if let lyrics = self.lyrics {
++            self.lyrics = nil
++            lyrics.willMove(toParent: nil)
++            lyrics.viewIfLoaded?.removeFromSuperview()
++            lyrics.removeFromParent()
++        }
++        self.promptScroll.isHidden = self.mode != .lyrics
++    }
++
++    override var isHidden: Bool {
++        didSet {
++            if oldValue && !self.isHidden && self.mode == .lyrics { self.showLocalLyrics() }
++        }
++    }
++
++    override func didMoveToWindow() {
++        super.didMoveToWindow()
++        if self.window == nil {
++            self.clearLyrics()
++        } else if self.mode == .lyrics {
++            self.showLocalLyrics()
++        }
++    }
++
++    override func layoutSubviews() {
++        super.layoutSubviews()
++        let width = self.bounds.width
++        self.selector.frame = CGRect(x: 0, y: 0, width: width, height: 36)
++        self.body.frame = CGRect(x: 0, y: 48, width: width, height: max(0, self.bounds.height - 48))
++        let area = self.body.bounds
++        let side = max(0, min(area.width, area.height) - 24)
++        self.cover.frame = CGRect(x: floor((area.width - side) / 2), y: floor((area.height - side) / 2), width: side, height: side)
++        CATransaction.begin()
++        CATransaction.setDisableActions(true)
++        self.backdrop.frame = self.cover.bounds
++        CATransaction.commit()
++        self.symbol.frame = self.cover.bounds.insetBy(dx: side * 0.3, dy: side * 0.3)
++        self.artwork?.frame = self.cover.bounds
++        if self.lastArtworkSize != self.cover.bounds.size && side > 0 {
++            self.lastArtworkSize = self.cover.bounds.size
++            self.onArtworkSize?(self.lastArtworkSize)
++        }
++        self.lyrics?.viewIfLoaded?.frame = area
++        guard !self.promptScroll.isHidden, area.height > 0 else { return }
++        self.promptScroll.frame = area
++        let maxWidth = max(1, area.width - 32)
++        self.message.preferredMaxLayoutWidth = maxWidth
++        let promptSize = self.prompt.systemLayoutSizeFitting(CGSize(width: maxWidth, height: 0), withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
++        self.prompt.frame = CGRect(x: 16, y: max(12, floor((area.height - promptSize.height) / 2)), width: maxWidth, height: ceil(promptSize.height))
++        self.promptScroll.contentSize = CGSize(width: area.width, height: max(area.height, self.prompt.frame.maxY + 12))
++    }
++}
 diff --git a/submodules/TelegramUI/Sources/ChatSearchState.swift b/submodules/TelegramUI/Sources/ChatSearchState.swift
 index 5b402de8..7b7f1162 100644
 --- a/submodules/TelegramUI/Sources/ChatSearchState.swift
@@ -18645,10 +19228,24 @@ index 32521386..5d888e50 100644
                              } else {
                                  subject = .document(file: fileReference, canShare: canShare)
 diff --git a/submodules/TelegramUI/Sources/OverlayAudioPlayerControllerNode.swift b/submodules/TelegramUI/Sources/OverlayAudioPlayerControllerNode.swift
-index 14821932..da913f2e 100644
+index 14821932..e7c327f3 100644
 --- a/submodules/TelegramUI/Sources/OverlayAudioPlayerControllerNode.swift
 +++ b/submodules/TelegramUI/Sources/OverlayAudioPlayerControllerNode.swift
-@@ -303,7 +303,7 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
+@@ -43,6 +43,13 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
+     private let containerContainingNode: ASDisplayNode
+     private let contentNode: ASDisplayNode
+     private let controlsNode: OverlayAudioPlayerControlsNode
++    private var modsDeck: ChatModsPlayerDeck?
++    private var modsDeckVisible = false
++
++    private var modsReplacesQueue: Bool {
++        guard self.modsDeckVisible, let deck = self.modsDeck else { return false }
++        return deck.mode != .queue
++    }
+     private let historyBackgroundNode: ASDisplayNode
+     private let historyBackgroundContentNode: ASDisplayNode
+     private let historyFrameNode: SparseNode
+@@ -303,7 +310,7 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
          
          self.contentNode = ASDisplayNode()
          
@@ -18657,11 +19254,158 @@ index 14821932..da913f2e 100644
          self.controlsNode.getParentController = getParentController
          
          self.historyBackgroundNode = ASDisplayNode()
+@@ -629,6 +636,26 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
+     override func didLoad() {
+         super.didLoad()
+         
++        if case .music = self.type, UserDefaults.standard.bool(forKey: ChatModsPlayerMode.enabledKey) {
++            // The profile music editor has its own reorder/header controls.
++            var savedPlaylist = false
++            if let location = self.playlistLocation as? PeerMessagesPlaylistLocation, case .savedMusic = location { savedPlaylist = true }
++            if !savedPlaylist {
++                let deck = ChatModsPlayerDeck()
++                deck.isHidden = true
++                deck.overrideUserInterfaceStyle = self.presentationData.theme.overallDarkAppearance ? .dark : .light
++                deck.updateTheme(background: self.presentationData.theme.list.itemModalBlocksBackgroundColor, accent: self.presentationData.theme.list.itemAccentColor)
++                deck.parentController = { [weak self] in self?.getParentController() }
++                deck.onModeChanged = { [weak self] in
++                    guard let self, let layout = self.validLayout else { return }
++                    self.containerLayoutUpdated(layout, transition: .immediate)
++                }
++                self.modsDeck = deck
++                self.historyFrameNode.view.addSubview(deck)
++                self.controlsNode.bindModsDeck(deck)
++            }
++        }
++
+         self.dimNode.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.dimTapGesture(_:))))
+         
+         let panRecognizer = DirectionalPanGestureRecognizer(target: self, action: #selector(self.panGesture(_:)))
+@@ -639,6 +666,9 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
+             guard let self else {
+                 return false
+             }
++            if self.modsDeckVisible, let deck = self.modsDeck, deck.bounds.contains(self.view.convert(point, to: deck)) {
++                return false
++            }
+             if self.historyFrameTopOverlayNode.bounds.contains(self.view.convert(point, to: self.historyFrameTopOverlayNode.view)) {
+                 return true
+             }
+@@ -754,6 +784,8 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
+         self.collapseAccessibilityNode.accessibilityLabel = self.presentationData.strings.VoiceOver_Common_Collapse
+         
+         self.controlsNode.updatePresentationData(self.presentationData)
++        self.modsDeck?.overrideUserInterfaceStyle = self.presentationData.theme.overallDarkAppearance ? .dark : .light
++        self.modsDeck?.updateTheme(background: self.presentationData.theme.list.itemModalBlocksBackgroundColor, accent: self.presentationData.theme.list.itemAccentColor)
+     }
+     
+     private func dismissAllTooltips() {
+@@ -919,7 +951,7 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
+         }
+         
+         let expandDistance = self.effectiveHeaderHeight
+-        let topOffsetFraction = max(0.0, min(1.0, self.historyContentOffset / expandDistance))
++        let topOffsetFraction: CGFloat = self.modsReplacesQueue ? 0 : max(0.0, min(1.0, self.historyContentOffset / expandDistance))
+         
+         let minScale: CGFloat = (layout.size.width - 6.0 * 2.0) / layout.size.width
+         let minScaledTranslation: CGFloat = (layout.size.height - layout.size.height * minScale) * 0.5 - 6.0
+@@ -950,7 +982,7 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
+     }
+     
+     private var effectiveHeaderHeight: CGFloat {
+-        var headerHeight: CGFloat = 38.0
++        var headerHeight: CGFloat = self.modsDeckVisible ? 78.0 : 38.0
+         if let playlistLocation = self.playlistLocation as? PeerMessagesPlaylistLocation, case .savedMusic = playlistLocation {
+             headerHeight = 78.0
+         }
+@@ -984,6 +1016,11 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
+         insets.right = listSideMargins.right
+         insets.bottom = 0.0
+                         
++        if let deck = self.modsDeck {
++            self.modsDeckVisible = ChatModsPlayerMode.canPresent(width: layout.size.width - listSideMargins.left - listSideMargins.right, height: layout.size.height, top: layoutTopInset, controls: controlsHeight)
++            deck.isHidden = !self.modsDeckVisible
++            if !self.modsDeckVisible { deck.clearLyrics() }
++        }
+         let headerHeight = self.effectiveHeaderHeight
+ 
+         let listTopInset = layoutTopInset + headerHeight
+@@ -1100,7 +1137,10 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
+         transition.updateFrame(node: self.collapseAccessibilityNode, frame: CGRect(origin: CGPoint(x: 0.0, y: -7.0), size: CGSize(width: layout.size.width, height: 30.0)))
+         
+         self.updateHistoryContentOffset(self.historyNode.visibleContentOffset(), transition: transition)
+-        
++        if self.modsDeck != nil {
++            self.updateFloatingHeaderOffset(offset: self.floatingHeaderOffset ?? 0, transition: transition)
++        }
++
+         self.albumArtBackground.frame = CGRect(origin: .zero, size: layout.size)
+         
+         if let _ = self.currentAlbumArt {
+@@ -1274,9 +1314,9 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
+ 
+         let layoutTopInset: CGFloat = max(layout.statusBarHeight ?? 0.0, layout.safeInsets.top)
+ 
+-        let rawControlsOffset = offset + layoutTopInset
++        let rawControlsOffset = (self.modsReplacesQueue ? 0 : offset) + layoutTopInset
+         var backgroundOffset = max(layoutTopInset, rawControlsOffset)
+-        if !self.historyNode.hasAnyMessages {
++        if !self.historyNode.hasAnyMessages && !self.modsDeckVisible {
+             backgroundOffset += 25.0
+         }
+         
+@@ -1297,6 +1337,18 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
+         }
+         self.historyFrameTopMaskNode.isHidden = self.controlsNode.hasPlainBackground
+         
++        if let deck = self.modsDeck {
++            self.historyNode.isHidden = self.modsReplacesQueue
++            self.replacementHistoryNode?.isHidden = self.modsReplacesQueue
++            if self.modsDeckVisible {
++                let available = max(0, self.controlsNode.frame.minY - backgroundOffset - 26)
++                let height: CGFloat = self.modsReplacesQueue ? max(0, available - 6) : 44
++                let frame = CGRect(x: listSideMargins.left, y: 26, width: max(0, layout.size.width - listSideMargins.left - listSideMargins.right), height: height)
++                transition.updateFrame(view: deck, frame: frame)
++                self.historyFrameNode.view.bringSubviewToFront(deck)
++            }
++        }
++
+         let previousBackgroundFrame = self.historyBackgroundNode.frame
+         if !backgroundFrame.equalTo(previousBackgroundFrame) {
+             self.historyBackgroundNode.frame = backgroundFrame
+@@ -1394,6 +1446,7 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
+             previousHistoryNode.disconnect()
+             self.contentNode.insertSubnode(replacementHistoryNode, belowSubnode: self.historyNode)
+             self.historyNode = replacementHistoryNode
++            if self.modsDeck != nil { self.historyNode.isHidden = self.modsReplacesQueue }
+             self.setupReordering()
+             self.updateHistoryContentOffset(replacementHistoryNode.visibleContentOffset(), transition: .immediate)
+             
 diff --git a/submodules/TelegramUI/Sources/OverlayAudioPlayerControlsNode.swift b/submodules/TelegramUI/Sources/OverlayAudioPlayerControlsNode.swift
-index 65615fd4..31b48948 100644
+index 65615fd4..1fee9ae9 100644
 --- a/submodules/TelegramUI/Sources/OverlayAudioPlayerControlsNode.swift
 +++ b/submodules/TelegramUI/Sources/OverlayAudioPlayerControlsNode.swift
-@@ -145,6 +145,128 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+@@ -24,6 +24,19 @@ import ButtonComponent
+ import Markdown
+ import TextFormat
+ 
++// Inspect the completed audio resource off the UI thread. Plain iPhone
++// resources already have the requested extension. A protected storage
++// backend can instead vend a short-lived URL for AVFoundation.
++private func readModsEmbeddedLyrics(_ data: EngineMediaResource.ResourceData, ext: String) async -> [ChatModsLyrics.Line] {
++    guard !Task.isCancelled, data.isComplete, let reader = data.reader() else { return [] }
++    if !reader.isEncrypted {
++        return await ChatModsEmbeddedLyrics.read(URL(fileURLWithPath: data.storagePath))
++    }
++    guard !Task.isCancelled, let lease = data.lease(fileName: "audio." + ext) else { return [] }
++    defer { lease.release() }
++    return await ChatModsEmbeddedLyrics.read(lease.url)
++}
++
+ private func normalizeValue(_ value: CGFloat) -> CGFloat {
+     return round(value * 10.0) / 10.0
+ }
+@@ -145,6 +158,204 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
      private let chatLocation: ChatLocation
      private let source: ChatHistoryListSource
      
@@ -18674,9 +19418,75 @@ index 65615fd4..31b48948 100644
 +    private var modsCover = UIColor.systemBlue
 +    private var modsSong: (title: String, artist: String)?
 +    private var modsTrackVersion = 0
++    private weak var modsDeck: ChatModsPlayerDeck?
++    private var modsArtwork: TransformImageNode?
++    private let modsLocalData = MetaDisposable()
++    private var modsLocalTask: Task<Void, Never>?
++    private var modsLocalLines: [ChatModsLyrics.Line] = []
++
++    private func updateModsEmbeddedLyrics() {
++        self.modsLocalTask?.cancel()
++        self.modsLocalData.set(nil)
++        guard self.modsDeck != nil, let file = self.currentFileReference,
++              let ext = ChatModsEmbeddedLyrics.audioExtension(name: file.media.fileName, mimeType: file.media.mimeType) else { return }
++        let version = self.modsTrackVersion
++        self.modsLocalData.set((self.engine.resources.data(resource: EngineMediaResource(file.media.resource), pathExtension: ext)
++        |> filter { $0.isComplete }
++        |> take(1)
++        |> deliverOnMainQueue).startStrict(next: { [weak self] data in
++            guard let self, self.modsTrackVersion == version, data.availableSize > 0 else { return }
++            self.modsLocalTask = Task { @MainActor [weak self] in
++                let lines = await readModsEmbeddedLyrics(data, ext: ext)
++                guard let self, !Task.isCancelled, self.modsTrackVersion == version, !lines.isEmpty else { return }
++                self.modsLocalLines = lines
++                self.modsDeck?.setLocalLyrics(version: version, make: { [weak self] in
++                    guard let self, self.modsTrackVersion == version, !self.modsLocalLines.isEmpty else { return nil }
++                    return self.makeModsLyrics(embedded: true)
++                })
++            }
++        }))
++    }
++
++    func bindModsDeck(_ deck: ChatModsPlayerDeck) {
++        self.modsDeck = deck
++        deck.updateTrack(version: self.modsTrackVersion, title: self.modsSong?.title, artist: self.modsSong?.artist)
++        deck.makeLyrics = { [weak self] in self?.makeModsLyrics(embedded: true) }
++        deck.onEnlarge = { [weak self] in
++            guard let self, let file = self.currentFileReference, let art = self.currentAlbumArt else { return }
++            self.requestAlbumArtDisplay?((file, art))
++        }
++        self.updateModsArtwork()
++        self.updateModsEmbeddedLyrics()
++    }
++
++    private func updateModsArtwork() {
++        guard let deck = self.modsDeck else { return }
++        let version = self.modsTrackVersion
++        let artwork = TransformImageNode()
++        self.modsArtwork?.imageUpdated = nil
++        self.modsArtwork = artwork
++        deck.setArtworkAvailable(false)
++        artwork.imageUpdated = { [weak self, weak deck, weak artwork] image in
++            guard let self, self.modsTrackVersion == version, self.modsArtwork === artwork else { return }
++            deck?.setArtworkAvailable(image != nil)
++        }
++        deck.onArtworkSize = { [weak artwork] size in
++            guard let artwork, size.width > 0 else { return }
++            artwork.asyncLayout()(TransformImageArguments(corners: ImageCorners(radius: 0.0), imageSize: size, boundingSize: size, intrinsicInsets: UIEdgeInsets()))()
++        }
++        deck.attachArtwork(artwork.view)
++        artwork.setSignal(playerAlbumArt(engine: self.engine, fileReference: self.currentFileReference, albumArt: self.currentAlbumArt, thumbnail: false, drawPlaceholderWhenEmpty: false))
++    }
 +
 +    private func updateModsTrack(_ state: SharedMediaPlayerItemPlaybackState?, manager: MediaManager) {
 +        self.modsTrackVersion += 1
++        self.modsLocalTask?.cancel()
++        self.modsLocalData.set(nil)
++        self.modsLocalLines = []
++        self.currentAlbumArtInitialized = false
++        defer {
++            self.modsDeck?.updateTrack(version: self.modsTrackVersion, title: self.modsSong?.title, artist: self.modsSong?.artist)
++        }
 +        self.modsFeatures.set(nil)
 +        self.modsSamples.removeAll(keepingCapacity: true)
 +        self.modsSong = nil
@@ -18771,16 +19581,26 @@ index 65615fd4..31b48948 100644
 +        }
 +    }
 +
-+    @objc private func openModsLyrics() {
-+        guard let song = self.modsSong, let presenter = self.getParentController()?.view.window?.rootViewController else { return }
++    private func makeModsLyrics(embedded: Bool) -> ChatModsLyricsSheet? {
++        guard !self.modsLocalLines.isEmpty || (self.modsSong != nil && UserDefaults.standard.bool(forKey: "ChatMods.player.lyrics")) else { return nil }
++        let song = self.modsSong ?? (title: "Текст песни", artist: "")
 +        let version = self.modsTrackVersion
-+        let lyrics = ChatModsLyricsSheet(song: song.title, artist: song.artist, duration: self.currentDuration, position: { [weak self] in
++        return ChatModsLyricsSheet(song: song.title, artist: song.artist, duration: self.currentDuration, embedded: embedded, local: self.modsLocalLines, position: { [weak self] in
 +            guard let self, version == self.modsTrackVersion, let status = self.currentPlaybackStatus else { return nil }
 +            return self.accessibilityCurrentPosition(status)
 +        }, seek: { [weak self] time in
 +            guard let self, version == self.modsTrackVersion else { return }
 +            self.control?(.seek(min(time, self.currentDuration)))
 +        })
++    }
++
++    @objc private func openModsLyrics() {
++        if let deck = self.modsDeck, !deck.isHidden {
++            deck.select(.lyrics)
++            return
++        }
++        guard let lyrics = self.makeModsLyrics(embedded: false),
++              let presenter = self.getParentController()?.view.window?.rootViewController else { return }
 +        var top = presenter
 +        while let child = top.presentedViewController { top = child }
 +        top.present(UINavigationController(rootViewController: lyrics), animated: true)
@@ -18790,7 +19610,7 @@ index 65615fd4..31b48948 100644
      private let backgroundNode: ASImageNode
      
      let albumArtNode: TransformImageNode
-@@ -235,7 +357,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+@@ -235,7 +446,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
      private var validLayout: (width: CGFloat, leftInset: CGFloat, rightInset: CGFloat, bottomInset: CGFloat, maxHeight: CGFloat, savedMusic: Bool?)?
      private var hasCompletedLayout = false
      
@@ -18799,7 +19619,7 @@ index 65615fd4..31b48948 100644
          self.accountManager = accountManager
          self.account = account
          self.engine = engine
-@@ -317,6 +439,12 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+@@ -317,6 +528,12 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
          super.init()
          
          self.addSubnode(self.backgroundNode)
@@ -18812,7 +19632,7 @@ index 65615fd4..31b48948 100644
                  
          self.addSubnode(self.albumArtNode)
          //self.addSubnode(self.titleNode)
-@@ -385,6 +513,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+@@ -385,6 +602,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
                  itemUpdated = true
              }
              
@@ -18820,7 +19640,7 @@ index 65615fd4..31b48948 100644
              var rateButtonIsHidden = true
              var displayData: SharedMediaPlaybackDisplayData?
              if let (_, valueOrLoading, _) = value, case let .state(value) = valueOrLoading {
-@@ -413,6 +542,9 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+@@ -413,6 +631,9 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
                  strongSelf.forwardButton.isEnabled = true
                  
                  displayData = value.item.displayData
@@ -18830,7 +19650,7 @@ index 65615fd4..31b48948 100644
                  
                  if value.order != strongSelf.currentOrder {
                      strongSelf.updateOrder?(value.order)
-@@ -430,7 +562,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+@@ -430,7 +651,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
                      strongSelf.updateRateButton(baseRate)
                  }
                  
@@ -18839,27 +19659,44 @@ index 65615fd4..31b48948 100644
                      strongSelf.scrubberNode.enableFineScrubbing = true
                      rateButtonIsHidden = false
                  } else {
-@@ -455,6 +587,10 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+@@ -455,11 +676,16 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
                  strongSelf.rateButton.isHidden = true
                  displayData = nil
                  strongSelf.currentPlaybackStatus = nil
-+                if strongSelf.modsSong != nil { strongSelf.updateModsTrack(nil, manager: mediaManager) }
++                if itemUpdated || strongSelf.displayData != nil { strongSelf.updateModsTrack(nil, manager: mediaManager) }
 +            }
 +            if strongSelf.isNodeLoaded && (itemUpdated || previousPaused != strongSelf.currentIsPaused || strongSelf.displayData != displayData) {
 +                strongSelf.updateModsEffects()
              }
              strongSelf.updateScrubberAccessibility(position: nil)
              
-@@ -601,6 +737,8 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+-            if strongSelf.displayData != displayData {
++            if itemUpdated || strongSelf.displayData != displayData {
+                 strongSelf.displayData = displayData
++                strongSelf.currentFileReference = nil
+                           
+                 if let (_, valueOrLoading, _) = value, case let .state(value) = valueOrLoading, let source = value.item.playbackData?.source {
+                     switch source {
+@@ -478,6 +704,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+                     strongSelf.scrubberNode.bufferingStatus = nil
+                 }
+                 strongSelf.updateLabels(transition: .immediate)
++                strongSelf.updateModsEmbeddedLyrics()
+             }
+             
+             if let (_, valueOrLoading, _) = value, case let .state(value) = valueOrLoading, let source = value.item.playbackData?.source {
+@@ -601,6 +828,10 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
      }
      
      deinit {
 +        self.modsClock?.invalidate()
 +        self.modsFeatures.dispose()
++        self.modsLocalTask?.cancel()
++        self.modsLocalData.dispose()
          self.statusDisposable?.dispose()
          self.chapterDisposable?.dispose()
      }
-@@ -608,6 +746,13 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+@@ -608,6 +839,13 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
      override func didLoad() {
          super.didLoad()
          
@@ -18873,7 +19710,15 @@ index 65615fd4..31b48948 100644
          self.albumArtNode.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.albumArtTap(_:))))
          
          let backwardLongPressGestureRecognizer = UILongPressGestureRecognizer(target: self, action: #selector(self.seekBackwardLongPress(_:)))
-@@ -984,9 +1129,12 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+@@ -846,6 +1084,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+             self.currentAlbumArtInitialized = true
+             self.currentAlbumArt = albumArt
+             self.albumArtNode.setSignal(playerAlbumArt(engine: self.engine, fileReference: self.currentFileReference, albumArt: albumArt, thumbnail: true))
++            self.updateModsArtwork()
+             self.requestAlbumArtDisplay?(nil)
+         }
+     }
+@@ -984,9 +1223,12 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
          
          
          let rateRightOffset = timestampLabelWidthForDuration(self.currentDuration)
@@ -18886,225 +19731,6 @@ index 65615fd4..31b48948 100644
          
          let buttonSize = CGSize(width: 64.0, height: 64.0)
          let buttonsWidth = min(width - leftInset - rightInset - sideButtonsInset * 2.0, 320.0)
-@@ -1404,3 +1552,218 @@ private final class HeaderContextReferenceContentSource: ContextReferenceContent
-         return ContextControllerReferenceViewInfo(referenceView: self.sourceNode.view, contentAreaInScreenSpace: mainWindowScreenBounds)
-     }
- }
-+
-+
-+// Opened only from the player, with a separate opt-in for each network source.
-+// The request contains track metadata only. Keep the result in memory for this sheet.
-+private final class ChatModsLyricCell: UITableViewCell {
-+    private let overlay = UILabel()
-+    private let clip = CALayer()
-+    private var fraction: CGFloat = 0
-+    private var vertical = false
-+
-+    func updateFill(_ value: Double?, vertical: Bool) {
-+        guard let value else {
-+            self.overlay.isHidden = true
-+            return
-+        }
-+        if self.overlay.superview == nil {
-+            self.overlay.isUserInteractionEnabled = false
-+            self.overlay.isAccessibilityElement = false
-+            self.overlay.numberOfLines = 0
-+            self.overlay.layer.mask = self.clip
-+            self.clip.backgroundColor = UIColor.black.cgColor
-+            self.contentView.addSubview(self.overlay)
-+        }
-+        self.overlay.isHidden = false
-+        self.fraction = CGFloat(value)
-+        self.vertical = vertical
-+        self.setNeedsLayout()
-+    }
-+
-+    override func layoutSubviews() {
-+        super.layoutSubviews()
-+        guard !self.overlay.isHidden, self.overlay.superview != nil, let label = self.textLabel else { return }
-+        self.overlay.frame = label.convert(label.bounds, to: self.contentView)
-+        self.overlay.text = label.text
-+        self.overlay.font = label.font
-+        self.overlay.textAlignment = label.textAlignment
-+        self.overlay.lineBreakMode = label.lineBreakMode
-+        self.overlay.textColor = self.tintColor
-+        let bounds = self.overlay.bounds
-+        var rect = self.overlay.textRect(forBounds: bounds, limitedToNumberOfLines: 0)
-+        if self.vertical {
-+            rect.size.height *= self.fraction
-+        } else {
-+            let width = rect.width * self.fraction
-+            if label.effectiveUserInterfaceLayoutDirection == .rightToLeft { rect.origin.x += rect.width - width }
-+            rect.size.width = width
-+        }
-+        CATransaction.begin()
-+        CATransaction.setDisableActions(true)
-+        self.clip.frame = rect
-+        CATransaction.commit()
-+    }
-+}
-+
-+private final class ChatModsLyricsSheet: UITableViewController {
-+    private let progressMode = UIAccessibility.isReduceMotionEnabled ? 0 : (UserDefaults.standard.object(forKey: "ChatMods.player.progress") as? Int ?? 1)
-+    private func fill(_ cell: ChatModsLyricCell, index: Int, position: Double?) {
-+        guard self.progressMode > 0, index == self.active, let position else {
-+            cell.updateFill(nil, vertical: false)
-+            return
-+        }
-+        let value = ChatModsLyrics.progress(at: position, index: index, in: self.lines, duration: self.duration)
-+        cell.updateFill(value, vertical: self.progressMode == 2)
-+    }
-+
-+    private let song: String
-+    private let artist: String
-+    private let duration: Double
-+    private let position: () -> Double?
-+    private let seek: (Double) -> Void
-+    private let providers: [ChatModsLyrics.Provider]
-+    private var request: URLSessionDataTask?
-+    private var clock: Foundation.Timer?
-+    private var lines: [ChatModsLyrics.Line] = []
-+    private var active: Int?
-+    private var manualScrollUntil: Double = 0
-+    private let follow = UserDefaults.standard.object(forKey: "ChatMods.player.follow") as? Bool != false
-+    private let session: URLSession = {
-+        let config = URLSessionConfiguration.ephemeral
-+        config.timeoutIntervalForRequest = 9
-+        config.timeoutIntervalForResource = 15
-+        config.httpShouldSetCookies = false
-+        config.urlCache = nil
-+        return URLSession(configuration: config)
-+    }()
-+
-+    init(song: String, artist: String, duration: Double, position: @escaping () -> Double?, seek: @escaping (Double) -> Void) {
-+        self.song = song
-+        self.artist = artist
-+        self.duration = duration
-+        self.position = position
-+        self.seek = seek
-+        self.providers = ChatModsLyrics.Provider.allCases.filter { UserDefaults.standard.object(forKey: "ChatMods.player." + $0.rawValue) as? Bool != false }
-+        super.init(style: .plain)
-+    }
-+
-+    required init?(coder: NSCoder) { fatalError() }
-+
-+    deinit {
-+        self.clock?.invalidate()
-+        self.session.invalidateAndCancel()
-+    }
-+
-+    override func viewDidLoad() {
-+        super.viewDidLoad()
-+        self.title = self.song
-+        self.navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(self.closeSheet))
-+        self.tableView.separatorStyle = .none
-+        self.tableView.rowHeight = UITableView.automaticDimension
-+        self.tableView.estimatedRowHeight = 68
-+        self.tableView.contentInset = UIEdgeInsets(top: 18, left: 0, bottom: 80, right: 0)
-+        self.fetch(0)
-+    }
-+
-+    override func viewDidAppear(_ animated: Bool) {
-+        super.viewDidAppear(animated)
-+        self.clock?.invalidate()
-+        self.clock = Foundation.Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in self?.refresh() }
-+    }
-+
-+    override func viewDidDisappear(_ animated: Bool) {
-+        super.viewDidDisappear(animated)
-+        self.clock?.invalidate()
-+        self.clock = nil
-+        if self.navigationController?.isBeingDismissed == true { self.request?.cancel() }
-+    }
-+
-+    @objc private func closeSheet() { self.dismiss(animated: true) }
-+
-+    private func status(_ text: String) {
-+        let label = UILabel()
-+        label.numberOfLines = 0
-+        label.text = text
-+        label.textColor = .secondaryLabel
-+        label.textAlignment = .center
-+        self.tableView.backgroundView = label
-+    }
-+
-+    private func fetch(_ index: Int) {
-+        guard UserDefaults.standard.bool(forKey: "ChatMods.player.lyrics"), index < self.providers.count else {
-+            self.status(self.providers.isEmpty ? "Выберите источник в настройках плеера." : "Не удалось загрузить текст песни.")
-+            return
-+        }
-+        let provider = self.providers[index]
-+        guard let url = provider.url(title: self.song, artist: self.artist, duration: self.duration) else {
-+            self.status("Не удалось определить трек.")
-+            return
-+        }
-+        self.status("Загрузка из " + provider.rawValue + "…")
-+        var request = URLRequest(url: url)
-+        request.setValue("exteraGram-iOS/1.0 (https://github.com/trapertu/chat-mods-livecontainer)", forHTTPHeaderField: "User-Agent")
-+        let seconds = self.duration
-+        self.request = self.session.dataTask(with: request) { [weak self] data, response, error in
-+            var lines: [ChatModsLyrics.Line] = []
-+            if error == nil, let data, let http = response as? HTTPURLResponse, http.statusCode == 200 {
-+                lines = provider.parse(data, duration: seconds)
-+            }
-+            let result = lines
-+            DispatchQueue.main.async { [weak self] in
-+                guard let self, self.position() != nil, self.request?.state != .canceling else { return }
-+                if result.isEmpty { self.fetch(index + 1); return }
-+                self.tableView.backgroundView = nil
-+                self.lines = result
-+                self.navigationItem.prompt = provider.rawValue
-+                self.tableView.reloadData()
-+                self.refresh()
-+            }
-+        }
-+        self.request?.resume()
-+    }
-+
-+    private func refresh() {
-+        guard let position = self.position() else { self.clock?.invalidate(); self.closeSheet(); return }
-+        let index = ChatModsLyrics.activeIndex(at: position, in: self.lines)
-+        guard self.active != index else {
-+            if self.progressMode > 0, let index, let cell = self.tableView.cellForRow(at: IndexPath(row: index, section: 0)) as? ChatModsLyricCell {
-+                self.fill(cell, index: index, position: position)
-+            }
-+            return
-+        }
-+        let previous = self.active
-+        self.active = index
-+        let paths = [previous, index].compactMap { $0 }.map { IndexPath(row: $0, section: 0) }
-+        self.tableView.reloadRows(at: paths, with: .none)
-+        if let index, self.follow, !self.tableView.isDragging, !self.tableView.isDecelerating, CACurrentMediaTime() > self.manualScrollUntil {
-+            self.tableView.scrollToRow(at: IndexPath(row: index, section: 0), at: .middle, animated: !UIAccessibility.isReduceMotionEnabled)
-+        }
-+    }
-+
-+    override func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-+        self.manualScrollUntil = CACurrentMediaTime() + 6
-+    }
-+
-+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { self.lines.count }
-+
-+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-+        let cell = (tableView.dequeueReusableCell(withIdentifier: "line") as? ChatModsLyricCell) ?? ChatModsLyricCell(style: .default, reuseIdentifier: "line")
-+        let line = self.lines[indexPath.row]
-+        cell.textLabel?.numberOfLines = 0
-+        cell.textLabel?.font = UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 22, weight: .semibold))
-+        cell.textLabel?.text = line.text
-+        cell.textLabel?.textColor = self.active == indexPath.row ? (self.progressMode == 0 ? self.view.tintColor : UIColor.label) : (line.time == nil ? .label : .secondaryLabel)
-+        self.fill(cell, index: indexPath.row, position: self.active == indexPath.row ? self.position() : nil)
-+        cell.selectionStyle = line.time == nil ? .none : .default
-+        cell.accessibilityTraits = line.time == nil ? .staticText : .button
-+        return cell
-+    }
-+
-+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-+        tableView.deselectRow(at: indexPath, animated: true)
-+        guard let time = self.lines[indexPath.row].time, self.position() != nil else { return }
-+        self.manualScrollUntil = 0
-+        self.seek(time)
-+    }
-+}
 diff --git a/submodules/TelegramUI/Sources/SharedAccountContext.swift b/submodules/TelegramUI/Sources/SharedAccountContext.swift
 index 6182073c..7c7a7192 100644
 --- a/submodules/TelegramUI/Sources/SharedAccountContext.swift
@@ -19895,10 +20521,10 @@ index 00000000..f0f35c90
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..bd1b1262
+index 00000000..b275a392
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
-@@ -0,0 +1,1059 @@
+@@ -0,0 +1,1100 @@
 +import Foundation
 +#if canImport(CoreGraphics)
 +import CoreGraphics
@@ -20429,7 +21055,7 @@ index 00000000..bd1b1262
 +            case .general:
 +                return ["exactCounts", "seconds", "haptics", "zalgo", "upload", "relativePresence", "hidePhone", "archiveOnPull", "noUnarchive"]
 +            case .appearance:
-+                return ["navigation.drawer", "navigation.drawerImmersive", "feed.enabled", "feed.archived", "feed.badge", "player.colors", "player.rhythm", "player.particles", "player.rate", "player.follow", "centerTitle", "stickyAvatar", "chatThemes", "systemEmoji", "separateTitles", "md.progress", "md.sliders", "md.switches", "md.title", "md.tabs", "md.compose", "md.profile", "md.player"]
++                return ["navigation.drawer", "navigation.drawerImmersive", "feed.enabled", "feed.archived", "feed.badge", "player.extended", "player.colors", "player.rhythm", "player.particles", "player.rate", "player.follow", "centerTitle", "stickyAvatar", "chatThemes", "systemEmoji", "separateTitles", "md.progress", "md.sliders", "md.switches", "md.title", "md.tabs", "md.compose", "md.profile", "md.player"]
 +                    + [2, 3, 6, 10, 11, 12, 14, 16, 17, 18, 19, 20, 21].map { "appearance.\($0)" }
 +            case .chats:
 +                return ["translateDraft", "disableMarkdown", "exportHistory", "exportPNG", "export.source", "export.authors", "export.time", "export.watermark", "reply.colors", "reply.emoji", "reply.background", "recentStickers", "quickAttach", "quickStickers", "reverseImage", "hideReactions.private", "hideReactions.groups", "hideReactions.channels", "wideFeed", "wideChannels", "ai.editor", "ai.summaries", "ai.instantView", "adminShortcuts", "nextChannel", "nextTopic", "pollCounts", "menu.copy", "menu.save", "menu.savedMessages", "menu.resend", "menu.clear", "menu.history", "menu.author", "menu.report", "groupMenu"]
@@ -20444,7 +21070,7 @@ index 00000000..bd1b1262
 +        fileprivate var numbers: [String: ClosedRange<Int>] {
 +            switch self {
 +            case .general: return ["download": 0...2, "album": 0...1, "profileTab": 0...2, "peerId": 0...2, "translationProvider": 0...1]
-+            case .appearance: return ["player.progress": 0...2, "appearance.avatarRadius": 0...ChatModsAppearanceOption.defaultAvatarRadius, "appearance.sectionRadius": 0...ChatModsAppearanceOption.maxSectionRadius, "appearance.headerBlurStyle": 0...2, "appearance.chatListTitleMode": 0...4, "appearance.folderBadgeMode": 0...2, "appearance.sectionDividerStyle": 0...2, "appearance.folderTabStyle": 0...2, "glassOutline": 0...2, "iconStyle": 0...2, "tabIcons": 0...3, "interfaceIconBase": 0...2, "navigation.mode": 0...2, "navigation.initial": 1...6, "navigation.hidden": 0...23, "navigation.order": 123456...654321, "navigation.tablet": 0...2, "navigation.splitWidth": 20...60, "navigation.transition": 0...2]
++            case .appearance: return ["player.mode": 0...2, "player.progress": 0...2, "appearance.avatarRadius": 0...ChatModsAppearanceOption.defaultAvatarRadius, "appearance.sectionRadius": 0...ChatModsAppearanceOption.maxSectionRadius, "appearance.headerBlurStyle": 0...2, "appearance.chatListTitleMode": 0...4, "appearance.folderBadgeMode": 0...2, "appearance.sectionDividerStyle": 0...2, "appearance.folderTabStyle": 0...2, "glassOutline": 0...2, "iconStyle": 0...2, "tabIcons": 0...3, "interfaceIconBase": 0...2, "navigation.mode": 0...2, "navigation.initial": 1...6, "navigation.hidden": 0...23, "navigation.order": 123456...654321, "navigation.tablet": 0...2, "navigation.splitWidth": 20...60, "navigation.transition": 0...2]
 +            case .chats: return ["stickerSize": ChatModsStickerLayout.sizeRange, "stickerTime": 0...2, "stickerShape": 0...2, "channelButton": 0...2]
 +            case .camera: return ["camera": 0...2, "photoCamera": 0...1, "seek": 5...60, "roundFlashWarmth": 0...100, "roundFlashIntensity": 0...100]
 +            case .calculation: return ["calc.angle": 0...1, "calc.currency": 0...7, "calc.system": 0...2]
@@ -20956,6 +21582,47 @@ index 00000000..bd1b1262
 +    public static func settle(open: Bool, progress: CGFloat, velocity: CGPoint) -> Bool {
 +        if abs(velocity.x) >= 450 && abs(velocity.x) >= abs(velocity.y) { return velocity.x > 0 }
 +        return progress >= (open ? 0.8 : 0.2)
++    }
++}
++
++public enum ChatModsPlayerMode: Int, CaseIterable {
++    case cover, lyrics, queue
++
++    public enum LyricsAccess: Equatable {
++        case disabled, noSource, missingTrack
++        case available([String])
++    }
++
++    public var title: String {
++        switch self {
++        case .cover: return "Обложка"
++        case .lyrics: return "Текст"
++        case .queue: return "Очередь"
++        }
++    }
++
++    public static let key = "ChatMods.player.mode"
++    public static let enabledKey = "ChatMods.player.extended"
++
++    public static func read(defaults: UserDefaults = .standard) -> Self {
++        return Self(rawValue: defaults.integer(forKey: self.key)) ?? .cover
++    }
++
++    public func save(defaults: UserDefaults = .standard) {
++        defaults.set(self.rawValue, forKey: Self.key)
++    }
++
++    public static func lyricsAccess(hasSong: Bool, defaults: UserDefaults = .standard) -> LyricsAccess {
++        guard defaults.bool(forKey: "ChatMods.player.lyrics") else { return .disabled }
++        guard hasSong else { return .missingTrack }
++        let names = ChatModsLyrics.Provider.allCases.map(\.rawValue).filter { name in
++            defaults.object(forKey: "ChatMods.player." + name) as? Bool != false
++        }
++        return names.isEmpty ? .noSource : .available(names)
++    }
++
++    public static func canPresent(width: CGFloat, height: CGFloat, top: CGFloat, controls: CGFloat) -> Bool {
++        return width.isFinite && height.isFinite && width >= 280 && height - top - controls >= 266
 +    }
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsCalculation.swift b/submodules/TelegramUIPreferences/Sources/ChatModsCalculation.swift
