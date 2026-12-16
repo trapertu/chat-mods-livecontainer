@@ -3,6 +3,7 @@ import AVFoundation
 import AudioToolbox
 import Display
 import TelegramUIPreferences
+import ProfileModel
 
 @main
 final class PreviewApp: UIResponder, UIApplicationDelegate {
@@ -188,6 +189,7 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         try await self.checkPlayer(host)
         try await self.checkCoverPalette(host)
         try self.checkMusicSpeed()
+        try await self.checkProfileTint(host)
     }
 
     // Visualize the production AOSP samples using a real editor as the
@@ -469,6 +471,81 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
             }
             let measured = Double(crossings) * sampleRate / Double(max(1, frames))
             try self.assertUI(frames > 20000 && abs(measured - 440 * rate) < 4, "Offline 440 Hz tone at \(rate)x rendered at \(Int(measured.rounded())) Hz")
+        }
+    }
+
+
+    // Render the actual ProfileModel's colors over anonymous samples. The
+    // logged-in ProfileScreen layout and Telegram gestures stay in the IPA.
+    private func checkProfileTint(_ host: UIView) async throws {
+        let suite = "exteraGram.preview.profile." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure("No isolated profile defaults") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = ProfileLook.colorful(ProfileBackdropColors(center: ProfileRGB(rgb24: 0x8069cf), edge: ProfileRGB(rgb24: 0x294074), text: ProfileRGB(rgb24: 0xdcd8ff)))
+        let fallback = ChatModsProfileTint.resolve(.standard, extent: .page)
+        try self.assertUI(fallback == .standard && ChatModsProfileTint.card(fallback) == nil, "Profiles with no source color stay standard")
+        let bright = profileColorLook(main: .white, secondary: ProfileRGB(rgb24: 0xffc936))
+        let adjusted = ChatModsProfileTint.resolve(bright, extent: .page)
+        guard case let .colorful(colors) = adjusted, let style = ChatModsProfileTint.card(adjusted) else { throw Failure("Missing profile style") }
+        try self.assertUI(style.value.contrast(with: style.cardColor(over: colors.edge)) >= 4.5, "Bright profile background adjusted for readable white content")
+        try self.assertUI(profileShownLook(source, tabsPinned: true, onChatTab: true) == .standard && profileShownLook(source, tabsPinned: true, onChatTab: false) == source, "Pinned chat reveals wallpaper and media retains profile color")
+        let canvas = UIView(frame: host.bounds)
+        canvas.overrideUserInterfaceStyle = .light
+        canvas.backgroundColor = .systemGroupedBackground
+        host.addSubview(canvas)
+        defer { canvas.removeFromSuperview() }
+        func color(_ rgb: ProfileRGB) -> UIColor { UIColor(red: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1) }
+        let layer = CAGradientLayer()
+        layer.frame = canvas.bounds
+        canvas.layer.addSublayer(layer)
+        let first = host.safeAreaInsets.top + 252
+        let box = UIView(frame: CGRect(x: 16, y: first, width: canvas.bounds.width - 32, height: 150))
+        box.layer.cornerRadius = 24
+        box.layer.cornerCurve = .continuous
+        canvas.addSubview(box)
+        func label(_ text: String, _ origin: CGFloat, _ font: UIFont) -> UILabel {
+            let item = UILabel(frame: CGRect(x: 34, y: origin, width: canvas.bounds.width - 68, height: 30))
+            item.font = font
+            item.text = text
+            canvas.addSubview(item)
+            return item
+        }
+        let picture = UIImageView(image: UIImage(systemName: "person.crop.circle.fill"))
+        picture.frame = CGRect(x: canvas.bounds.midX - 56, y: first - 200, width: 112, height: 112)
+        picture.tintColor = .white
+        canvas.addSubview(picture)
+        let heading = label("Цвет профиля", first - 69, .systemFont(ofSize: 24, weight: .semibold))
+        heading.textAlignment = .center
+        heading.textColor = .white
+        let values = [label("О себе", first + 12, .systemFont(ofSize: 14)), label("Тонирование профиля", first + 37, .systemFont(ofSize: 17)), label("Цвет из подарка", first + 80, .systemFont(ofSize: 14)), label("Образец оформления", first + 105, .systemFont(ofSize: 17))]
+        let separator = UIView(frame: CGRect(x: 34, y: first + 74, width: canvas.bounds.width - 52, height: 0.5))
+        canvas.addSubview(separator)
+        let tabs = label("Медиа       Файлы       Музыка", first + 178, .systemFont(ofSize: 16, weight: .medium))
+        tabs.textAlignment = .center
+        for enabled in [false, true] {
+            defaults.set(enabled, forKey: ChatModsProfileTint.key)
+            let extent = ChatModsProfileTint.extent(defaults: defaults)
+            let look = ChatModsProfileTint.resolve(source, extent: extent)
+            let page = profilePageLook(look, extent: extent)
+            guard case let .colorful(background) = look else { throw Failure("Missing sample backdrop") }
+            let gradient = ProfileGradient(background)
+            let fade = ProfileHeaderColorFade(firstCardMinY: first)
+            let style = ChatModsProfileTint.card(page)
+            try self.assertUI((style != nil) == enabled, "Full-page profile tint \(enabled ? "on" : "off")")
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.colors = (0...96).map { i in
+                let y = canvas.bounds.height * CGFloat(i) / 96
+                return color(gradient.color(atY: y)).withAlphaComponent(enabled ? 1 : fade.alpha(atY: y)).cgColor
+            }
+            box.backgroundColor = style.map { color($0.cardColor(over: gradient.color(atY: box.frame.midY))) } ?? .white
+            for (index, item) in values.enumerated() {
+                item.textColor = style.map { color(index % 2 == 0 ? $0.label : $0.value) } ?? (index % 2 == 0 ? .secondaryLabel : .label)
+            }
+            tabs.textColor = style.map { color($0.value) } ?? .systemBlue
+            separator.backgroundColor = style.map { UIColor.white.withAlphaComponent($0.separatorAlpha) } ?? .separator
+            CATransaction.commit()
+            try await self.capture(enabled ? "28-profile" : "27-header")
         }
     }
 

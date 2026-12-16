@@ -22,7 +22,7 @@ jobs:
           cd "$RUNNER_TEMP/renderer"
           git remote add origin https://github.com/TelegramMessenger/Telegram-iOS.git
           git sparse-checkout init --no-cone
-          git sparse-checkout set --no-cone '/submodules/Svg/' '/versions.json'
+          git sparse-checkout set --no-cone '/submodules/Svg/' '/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileBackdrop.swift' '/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfileCardStyle.swift' '/versions.json'
           git fetch --no-tags --filter=blob:none --depth=1 origin "$revision"
           git checkout --quiet --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$revision"

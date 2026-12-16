@@ -69,6 +69,9 @@ jobs:
           "${RUNNER_TEMP}/chat-mods-ayu-check"
           swiftc "$preferences/ChatModsAppearance.swift" "$preferences/ChatModsLyrics.swift" "$preferences/ChatModsTTML.swift" checks/gestures/main.swift -o "${RUNNER_TEMP}/chat-mods-gestures"
           "${RUNNER_TEMP}/chat-mods-gestures"
+          profile=Telegram-iOS/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources
+          swiftc "$profile/ProfileBackdrop.swift" "$profile/ProfileCardStyle.swift" "$profile/ChatModsProfileTint.swift" checks/profile/main.swift -o "$RUNNER_TEMP/chat-mods-profile"
+          "$RUNNER_TEMP/chat-mods-profile"
           swiftc "$preferences/ChatModsExternalSubtitles.swift" checks/subtitles/main.swift -o "${RUNNER_TEMP}/chat-mods-subtitles"
           "${RUNNER_TEMP}/chat-mods-subtitles"
           swiftc Telegram-iOS/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsSearchKind.swift \

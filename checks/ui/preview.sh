@@ -31,6 +31,8 @@ module() {
     "${swift[@]}" -whole-module-optimization -emit-object -emit-module -module-name "$name" \
         -emit-module-path "$build/$name.swiftmodule" "$@" -o "$build/$name.o"
 }
+profile="$RUNNER_TEMP/renderer/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources"
+module ProfileModel "$profile/ProfileBackdrop.swift" "$profile/ProfileCardStyle.swift" "$src/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ChatModsProfileTint.swift"
 module Svg "$svg/Sources/Svg.swift"
 module Display "$src/Display/Source/ChatModsInterfaceIcons.swift" "$src"/Display/Source/Navigation/*.swift
 module TelegramUIPreferences "$src"/TelegramUIPreferences/Sources/*.swift
