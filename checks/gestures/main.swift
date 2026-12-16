@@ -239,3 +239,71 @@ private func checkFeedFilters() {
 }
 checkFeedFilters()
 print("Channel feed filter and account isolation checks passed")
+
+private func testRootTabs() {
+    typealias Navigation = ChatModsNavigation
+    typealias Tab = Navigation.Tab
+    let suite = "exteraGram.tab-layout." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var plan = Navigation.read(defaults: defaults)
+    precondition(plan == Navigation())
+    plan.move(from: 5, to: 0)
+    plan.initial = .calls
+    plan.mode = .floating
+    plan.setHidden(true, for: .contacts)
+    plan.setHidden(true, for: .chats)
+    plan.setHidden(true, for: .settings)
+    precondition(plan.hidden == Set([.contacts]))
+    plan.save(defaults: defaults)
+    precondition(Navigation.read(defaults: defaults) == plan)
+    let available: Set<Tab> = [.contacts, .chats, .settings, .feed]
+    let order = plan.visible(available: available)
+    precondition(order == [.settings, .chats, .feed])
+    precondition(plan.initialIndex(visible: order, restoringSettings: false) == 1)
+    precondition(plan.initialIndex(visible: order, restoringSettings: true) == 0)
+    plan.setHidden(true, for: .calls)
+    precondition(plan.initial == .chats)
+    plan.setHidden(false, for: .contacts)
+    let malformed = Navigation(order: [.settings, .settings, .feed, .feed], hidden: Set(Tab.allCases))
+    precondition(malformed.visible(available: Set(Tab.allCases)) == [.settings, .chats])
+    precondition(malformed.order.count == Tab.allCases.count)
+    precondition(Navigation.decodeOrder(112345) == nil && Navigation.decodeOrder(-12345) == nil)
+    var checks = 0
+    func iterate(_ prefix: [Tab], _ remaining: [Tab]) {
+        if remaining.isEmpty {
+            let code = prefix.reduce(0) { $0 * 10 + $1.rawValue }
+            precondition(Navigation.decodeOrder(code) == prefix)
+            let current = Navigation(order: prefix, hidden: [.news, .feed], initial: .feed)
+            let shown = current.visible(available: Set(Tab.allCases))
+            precondition(shown[current.initialIndex(visible: shown, restoringSettings: false)] == .chats)
+            precondition(shown[current.initialIndex(visible: shown, restoringSettings: true)] == .settings)
+            checks += 1
+        } else {
+            for tab in remaining { iterate(prefix + [tab], remaining.filter { $0 != tab }) }
+        }
+    }
+    iterate([], Tab.allCases)
+    precondition(checks == 720)
+    for width: CGFloat in [0, 320, 375, 390, 430, 850, 1024] {
+        for count in 2...6 {
+            for mode in Navigation.BarMode.allCases {
+                for flags in 0...15 {
+                    let layout = Navigation.BarLayout(mode: mode, width: width, itemCount: count, search: flags & 1 != 0, activeSearch: flags & 2 != 0, vertical: flags & 4 != 0, toolbar: flags & 8 != 0)
+                    precondition(layout.width >= 0 && layout.width <= width)
+                    precondition(layout.collapsed == (mode == .menu && flags < 2))
+                    precondition(layout.compact == (mode == .floating && flags < 2))
+                }
+            }
+        }
+    }
+    let backup = try! ChatModsSettingsArchive(sections: [.appearance], defaults: defaults).data()
+    ChatModsSettingsArchive.clear([.appearance], defaults: defaults)
+    precondition(Navigation.read(defaults: defaults) == Navigation())
+    ChatModsSettingsArchive(data: backup)!.restore([.appearance], defaults: defaults)
+    precondition(Navigation.read(defaults: defaults).mode == .floating)
+    let badOrder = Data(#"{"version":1,"sections":["appearance"],"toggles":{},"numbers":{"navigation.order":123455}}"#.utf8)
+    precondition(ChatModsSettingsArchive(data: badOrder) == nil)
+    print("All 720 tab permutations, 1680 bar layouts, unavailable tabs and settings restoration passed")
+}
+testRootTabs()

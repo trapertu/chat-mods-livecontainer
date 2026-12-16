@@ -4818,10 +4818,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..958b0212
+index 00000000..aff4a876
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2720 @@
+@@ -0,0 +1,2752 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -5555,13 +5555,44 @@ index 00000000..958b0212
 +            section("Лента каналов", [
 +                toggle("Вкладка «Лента»", flag("feed.enabled")) { screen, value in
 +                    save("feed.enabled", value)
++                    if value {
++                        var plan = ChatModsNavigation.current
++                        if plan.hidden.contains(.feed) {
++                            plan.setHidden(false, for: .feed)
++                            plan.save()
++                        }
++                    }
 +                    NotificationCenter.default.post(name: Notification.Name("ChatMods.feed.changed"), object: nil)
 +                    screen.rebuild()
 +                },
 +                pref("Включать архивные каналы", "feed.archived"),
 +                pref("Счётчик ленты", "feed.badge", true)
 +            ], "Лента показывает сохранённые на устройстве публикации. Выберите каналы и категории на самой вкладке. Счётчик учитывает непрочитанные записи в загруженной части ленты.")
-+            section("Нижняя панель", [option("Скрыть подписи вкладок", .hideTabBarLabels), option("Отключить свайп по вкладкам", .disableTabSwipe)])
++            let plan = ChatModsNavigation.current
++            let startup = plan.order.filter { !plan.hidden.contains($0) }
++            section("Нижняя панель", [
++                select("Вид панели", plan.mode.title, ChatModsNavigation.BarMode.allCases.map { $0.title }) { _, index in
++                    var updated = ChatModsNavigation.current
++                    updated.mode = ChatModsNavigation.BarMode.allCases[index]
++                    updated.save()
++                },
++                row("Порядок вкладок", icon: "rectangle.portrait.and.arrow.right", note: "Переставить и скрыть отдельные вкладки") { screen in
++                    guard let presenter = screen.widgetPresenter else { return }
++                    let editor = ChatModsTabEditor(onSave: { [weak screen] in screen?.rebuild() })
++                    let navigation = UINavigationController(rootViewController: editor)
++                    navigation.overrideUserInterfaceStyle = screen.view.overrideUserInterfaceStyle
++                    navigation.modalPresentationStyle = .pageSheet
++                    presenter.present(navigation, animated: true)
++                },
++                select("При запуске", plan.initial.title, startup.map { $0.title }) { _, index in
++                    guard startup.indices.contains(index) else { return }
++                    var updated = ChatModsNavigation.current
++                    updated.initial = startup[index]
++                    updated.save()
++                },
++                option("Скрыть подписи вкладок", .hideTabBarLabels),
++                option("Отключить свайп по вкладкам", .disableTabSwipe)
++            ], "Если выбранная вкладка недоступна, откроются чаты. В режиме одной кнопки нажмите на неё слева внизу, чтобы перейти к вкладкам, открыть поиск или вернуть панель. Для боковой панели на планшете сохраняется раскладка Telegram.")
 +        case .other:
 +            section("Настройки", [link(.backup, "externaldrive", "Экспорт, выборочный импорт и сброс")])
 +            section("Оформление", [row("Темы, акценты и обои", icon: "paintbrush") { $0.show(themeSettingsController(context: $0.context)) }, row("Взять акцент из обоев чата", icon: "eyedropper") { chatModsApplyWallpaperAccent(context: $0.context, controller: $0) }])
@@ -6149,6 +6180,7 @@ index 00000000..958b0212
 +        ]),
 +        (.navigation, [
 +            "Лента каналов", "Вкладка «Лента»", "Включать архивные каналы", "Счётчик ленты",
++            "Вид панели", "Порядок вкладок", "При запуске", "Свернуть в кнопку", "Плавающая компактная",
 +            "Скрыть подписи вкладок",
 +            "Отключить свайп по вкладкам"
 +        ]),
@@ -7542,6 +7574,114 @@ index 00000000..958b0212
 +        }
 +    }
 +}
+diff --git a/submodules/SettingsUI/Sources/ChatModsTabEditor.swift b/submodules/SettingsUI/Sources/ChatModsTabEditor.swift
+new file mode 100644
+index 00000000..c3c9a3d7
+--- /dev/null
++++ b/submodules/SettingsUI/Sources/ChatModsTabEditor.swift
+@@ -0,0 +1,102 @@
++import UIKit
++import TelegramUIPreferences
++
++final class ChatModsTabEditor: UITableViewController {
++    private var draft = ChatModsNavigation.current
++    private let onSave: () -> Void
++
++    init(onSave: @escaping () -> Void) {
++        self.onSave = onSave
++        super.init(style: .insetGrouped)
++    }
++
++    required init?(coder: NSCoder) { fatalError() }
++
++    override func viewDidLoad() {
++        super.viewDidLoad()
++        self.title = "Порядок вкладок"
++        self.navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(self.cancel))
++        self.navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .save, target: self, action: #selector(self.save))
++        self.tableView.register(UITableViewCell.self, forCellReuseIdentifier: "tab")
++        self.tableView.allowsSelectionDuringEditing = true
++        self.setEditing(true, animated: false)
++    }
++
++    @objc private func cancel() {
++        self.navigationController?.dismiss(animated: true)
++    }
++
++    @objc private func save() {
++        self.draft.save()
++        self.onSave()
++        self.navigationController?.dismiss(animated: true)
++    }
++
++    override func numberOfSections(in tableView: UITableView) -> Int { return 2 }
++    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
++        return section == 0 ? self.draft.order.count : 1
++    }
++
++    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
++        return section == 0 ? "Перетащите за ручку справа" : nil
++    }
++
++    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
++        guard section == 0 else { return nil }
++        return "Нажмите на вкладку, чтобы скрыть или показать её. Чаты и настройки всегда доступны. Telegram сам выбирает между контактами и новостями. Звонки и лента появятся, когда включены в соответствующих настройках."
++    }
++
++    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
++        let cell = tableView.dequeueReusableCell(withIdentifier: "tab", for: indexPath)
++        var config = cell.defaultContentConfiguration()
++        if indexPath.section == 0 {
++            let item = self.draft.order[indexPath.row]
++            let hidden = self.draft.hidden.contains(item)
++            config.text = item.title
++            config.textProperties.color = hidden ? .secondaryLabel : .label
++            config.secondaryText = hidden ? "Скрыта" : (self.draft.initial == item ? "При запуске" : nil)
++            config.image = UIImage(systemName: !item.canHide ? "lock.fill" : (hidden ? "eye.slash" : "eye"))
++            config.imageProperties.tintColor = item.canHide && !hidden ? .systemBlue : .secondaryLabel
++            config.imageProperties.reservedLayoutSize = CGSize(width: 26.0, height: 24.0)
++            cell.showsReorderControl = true
++            cell.selectionStyle = item.canHide ? .default : .none
++            cell.accessibilityValue = !item.canHide ? "Всегда доступна" : (hidden ? "Скрыта" : "Показывается")
++            cell.accessibilityTraits = item.canHide ? .button : []
++        } else {
++            config.text = "Вернуть порядок Telegram"
++            config.textProperties.color = .systemBlue
++            config.image = UIImage(systemName: "arrow.counterclockwise")
++            config.imageProperties.tintColor = .systemBlue
++            cell.showsReorderControl = false
++            cell.selectionStyle = .default
++            cell.accessibilityValue = nil
++            cell.accessibilityTraits = .button
++        }
++        cell.contentConfiguration = config
++        return cell
++    }
++
++    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
++        tableView.deselectRow(at: indexPath, animated: true)
++        if indexPath.section == 1 {
++            self.draft = ChatModsNavigation(mode: self.draft.mode)
++        } else {
++            let item = self.draft.order[indexPath.row]
++            self.draft.setHidden(!self.draft.hidden.contains(item), for: item)
++        }
++        tableView.reloadData()
++    }
++
++    override func tableView(_ tableView: UITableView, editingStyleForRowAt indexPath: IndexPath) -> UITableViewCell.EditingStyle { return .none }
++    override func tableView(_ tableView: UITableView, shouldIndentWhileEditingRowAt indexPath: IndexPath) -> Bool { return false }
++    override func tableView(_ tableView: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool { return indexPath.section == 0 }
++    override func tableView(_ tableView: UITableView, targetIndexPathForMoveFromRowAt sourceIndexPath: IndexPath, toProposedIndexPath proposedDestinationIndexPath: IndexPath) -> IndexPath {
++        if proposedDestinationIndexPath.section != 0 { return IndexPath(row: self.draft.order.count - 1, section: 0) }
++        return proposedDestinationIndexPath
++    }
++
++    override func tableView(_ tableView: UITableView, moveRowAt sourceIndexPath: IndexPath, to destinationIndexPath: IndexPath) {
++        guard sourceIndexPath.section == 0, destinationIndexPath.section == 0 else { return }
++        self.draft.move(from: sourceIndexPath.row, to: destinationIndexPath.row)
++    }
++}
 diff --git a/submodules/SettingsUI/Sources/ChatModsWallpaperAccent.swift b/submodules/SettingsUI/Sources/ChatModsWallpaperAccent.swift
 new file mode 100644
 index 00000000..58df3bbd
@@ -7928,7 +8068,7 @@ index 950db811..5f36e449 100644
          "//submodules/Components/ComponentDisplayAdapters",
          "//submodules/TelegramUI/Components/TabBarComponent",
 diff --git a/submodules/TabBarUI/Sources/TabBarContollerNode.swift b/submodules/TabBarUI/Sources/TabBarContollerNode.swift
-index 128c538e..62e4cdaa 100644
+index 128c538e..ec0f7efd 100644
 --- a/submodules/TabBarUI/Sources/TabBarContollerNode.swift
 +++ b/submodules/TabBarUI/Sources/TabBarContollerNode.swift
 @@ -3,6 +3,7 @@ import UIKit
@@ -7939,7 +8079,40 @@ index 128c538e..62e4cdaa 100644
  import ComponentFlow
  import ComponentDisplayAdapters
  import TabBarComponent
-@@ -173,9 +174,14 @@ final class TabBarControllerNode: ASDisplayNode {
+@@ -17,6 +18,7 @@ final class TabBarControllerNode: ASDisplayNode {
+         let currentControllerSearchState: ViewController.TabBarSearchState?
+         /// The side placement depends on it, and with it the bottom inset the tab gets.
+         let itemCount: Int
++        let modsMode: ChatModsNavigation.BarMode
+         
+         init(
+             layout: ContainerViewLayout,
+@@ -30,6 +32,7 @@ final class TabBarControllerNode: ASDisplayNode {
+             self.isTabBarHidden = isTabBarHidden
+             self.currentControllerSearchState = currentControllerSearchState
+             self.itemCount = itemCount
++            self.modsMode = ChatModsNavigation.BarMode(rawValue: UserDefaults.standard.integer(forKey: "ChatMods.navigation.mode")) ?? .standard
+         }
+     }
+     
+@@ -61,6 +64,8 @@ final class TabBarControllerNode: ASDisplayNode {
+     private let contextAction: (Int, ContextExtractedContentContainingView, ContextGesture) -> Void
+     
+     private let tabBarView = ComponentView<Empty>()
++    private var modsMenuButton: UIButton?
++    private var modsBarEnabled = true
+     
+     private let disabledOverlayNode: ASDisplayNode
+     private var toolbar: ComponentView<Empty>?
+@@ -99,6 +104,7 @@ final class TabBarControllerNode: ASDisplayNode {
+             }
+             if let tabBarView = self.tabBarView.view {
+                 self.view.bringSubviewToFront(tabBarView)
++                if let button = self.modsMenuButton { self.view.bringSubviewToFront(button) }
+             }
+         }
+         
+@@ -173,9 +179,14 @@ final class TabBarControllerNode: ASDisplayNode {
      
      override func didLoad() {
          super.didLoad()
@@ -7954,7 +8127,34 @@ index 128c538e..62e4cdaa 100644
      
      @objc private func disabledTapGesture(_ recognizer: UITapGestureRecognizer) {
          if case .ended = recognizer.state {
-@@ -360,7 +366,8 @@ final class TabBarControllerNode: ASDisplayNode {
+@@ -192,6 +203,8 @@ final class TabBarControllerNode: ASDisplayNode {
+     }
+     
+     func updateIsTabBarEnabled(_ value: Bool, transition: ContainedViewLayoutTransition) {
++        self.modsBarEnabled = value
++        self.modsMenuButton?.isEnabled = value
+         transition.updateAlpha(node: self.disabledOverlayNode, alpha: value ? 0.0 : 1.0)
+     }
+     
+@@ -237,7 +250,16 @@ final class TabBarControllerNode: ASDisplayNode {
+         panelsBottomInset = tabBarFloatingBottomInset(bottomInset: panelsBottomInset)
+ 
+         let sidePlacement = self.sidePlacement(for: params.layout)
+-        let isCompact = tabBarIsCompact(layout: params.layout, sidePlacement: sidePlacement)
++        let modsLayout = ChatModsNavigation.BarLayout(
++            mode: params.modsMode,
++            width: params.layout.size.width,
++            itemCount: self.tabBarItems.count,
++            search: params.currentControllerSearchState != nil,
++            activeSearch: params.currentControllerSearchState?.isActive == true,
++            vertical: sidePlacement != nil,
++            toolbar: params.toolbar != nil
++        )
++        let isCompact = modsLayout.compact || tabBarIsCompact(layout: params.layout, sidePlacement: sidePlacement)
+         // Where iOS 27 would switch its tab bar to the wide variant (a vertically compact phone, the bar at least
+         // 568pt wide), the bar keeps its own horizontal layout; elsewhere a horizontal bar takes iOS 27's portrait one.
+         let isWide = params.layout.size.width > params.layout.size.height && params.layout.size.width >= 568.0
+@@ -360,10 +382,11 @@ final class TabBarControllerNode: ASDisplayNode {
                  outerInsets: UIEdgeInsets(top: 0.0, left: tabBarSideInset, bottom: tabBarBottomInset, right: tabBarSideInset),
                  axis: sidePlacement == nil ? .horizontal : .vertical,
                  isCompact: isCompact,
@@ -7963,7 +8163,105 @@ index 128c538e..62e4cdaa 100644
 +                hidesLabels: ChatModsAppearanceOption.hideTabBarLabels.isEnabled
              )),
              environment: {},
-             containerSize: sidePlacement?.frame.size ?? CGSize(width: params.layout.size.width - tabBarSideInset * 2.0, height: 100.0)
+-            containerSize: sidePlacement?.frame.size ?? CGSize(width: params.layout.size.width - tabBarSideInset * 2.0, height: 100.0)
++            containerSize: sidePlacement?.frame.size ?? CGSize(width: min(modsLayout.width, max(0, params.layout.size.width - tabBarSideInset * 2.0)), height: 100.0)
+         )
+         let tabBarFrame: CGRect
+         if let sidePlacement {
+@@ -399,7 +422,25 @@ final class TabBarControllerNode: ASDisplayNode {
+             tabBarFrameTransition.updateFrame(view: tabBarComponentView, frame: tabBarFrame)
+             transition.updateAlpha(layer: tabBarComponentView.layer, alpha: tabBarAlpha)
+             // A hidden bar is moved below the screen, not removed: VoiceOver must not reach it there.
+-            tabBarComponentView.accessibilityElementsHidden = self.tabBarHidden
++            tabBarComponentView.accessibilityElementsHidden = self.tabBarHidden || modsLayout.collapsed
++            tabBarComponentView.isHidden = modsLayout.collapsed
++        }
++        let menuVisible = modsLayout.collapsed && !self.tabBarHidden
++        if menuVisible {
++            let button = self.modsMenuButton ?? self.makeModsMenuButton()
++            if button.superview == nil {
++                self.view.addSubview(button)
++                self.modsMenuButton = button
++            }
++            button.isEnabled = self.modsBarEnabled
++            button.backgroundColor = self.theme.list.itemAccentColor
++            button.tintColor = self.theme.list.itemCheckColors.foregroundColor
++            button.isHidden = false
++            let x = params.layout.safeInsets.left + 16.0
++            button.frame = CGRect(x: x, y: params.layout.size.height - tabBarBottomInset - 50.0, width: 50.0, height: 50.0)
++            self.view.bringSubviewToFront(button)
++        } else {
++            self.modsMenuButton?.isHidden = true
+         }
+         
+         tabBarFrameTransition.updateFrame(node: self.disabledOverlayNode, frame: tabBarFrame)
+@@ -503,10 +544,57 @@ final class TabBarControllerNode: ASDisplayNode {
+             // toolbar at the bottom needs an inset.
+             return params.toolbar != nil ? panelsBottomInset + toolbarHeight : nil
+         }
++        if menuVisible { return tabBarBottomInset + 50.0 }
+         return params.layout.size.height - tabBarFrame.minY
+     }
+-    
++
++    private func makeModsMenuButton() -> UIButton {
++        let button = UIButton(type: .system)
++        button.layer.cornerRadius = 25.0
++        button.layer.shadowColor = UIColor.black.cgColor
++        button.layer.shadowOpacity = 0.16
++        button.layer.shadowOffset = CGSize(width: 0.0, height: 2.0)
++        button.layer.shadowRadius = 5.0
++        button.setImage(UIImage(systemName: "line.3.horizontal", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20.0, weight: .semibold)), for: .normal)
++        let russian = self.strings.baseLanguageCode == "ru"
++        button.accessibilityLabel = russian ? "Вкладки" : "Tabs"
++        button.showsMenuAsPrimaryAction = true
++        button.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
++            guard let self else {
++                completion([])
++                return
++            }
++            var items: [UIMenuElement] = []
++            for (index, tab) in self.tabBarItems.enumerated() {
++                let item = tab.item
++                let identifier = ObjectIdentifier(item)
++                var title = item.title ?? item.accessibilityLabel ?? ""
++                if title.isEmpty { title = String(index + 1) }
++                if let count = item.badgeValue, !count.isEmpty { title += " · " + count }
++                let image = item.animationName.flatMap { ChatModsInterfaceIcons.image(.tab, key: $0) } ?? item.image
++                items.append(UIAction(title: title, image: image, state: index == self.selectedIndex ? .on : .off) { [weak self] _ in
++                    guard let self, self.modsBarEnabled, let current = self.tabBarItems.firstIndex(where: { ObjectIdentifier($0.item) == identifier }) else { return }
++                    self.itemSelected(current, false, [])
++                })
++            }
++            if self.currentController?.tabBarSearchState != nil {
++                items.append(UIAction(title: self.strings.Common_Search, image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
++                    self?.activateSearch()
++                })
++            }
++            let restore = UIAction(title: russian ? "Вернуть панель" : "Show tab bar", image: UIImage(systemName: "rectangle.bottomthird.inset.filled")) { _ in
++                var plan = ChatModsNavigation.current
++                plan.mode = .standard
++                plan.save()
++            }
++            items.append(UIMenu(options: .displayInline, children: [restore]))
++            completion(items)
++        }])
++        return button
++    }
++
+     func frameForControllerTab(at index: Int) -> CGRect? {
++        if let button = self.modsMenuButton, !button.isHidden { return button.frame }
+         guard let tabBarView = self.tabBarView.view as? TabBarComponent.View else {
+             return nil
+         }
+@@ -517,6 +605,7 @@ final class TabBarControllerNode: ASDisplayNode {
+     }
+     
+     func isPointInsideContentArea(point: CGPoint) -> Bool {
++        if let button = self.modsMenuButton, !button.isHidden { return !button.frame.contains(point) }
+         guard let tabBarView = self.tabBarView.view else {
+             return false
+         }
 diff --git a/submodules/TelegramCore/Sources/Account/Account.swift b/submodules/TelegramCore/Sources/Account/Account.swift
 index c3f81b5f..79e927c3 100644
 --- a/submodules/TelegramCore/Sources/Account/Account.swift
@@ -13234,7 +13532,7 @@ index 06ae9389..dd9e0e15 100644
          XCTAssertEqual(self.rows(f, in: .support), [.askQuestion, .faq, .features])
      }
 diff --git a/submodules/TelegramUI/Components/TabBarComponent/Sources/TabBarComponent.swift b/submodules/TelegramUI/Components/TabBarComponent/Sources/TabBarComponent.swift
-index 82ac96d6..a93942e3 100644
+index 82ac96d6..c1492bce 100644
 --- a/submodules/TelegramUI/Components/TabBarComponent/Sources/TabBarComponent.swift
 +++ b/submodules/TelegramUI/Components/TabBarComponent/Sources/TabBarComponent.swift
 @@ -498,6 +498,7 @@ public final class TabBarComponent: Component {
@@ -13347,17 +13645,18 @@ index 82ac96d6..a93942e3 100644
          }
  
          required init?(coder: NSCoder) {
-@@ -1368,7 +1405,8 @@ private final class ItemComponent: Component {
+@@ -1368,7 +1405,9 @@ private final class ItemComponent: Component {
                  title = tabBarItem.title ?? " "
                  badgeValue = tabBarItem.badgeValue
  
 -                if let animationName = tabBarItem.animationName {
-+                let customImage = self.modsTabImage(tabBarItem.animationName, selected: component.isSelected)
++                let customIconKey = tabBarItem.accessibilityIdentifier == "exteraGram.channelFeed" ? "TabNews" : tabBarItem.animationName
++                let customImage = self.modsTabImage(customIconKey, selected: component.isSelected)
 +                if let animationName = tabBarItem.animationName, customImage == nil {
                      if let imageIcon = self.imageIcon {
                          self.imageIcon = nil
                          imageIcon.view?.removeFromSuperview()
-@@ -1429,7 +1467,7 @@ private final class ItemComponent: Component {
+@@ -1429,7 +1468,7 @@ private final class ItemComponent: Component {
                          self.imageIcon = imageIcon
                      }
  
@@ -17888,7 +18187,7 @@ index 4c17d35e..ee8349c5 100644
                  guard let strongSelf = self, let context = context else {
                      return
 diff --git a/submodules/TelegramUI/Sources/TelegramRootController.swift b/submodules/TelegramUI/Sources/TelegramRootController.swift
-index 66e74ffe..d5defaa6 100644
+index 66e74ffe..e218b3ca 100644
 --- a/submodules/TelegramUI/Sources/TelegramRootController.swift
 +++ b/submodules/TelegramUI/Sources/TelegramRootController.swift
 @@ -5,6 +5,7 @@ import AsyncDisplayKit
@@ -17909,20 +18208,36 @@ index 66e74ffe..d5defaa6 100644
      public var newsController: NewsScreen?
      
      private var permissionsDisposable: Disposable?
-@@ -203,7 +207,24 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+@@ -203,7 +207,41 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
          super.containerLayoutUpdated(layout, transition: transition)
      }
      
-+    private func appendModsFeed(to list: inout [ViewController], calls: Bool, news: Bool) {
-+        self.modsShowCalls = calls
-+        self.modsShowNews = news
-+        guard UserDefaults.standard.bool(forKey: "ChatMods.feed.enabled") else {
-+            self.modsFeed = nil
-+            return
++    private func modsTabs(showCalls: Bool, showNews: Bool, plan: ChatModsNavigation) -> [(ChatModsNavigation.Tab, ViewController)] {
++        self.modsShowCalls = showCalls
++        self.modsShowNews = showNews
++        var available: [ChatModsNavigation.Tab: ViewController] = [:]
++        if showNews {
++            available[.news] = self.newsController
++        } else {
++            available[.contacts] = self.contactsController
 +        }
-+        let controller = self.modsFeed ?? ChatModsFeedController(context: self.context)
-+        self.modsFeed = controller
-+        list.append(controller)
++        if showCalls {
++            available[.calls] = self.callListController
++        }
++        available[.chats] = self.chatListController
++        available[.settings] = self.accountSettingsController
++        if UserDefaults.standard.bool(forKey: "ChatMods.feed.enabled") && !plan.hidden.contains(.feed) {
++            let feed = self.modsFeed ?? ChatModsFeedController(context: self.context)
++            self.modsFeed = feed
++            available[.feed] = feed
++        } else {
++            self.modsFeed = nil
++        }
++        let order = plan.visible(available: Set(available.keys))
++        return order.compactMap { id in
++            guard let controller = available[id] else { return nil }
++            return (id, controller)
++        }
 +    }
 +
 +    @objc private func modsFeedDidChange() {
@@ -17931,10 +18246,11 @@ index 66e74ffe..d5defaa6 100644
 +
      public func addRootControllers(showCallsTab: Bool, showNewsTab: Bool) {
 +        NotificationCenter.default.addObserver(self, selector: #selector(self.modsFeedDidChange), name: Notification.Name("ChatMods.feed.changed"), object: nil)
++        NotificationCenter.default.addObserver(self, selector: #selector(self.modsFeedDidChange), name: ChatModsNavigation.changed, object: nil)
          let tabBarController = TabBarControllerImpl(theme: self.presentationData.theme, strings: self.presentationData.strings)
          tabBarController.navigationPresentation = .master
          // The server's killswitch for swipes between tabs: any value turns them off, from the next swipe on.
-@@ -211,7 +232,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+@@ -211,7 +249,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
              guard let self else {
                  return false
              }
@@ -17943,23 +18259,91 @@ index 66e74ffe..d5defaa6 100644
          }
          let chatListController = self.context.sharedContext.makeChatListController(context: self.context, location: .chatList(groupId: .root), controlsHistoryPreload: true, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: !GlobalExperimentalSettings.isAppStoreBuild, isSideList: false)
          if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
-@@ -239,6 +260,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
-             controllers.append(newsController)
-         }
-         controllers.append(chatListController)
-+        self.appendModsFeed(to: &controllers, calls: showCallsTab, news: showNewsTab)
+@@ -222,24 +260,11 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+         // Created even when hidden, like the calls tab: `updateRootControllers` shows and hides it.
+         let newsController = NewsScreen(context: self.context)
          
+-        var controllers: [ViewController] = []
+-        
+         let contactsController = ContactsController(context: self.context)
+         contactsController.switchToChatsController = {  [weak self] in
+             self?.openChatsController(activateSearch: false)
+         }
+-        if !showNewsTab {
+-            controllers.append(contactsController)
+-        }
+-        
+-        if showCallsTab {
+-            controllers.append(callListController)
+-        }
+-        if showNewsTab {
+-            controllers.append(newsController)
+-        }
+-        controllers.append(chatListController)
+-        
++
          var restoreSettignsController: (ViewController & SettingsController)?
          if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
-@@ -296,6 +318,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
-             controllers.append(newsController)
+             restoreSettignsController = sharedContext.switchingData.settingsController
+@@ -267,16 +292,15 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+             }
+             strongSelf.pushViewController(debugController(sharedContext: strongSelf.context.sharedContext, context: strongSelf.context))
          }
-         controllers.append(self.chatListController!)
-+        self.appendModsFeed(to: &controllers, calls: showCallsTab, news: showNewsTab)
-         controllers.append(self.accountSettingsController!)
- 
-         // A removed selected tab would otherwise fall back to index 0 (Contacts): select Chats instead.
-@@ -1015,3 +1038,307 @@ extension MediaEditorScreenImpl.Result: @retroactive MediaEditorScreenResult {
+-        controllers.append(accountSettingsController)
+-                
+-        let chatsIndex = controllers.firstIndex(where: { $0 === chatListController }) ?? 0
+-        tabBarController.setControllers(controllers, selectedIndex: restoreSettignsController != nil ? (controllers.count - 1) : chatsIndex)
+-        
+         self.contactsController = contactsController
+         self.callListController = callListController
+         self.newsController = newsController
+         self.chatListController = chatListController
+         self.accountSettingsController = accountSettingsController
++        let plan = ChatModsNavigation.current
++        let tabs = self.modsTabs(showCalls: showCallsTab, showNews: showNewsTab, plan: plan)
++        let selected = plan.initialIndex(visible: tabs.map { $0.0 }, restoringSettings: restoreSettignsController != nil)
++        tabBarController.setControllers(tabs.map { $0.1 }, selectedIndex: selected)
+         self.rootTabController = tabBarController
+         self.pushViewController(tabBarController, animated: false)
+     }
+@@ -285,27 +309,17 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+         guard let rootTabController = self.rootTabController as? TabBarControllerImpl else {
+             return
+         }
+-        var controllers: [ViewController] = []
+-        if !showNewsTab {
+-            controllers.append(self.contactsController!)
+-        }
+-        if showCallsTab {
+-            controllers.append(self.callListController!)
+-        }
+-        if showNewsTab, let newsController = self.newsController {
+-            controllers.append(newsController)
++        let tabs = self.modsTabs(showCalls: showCallsTab, showNews: showNewsTab, plan: ChatModsNavigation.current)
++        let controllers = tabs.map { $0.1 }
++        guard !controllers.isEmpty else { return }
++        let current = rootTabController.currentController
++        let selected = controllers.firstIndex(where: { $0 === current }) ?? tabs.firstIndex(where: { $0.0 == .chats }) ?? 0
++        if controllers.count != rootTabController.controllers.count || !zip(controllers, rootTabController.controllers).allSatisfy({ $0.0 === $0.1 }) {
++            rootTabController.setControllers(controllers, selectedIndex: selected)
+         }
+-        controllers.append(self.chatListController!)
+-        controllers.append(self.accountSettingsController!)
+-
+-        // A removed selected tab would otherwise fall back to index 0 (Contacts): select Chats instead.
+-        var selectedIndex: Int?
+-        if let currentController = rootTabController.currentController, !controllers.contains(where: { $0 === currentController }) {
+-            selectedIndex = controllers.firstIndex(where: { $0 === self.chatListController })
+-        }
+-        rootTabController.setControllers(controllers, selectedIndex: selectedIndex)
++        rootTabController.updateLayout()
+     }
+-    
++
+     public func openChatsController(activateSearch: Bool, filter: ChatListSearchFilter = .chats, query: String? = nil) {
+         guard let rootTabController = self.rootTabController else {
+             return
+@@ -1015,3 +1029,308 @@ extension MediaEditorScreenImpl.Result: @retroactive MediaEditorScreenResult {
      }
  }
  #endif
@@ -18002,6 +18386,7 @@ index 66e74ffe..d5defaa6 100644
 +        super.init(navigationBarPresentationData: nil)
 +        self.title = "Лента"
 +        self.tabBarItem.title = "Лента"
++        self.tabBarItem.accessibilityIdentifier = "exteraGram.channelFeed"
 +        self.tabBarItem.image = UIImage(systemName: "rectangle.stack")
 +        self.tabBarItem.selectedImage = UIImage(systemName: "rectangle.stack.fill")
 +        self.dates.dateStyle = .short
@@ -18296,10 +18681,10 @@ index 00000000..f0f35c90
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..64788bc2
+index 00000000..a42fc69c
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
-@@ -0,0 +1,820 @@
+@@ -0,0 +1,941 @@
 +import Foundation
 +#if canImport(CoreGraphics)
 +import CoreGraphics
@@ -18845,7 +19230,7 @@ index 00000000..64788bc2
 +        fileprivate var numbers: [String: ClosedRange<Int>] {
 +            switch self {
 +            case .general: return ["download": 0...2, "album": 0...1, "profileTab": 0...2, "peerId": 0...2, "translationProvider": 0...1]
-+            case .appearance: return ["player.progress": 0...2, "appearance.avatarRadius": 0...ChatModsAppearanceOption.defaultAvatarRadius, "appearance.sectionRadius": 0...ChatModsAppearanceOption.maxSectionRadius, "appearance.headerBlurStyle": 0...2, "appearance.chatListTitleMode": 0...4, "appearance.folderBadgeMode": 0...2, "appearance.sectionDividerStyle": 0...2, "appearance.folderTabStyle": 0...2, "glassOutline": 0...2, "iconStyle": 0...2, "tabIcons": 0...3, "interfaceIconBase": 0...2]
++            case .appearance: return ["player.progress": 0...2, "appearance.avatarRadius": 0...ChatModsAppearanceOption.defaultAvatarRadius, "appearance.sectionRadius": 0...ChatModsAppearanceOption.maxSectionRadius, "appearance.headerBlurStyle": 0...2, "appearance.chatListTitleMode": 0...4, "appearance.folderBadgeMode": 0...2, "appearance.sectionDividerStyle": 0...2, "appearance.folderTabStyle": 0...2, "glassOutline": 0...2, "iconStyle": 0...2, "tabIcons": 0...3, "interfaceIconBase": 0...2, "navigation.mode": 0...2, "navigation.initial": 1...6, "navigation.hidden": 0...23, "navigation.order": 123456...654321]
 +            case .chats: return ["stickerSize": ChatModsStickerLayout.sizeRange, "stickerTime": 0...2, "stickerShape": 0...2, "channelButton": 0...2]
 +            case .camera: return ["camera": 0...2, "photoCamera": 0...1, "seek": 5...60, "roundFlashWarmth": 0...100, "roundFlashIntensity": 0...100]
 +            case .calculation: return ["calc.angle": 0...1, "calc.currency": 0...7, "calc.system": 0...2]
@@ -18880,7 +19265,13 @@ index 00000000..64788bc2
 +    }
 +
 +    private static func valid(_ key: String, _ value: Int, _ range: ClosedRange<Int>) -> Bool {
-+        return range.contains(value) && (key != "seek" || [5, 10, 15, 20, 30, 60].contains(value))
++        guard range.contains(value) else { return false }
++        switch key {
++        case "seek": return [5, 10, 15, 20, 30, 60].contains(value)
++        case "navigation.order": return ChatModsNavigation.decodeOrder(value) != nil
++        case "navigation.hidden": return value & ~23 == 0
++        default: return true
++        }
 +    }
 +
 +    public func data() throws -> Data {
@@ -19117,6 +19508,121 @@ index 00000000..64788bc2
 +    public func save(account: Int64, defaults: UserDefaults = .standard) {
 +        if let data = try? JSONEncoder().encode(self) {
 +            defaults.set(data, forKey: "ChatMods.feed.filters.\(account)")
++        }
++    }
++}
++
++/// A stored order includes optional tabs even when Telegram currently supplies no controller for them.
++public struct ChatModsNavigation: Equatable {
++    public enum Tab: Int, CaseIterable {
++        case contacts = 1, calls, news, chats, feed, settings
++
++        public var title: String {
++            switch self {
++            case .contacts: return "Контакты"
++            case .calls: return "Звонки"
++            case .news: return "Новости Telegram"
++            case .chats: return "Чаты"
++            case .feed: return "Лента exteraGram"
++            case .settings: return "Настройки"
++            }
++        }
++
++        public var canHide: Bool { return self != .chats && self != .settings }
++        fileprivate var bit: Int { return 1 << (self.rawValue - 1) }
++    }
++
++    public enum BarMode: Int, CaseIterable {
++        case standard, menu, floating
++
++        public var title: String {
++            switch self {
++            case .standard: return "Как в Telegram"
++            case .menu: return "Свернуть в кнопку"
++            case .floating: return "Плавающая компактная"
++            }
++        }
++    }
++
++    public static let changed = Notification.Name("ChatMods.navigation.tabsChanged")
++    public private(set) var order: [Tab]
++    public private(set) var hidden: Set<Tab>
++    public var initial: Tab
++    public var mode: BarMode
++
++    public init(order: [Tab] = Tab.allCases, hidden: Set<Tab> = [], initial: Tab = .chats, mode: BarMode = .standard) {
++        var seen = Set<Tab>()
++        self.order = (order + Tab.allCases).filter { seen.insert($0).inserted }
++        self.hidden = Set(hidden.filter(\.canHide))
++        self.initial = self.hidden.contains(initial) ? .chats : initial
++        self.mode = mode
++    }
++
++    public static var current: ChatModsNavigation { return self.read(defaults: .standard) }
++
++    public static func read(defaults: UserDefaults) -> ChatModsNavigation {
++        let storedOrder = defaults.integer(forKey: "ChatMods.navigation.order")
++        let order = self.decodeOrder(storedOrder) ?? Tab.allCases
++        let mask = defaults.integer(forKey: "ChatMods.navigation.hidden")
++        let hidden = Set(Tab.allCases.filter { $0.canHide && (mask & $0.bit) != 0 })
++        let initial = Tab(rawValue: defaults.integer(forKey: "ChatMods.navigation.initial")) ?? .chats
++        let mode = BarMode(rawValue: defaults.integer(forKey: "ChatMods.navigation.mode")) ?? .standard
++        return ChatModsNavigation(order: order, hidden: hidden, initial: initial, mode: mode)
++    }
++
++    public static func decodeOrder(_ value: Int) -> [Tab]? {
++        let digits = String(value).compactMap { $0.wholeNumberValue }.compactMap(Tab.init(rawValue:))
++        guard String(value).count == Tab.allCases.count, Set(digits) == Set(Tab.allCases) else { return nil }
++        return digits
++    }
++
++    public mutating func move(from: Int, to: Int) {
++        guard self.order.indices.contains(from), self.order.indices.contains(to), from != to else { return }
++        let tab = self.order.remove(at: from)
++        self.order.insert(tab, at: to)
++    }
++
++    public mutating func setHidden(_ hidden: Bool, for tab: Tab) {
++        guard tab.canHide else { return }
++        if hidden {
++            self.hidden.insert(tab)
++            if self.initial == tab { self.initial = .chats }
++        } else {
++            self.hidden.remove(tab)
++        }
++    }
++
++    public func visible(available: Set<Tab>) -> [Tab] {
++        return self.order.filter { available.contains($0) && !self.hidden.contains($0) }
++    }
++
++    public func initialIndex(visible: [Tab], restoringSettings: Bool) -> Int {
++        let target = restoringSettings ? Tab.settings : self.initial
++        return visible.firstIndex(of: target) ?? visible.firstIndex(of: .chats) ?? 0
++    }
++
++    public func save(defaults: UserDefaults = .standard) {
++        defaults.set(self.order.reduce(0) { $0 * 10 + $1.rawValue }, forKey: "ChatMods.navigation.order")
++        defaults.set(self.hidden.reduce(0) { $0 | $1.bit }, forKey: "ChatMods.navigation.hidden")
++        defaults.set(self.hidden.contains(self.initial) ? Tab.chats.rawValue : self.initial.rawValue, forKey: "ChatMods.navigation.initial")
++        defaults.set(self.mode.rawValue, forKey: "ChatMods.navigation.mode")
++        if defaults === UserDefaults.standard {
++            NotificationCenter.default.post(name: Self.changed, object: nil)
++            NotificationCenter.default.post(name: ChatModsAppearanceOption.navigationDidChange, object: nil)
++        }
++    }
++
++    public struct BarLayout: Equatable {
++        public let collapsed: Bool
++        public let compact: Bool
++        public let width: CGFloat
++
++        public init(mode: BarMode, width: CGFloat, itemCount: Int, search: Bool, activeSearch: Bool, vertical: Bool, toolbar: Bool) {
++            let canCustomize = !vertical && !activeSearch && !toolbar && itemCount >= 2
++            self.collapsed = canCustomize && mode == .menu
++            self.compact = canCustomize && mode == .floating
++            let needed = CGFloat(max(2, min(itemCount, 8))) * 56.0 + 16.0 + (search ? 58.0 : 0.0)
++            self.width = self.compact ? max(0, min(width, needed)) : max(0, width)
 +        }
 +    }
 +}
