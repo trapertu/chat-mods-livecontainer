@@ -8517,10 +8517,10 @@ index 950db811..5f36e449 100644
          "//submodules/TelegramUI/Components/TabBarComponent",
 diff --git a/submodules/TabBarUI/Sources/ChatModsDrawer.swift b/submodules/TabBarUI/Sources/ChatModsDrawer.swift
 new file mode 100644
-index 00000000..755698c2
+index 00000000..0dc3dbbb
 --- /dev/null
 +++ b/submodules/TabBarUI/Sources/ChatModsDrawer.swift
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,265 @@
 +import UIKit
 +import Display
 +import TelegramUIPreferences
@@ -8604,7 +8604,7 @@ index 00000000..755698c2
 +    @objc func cancel() { self.panel?.cancel() }
 +}
 +
-+private final class ChatModsDrawerPanel: UIView, UITableViewDelegate, UITableViewDataSource, UIGestureRecognizerDelegate {
++private final class ChatModsDrawerPanel: UIView, UITableViewDelegate, UITableViewDataSource {
 +    typealias Item = ChatModsDrawerPlan.Item
 +    private let sections = ChatModsDrawerPlan.read().sections
 +    private let immersive = UserDefaults.standard.bool(forKey: ChatModsDrawerPlan.immersiveKey)
@@ -8613,6 +8613,7 @@ index 00000000..755698c2
 +    private let table = UITableView(frame: .zero, style: .plain)
 +    private let heading = UILabel()
 +    private let close = UIButton(type: .system)
++    private let dismissPan = UIPanGestureRecognizer()
 +    private weak var movingContent: UIView?
 +    private let finished: (Item?) -> Void
 +    private var width: CGFloat = 0
@@ -8659,10 +8660,9 @@ index 00000000..755698c2
 +        self.table.estimatedRowHeight = 52
 +        self.table.alwaysBounceVertical = false
 +        self.surface.addSubview(self.table)
-+        let dismiss = UIPanGestureRecognizer(target: self, action: #selector(self.onDismiss(_:)))
-+        dismiss.maximumNumberOfTouches = 1
-+        dismiss.delegate = self
-+        self.addGestureRecognizer(dismiss)
++        self.dismissPan.addTarget(self, action: #selector(self.onDismiss(_:)))
++        self.dismissPan.maximumNumberOfTouches = 1
++        self.addGestureRecognizer(self.dismissPan)
 +    }
 +
 +    required init?(coder: NSCoder) { fatalError() }
@@ -8690,9 +8690,10 @@ index 00000000..755698c2
 +        self.movingContent?.transform = CGAffineTransform(translationX: self.width * self.progress * (self.immersive ? 1 : 0.3), y: 0)
 +    }
 +
-+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-+        guard let pan = gestureRecognizer as? UIPanGestureRecognizer, !self.animating, self.progress == 1 else { return false }
-+        let v = pan.velocity(in: self)
++    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
++        guard gestureRecognizer === self.dismissPan else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
++        guard !self.animating, self.progress == 1 else { return false }
++        let v = self.dismissPan.velocity(in: self)
 +        return v.x < -abs(v.y)
 +    }
 +
