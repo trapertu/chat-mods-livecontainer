@@ -24,7 +24,7 @@ MODULE
 cc=(xcrun --sdk iphonesimulator clang -isysroot "$sdk" -target "$target" -I"$headers" -fmodules)
 "${cc[@]}" -fobjc-arc -c "$svg/LegacyImpl/Sources/Svg.m" -o "$build/SvgLegacy.o"
 "${cc[@]}" -c "$svg/LegacyImpl/Sources/nanosvg.c" -o "$build/nanosvg.o"
-swift=(xcrun --sdk iphonesimulator swiftc -sdk "$sdk" -target "$target" -swift-version 5 -parse-as-library -I "$build" -I "$headers")
+swift=(xcrun --sdk iphonesimulator swiftc -sdk "$sdk" -target "$target" -swift-version 5 -warnings-as-errors -parse-as-library -I "$build" -I "$headers")
 module() {
     local name="$1"
     shift

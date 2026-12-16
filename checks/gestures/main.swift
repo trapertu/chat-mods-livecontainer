@@ -509,3 +509,38 @@ for hidden in [false, true] {
     }
 }
 print("Hidden Send As and sticker menu priority, \(senderChoices) combinations passed")
+
+do {
+    let suite = "org.exteragram.check.draft." + UUID().uuidString
+    let d = UserDefaults(suiteName: suite)!
+    defer { d.removePersistentDomain(forName: suite) }
+    typealias Target = ChatModsDraftLanguage
+    typealias Archive = ChatModsSettingsArchive
+    let codes = ["ru", "en", "pt", "pt-BR", "zh", "ja", "de", "fr", "it", "ceb"]
+    precondition(Target.preferred(supported: codes, defaults: d) == "en")
+    precondition(Target.preferred(supported: ["fr"], defaults: d) == nil)
+    for code in ["fr", "ru", "pt-BR", "fr", "de", "xx"] { Target.select(code, supported: codes, defaults: d) }
+    precondition(Target.preferred(supported: codes, defaults: d) == "de")
+    precondition(Target.recent(supported: codes, defaults: d) == ["de", "fr", "pt-BR"])
+    precondition(Target.recent(supported: ["en", "pt-BR"], defaults: d) == ["pt-BR"])
+    Target.select(Target.followApp, supported: codes, defaults: d)
+    precondition(Target.preferred(supported: codes, defaults: d) == nil)
+    precondition(Target.recent(supported: codes, defaults: d) == ["de", "fr", "pt-BR"])
+    Target.select("ja", supported: codes, defaults: d)
+    let data = try! Archive(sections: [.general], defaults: d).data()
+    let text = String(decoding: data, as: UTF8.self)
+    precondition(text.contains("draftLanguage") && !text.contains("pt-BR") && !text.contains("recentDraft"))
+    Archive.clear([.general], defaults: d)
+    precondition(Target.recent(supported: codes, defaults: d).isEmpty)
+    Archive(data: data)!.restore([.general], defaults: d)
+    precondition(Target.preferred(supported: codes, defaults: d) == "ja")
+    for value in ["ja;", "ja-JP", "none", "../ja", "de\n", "", "AA"] {
+        precondition(!Target.isValid(value))
+    }
+    let invalid = Data(text.replacingOccurrences(of: "\"ja\"", with: "\"../ja\"").utf8)
+    precondition(Archive(data: invalid) == nil)
+    let partial = Data(text.replacingOccurrences(of: "\"general\"", with: "\"camera\"").utf8)
+    precondition(Archive(data: partial) == nil)
+    precondition(!Target.name("pt-BR", locale: Locale(identifier: "ru")).isEmpty)
+    print("Separate draft target, last three languages, app fallback and archive checks passed")
+}

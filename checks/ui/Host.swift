@@ -193,6 +193,7 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         try await self.checkProfileTint(host)
         try await self.checkBrowser(host)
         try await self.checkBookmarks(host)
+        try await self.checkLanguages()
     }
 
     // Visualize the production AOSP samples using a real editor as the
@@ -683,12 +684,42 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         guard let root = self.window?.rootViewController else { throw Failure("No presenter") }
         let dialog = ChatModsProxyEditor.rename(name: restored.name(for: servers[1]), russian: true, cancel: "Отмена", apply: { _ in })
         dialog.overrideUserInterfaceStyle = .light
-        root.present(dialog, animated: true)
+        await root.present(dialog, animated: true)
         try await self.capture("32-rename")
         try self.assertUI(dialog.textFields?.first?.text == "Дом" && dialog.preferredAction?.title == "Сохранить", "Native proxy editor opens with existing name")
         await dialog.dismiss(animated: true)
         let maxPins = ChatModsProxyEditor.limit(russian: true)
         try self.assertUI(maxPins.title?.contains("10") == true && maxPins.actions.count == 1, "Limit alert explains how to free a pin")
+    }
+
+
+    private func checkLanguages() async throws {
+        guard let root = self.window?.rootViewController else { throw Failure("No language picker presenter") }
+        var selection: String?
+        let picker = ChatModsLanguagePicker(
+            title: "Язык черновиков",
+            codes: ["en", "ja", "pt", "pt-BR", "de", "fr", "it", "ru", "tr", "ro", "es", "ko", "vi", "uk", "fi", "ar", "ja"],
+            selected: "ja", recent: ["ja", "fr", "pt-BR"], locale: Locale(identifier: "ru")
+        ) { selection = $0 }
+        let nav = UINavigationController(rootViewController: picker)
+        nav.overrideUserInterfaceStyle = .light
+        nav.modalPresentationStyle = .pageSheet
+        await root.present(nav, animated: true)
+        try await self.capture("33-languages")
+        try self.assertUI(picker.tableView.numberOfSections == 3 && picker.tableView.numberOfRows(inSection: 1) == 3 && picker.tableView.numberOfRows(inSection: 2) == 13, "Three recent languages with no duplicates")
+        let top = IndexPath(row: 0, section: 1)
+        try self.assertUI(picker.tableView.cellForRow(at: top)?.accessoryType == .checkmark, "Draft language is checked independently")
+        picker.filter("日本語")
+        try self.assertUI(picker.tableView.numberOfSections == 1 && picker.tableView.numberOfRows(inSection: 0) == 1, "Search by native name")
+        picker.filter("xx-invalid")
+        try self.assertUI(picker.tableView.numberOfSections == 0 && picker.tableView.backgroundView != nil, "Empty language search result")
+        picker.navigationItem.searchController?.searchBar.text = "pt-BR"
+        picker.filter("pt-BR")
+        try self.assertUI(picker.tableView.numberOfSections == 1 && picker.tableView.numberOfRows(inSection: 0) == 1, "Brazilian Portuguese stays distinct")
+        try await self.capture("34-code")
+        picker.tableView(picker.tableView, didSelectRowAt: IndexPath(row: 0, section: 0))
+        try self.assertUI(selection == "pt-BR", "Selection returns the Telegram language code")
+        try await Task.sleep(nanoseconds: 650_000_000)
     }
 
 
