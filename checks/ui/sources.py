@@ -4,6 +4,7 @@ import subprocess
 import sys
 
 FILES = (
+    "BrowserUI/Sources/ChatModsBrowserFilter.swift",
     "Display/Source/ChatModsInterfaceIcons.swift",
     "Display/Source/Navigation/ChatModsSplitLayout.swift",
     "Display/Source/Navigation/ChatModsWindowMotion.swift",

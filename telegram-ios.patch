@@ -1,5 +1,5 @@
 diff --git a/Telegram/BUILD b/Telegram/BUILD
-index 50927814..d5e1bf2c 100644
+index 50927814..f1988274 100644
 --- a/Telegram/BUILD
 +++ b/Telegram/BUILD
 @@ -105,6 +105,11 @@ config_setting(
@@ -93,7 +93,7 @@ index 50927814..d5e1bf2c 100644
      <key>CFBundlePackageType</key>
      <string>APPL</string>
      <key>CFBundleSignature</key>
-@@ -2048,14 +2098,19 @@ ios_application(
+@@ -2048,14 +2098,20 @@ ios_application(
          ":VersionInfoPlist",
          ":RequiredDeviceCapabilitiesPlist",
          ":UrlTypesInfoPlist",
@@ -113,6 +113,7 @@ index 50927814..d5e1bf2c 100644
 +        "Telegram-iOS/ExteraPreview.png",
 +        "Telegram-iOS/ExteraIcons.json",
 +        "Telegram-iOS/ExteraInterfaceIcons.plist",
++        "Telegram-iOS/ExteraBrowserRules.plist",
      ] + ([":WidgetRuntimeExtension_ExtensionPoint"] if telegram_has_widget_runtime_extension else []),
      frameworks = [
          ":MtProtoKitFramework",
@@ -762,7 +763,7 @@ index b50cc0e2..2e7a15f6 100644
      }
      
 diff --git a/submodules/BrowserUI/Sources/BrowserScreen.swift b/submodules/BrowserUI/Sources/BrowserScreen.swift
-index 130cd3e4..04c7829f 100644
+index 130cd3e4..07e1b5d6 100644
 --- a/submodules/BrowserUI/Sources/BrowserScreen.swift
 +++ b/submodules/BrowserUI/Sources/BrowserScreen.swift
 @@ -946,6 +946,8 @@ public class BrowserScreen: ViewController, MinimizableController {
@@ -811,6 +812,309 @@ index 130cd3e4..04c7829f 100644
                  } else {
                      items.append(.custom(fontItem, false))
                      items.append(.separator)
+@@ -1371,6 +1388,15 @@ public class BrowserScreen: ViewController, MinimizableController {
+                 }
+                 
+                 if case .webPage = contentState.contentType {
++                    if let web = content as? BrowserWebContent, let filter = web.modsFilter {
++                        let glyph = filter.isEnabled ? "shield.lefthalf.filled" : "shield"
++                        items.append(.action(ContextMenuActionItem(text: "Блокировщик рекламы", textLayout: .secondLineWithValue(filter.status), icon: { theme in
++                            return generateTintedImage(image: UIImage(systemName: glyph), color: theme.contextMenu.primaryColor)
++                        }, action: { [weak web] _, action in
++                            action(.default)
++                            web?.toggleModsFilter()
++                        })))
++                    }
+                     items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.WebBrowser_Reload, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Instant View/Settings/Reload"), color: theme.contextMenu.primaryColor) }, action: { (controller, action) in
+                         performAction.invoke(.reload)
+                         action(.default)
+diff --git a/submodules/BrowserUI/Sources/BrowserWebContent.swift b/submodules/BrowserUI/Sources/BrowserWebContent.swift
+index 37efac8c..9af0b601 100644
+--- a/submodules/BrowserUI/Sources/BrowserWebContent.swift
++++ b/submodules/BrowserUI/Sources/BrowserWebContent.swift
+@@ -207,6 +207,32 @@ final class BrowserWebContent: UIView, BrowserContent, WKNavigationDelegate, WKU
+     private var presentationData: PresentationData
+     
+     let webView: WebView
++    private(set) var modsFilter: ChatModsBrowserFilter?
++    private var modsLoadVersion = 0
++    private var modsReloadableUrl: URL?
++
++    private func loadBrowserRequest(_ request: URLRequest) {
++        self.modsLoadVersion &+= 1
++        let version = self.modsLoadVersion
++        guard let filter = self.modsFilter else {
++            self.webView.load(request)
++            return
++        }
++        filter.whenReady { [weak self] in
++            guard let self, self.modsLoadVersion == version else { return }
++            self.webView.load(request)
++        }
++    }
++
++    func toggleModsFilter() {
++        let version = self.modsLoadVersion
++        let previous = self.webView.url
++        self.modsFilter?.toggle { [weak self] in
++            guard let self, version == self.modsLoadVersion, let previous, previous == self.modsReloadableUrl,
++                  previous == self.webView.url, !self.webView.isLoading else { return }
++            self.webView.reload()
++        }
++    }
+     var readability: Readability?
+     
+     private let errorView: ComponentHostView<Empty>
+@@ -344,8 +370,11 @@ final class BrowserWebContent: UIView, BrowserContent, WKNavigationDelegate, WKU
+         self.webView.backgroundColor = presentationData.theme.list.plainBackgroundColor
+         self.webView.alpha = 0.0
+         
++        if let scheme = request?.url?.scheme?.lowercased(), scheme == "http" || scheme == "https" {
++            self.modsFilter = ChatModsBrowserFilter.bind(self.webView.configuration.userContentController)
++        }
+         if let request {
+-            self.webView.load(request)
++            self.loadBrowserRequest(request)
+         }
+         
+         self.webView.allowsBackForwardNavigationGestures = true
+@@ -731,6 +760,7 @@ final class BrowserWebContent: UIView, BrowserContent, WKNavigationDelegate, WKU
+     }
+     
+     func stop() {
++        self.modsLoadVersion &+= 1
+         self.webView.stopLoading()
+     }
+     
+@@ -757,7 +787,10 @@ final class BrowserWebContent: UIView, BrowserContent, WKNavigationDelegate, WKU
+         guard let url = URL(string: finalUrl) else {
+             return
+         }
+-        self.webView.load(URLRequest(url: url))
++        if self.modsFilter == nil, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
++            self.modsFilter = ChatModsBrowserFilter.bind(self.webView.configuration.userContentController)
++        }
++        self.loadBrowserRequest(URLRequest(url: url))
+     }
+     
+     func scrollToTop() {
+@@ -928,6 +961,9 @@ final class BrowserWebContent: UIView, BrowserContent, WKNavigationDelegate, WKU
+         guard navigationAction.targetFrame?.isMainFrame == true, let url = navigationAction.request.url, let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme) else {
+             return
+         }
++        self.modsLoadVersion &+= 1
++        let isForm = navigationAction.navigationType == .formSubmitted || navigationAction.navigationType == .formResubmitted
++        self.modsReloadableUrl = !isForm && navigationAction.request.httpMethod == "GET" ? url : nil
+         self.pendingMainFrameUrl = url
+     }
+         
+diff --git a/submodules/BrowserUI/Sources/ChatModsBrowserFilter.swift b/submodules/BrowserUI/Sources/ChatModsBrowserFilter.swift
+new file mode 100644
+index 00000000..1a8cce05
+--- /dev/null
++++ b/submodules/BrowserUI/Sources/ChatModsBrowserFilter.swift
+@@ -0,0 +1,201 @@
++import Foundation
++@preconcurrency import WebKit
++
++/// The app bundles only simple selectors and hosts, never executable filter code.
++/// Keep JSON construction off the main thread, including on the first cold launch.
++struct ChatModsBrowserRules {
++    let domains: [String]
++    let selectors: [String]
++    let version: String
++
++    static func bundled() -> Self? {
++        guard let url = Bundle.main.url(forResource: "ExteraBrowserRules", withExtension: "plist"),
++              let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count <= 5_000_000,
++              let value = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
++              let version = value["version"] as? String, version.utf8.count == 16,
++              let domains = value["domains"] as? [String], !domains.isEmpty, domains.count <= 60000,
++              let selectors = value["selectors"] as? [String], selectors.count <= 15000 else { return nil }
++        return Self(domains: domains, selectors: selectors, version: version)
++    }
++
++    var identifier: String { "org.exteragram.browser.v1-" + self.version }
++
++    func encoded() -> String? {
++        // Only a fixed ASCII grammar is admitted. No general regex, URL, path,
++        // script, remote resource, or user input is spliced into a rule.
++        var result = "["
++        result.reserveCapacity(240 * self.domains.count + 24 * self.selectors.count)
++        func letterOrDigit(_ c: UInt8) -> Bool {
++            return (97...122).contains(c) || (48...57).contains(c)
++        }
++        for domain in self.domains {
++            guard (4...253).contains(domain.utf8.count), domain.contains("."),
++                  domain.utf8.allSatisfy({ letterOrDigit($0) || $0 == 45 || $0 == 46 }) else { return nil }
++            let escaped = domain.replacingOccurrences(of: ".", with: "[.]")
++            if result.last != "[" { result.append(",") }
++            result += #"{"trigger":{"url-filter":"^https?://([^/:?#]+[.])?\#(escaped)[/:]","load-type":["third-party"],"resource-type":["image","style-sheet","script","font","raw","svg-document","media"]},"action":{"type":"block"}}"#
++        }
++        for offset in stride(from: 0, to: self.selectors.count, by: 80) {
++            let group = self.selectors[offset..<min(offset + 80, self.selectors.count)]
++            for selector in group {
++                guard (3...81).contains(selector.utf8.count), selector.first == "." || selector.first == "#",
++                      selector.utf8.dropFirst().allSatisfy({ letterOrDigit($0) || (65...90).contains($0) || $0 == 95 || $0 == 45 }) else { return nil }
++            }
++            if result.last != "[" { result.append(",") }
++            result += #"{"trigger":{"url-filter":".*"},"action":{"type":"css-display-none","selector":"\#(group.joined(separator: ","))"}}"#
++        }
++        result.append("]")
++        return result
++    }
++}
++
++@MainActor
++private final class ChatModsBrowserRuleStore {
++    static let shared = ChatModsBrowserRuleStore()
++    private var active: WKContentRuleList?
++    private var requests: [(WKContentRuleList?) -> Void] = []
++    private(set) var domainCount = 0
++
++    func prepare(_ completion: @escaping (WKContentRuleList?) -> Void) {
++        if let active = self.active { completion(active); return }
++        self.requests.append(completion)
++        guard self.requests.count == 1 else { return }
++        DispatchQueue.global(qos: .userInitiated).async {
++            let rules = ChatModsBrowserRules.bundled()
++            DispatchQueue.main.async {
++                let ruleStore: WKContentRuleListStore? = WKContentRuleListStore.default()
++                guard let rules, let store = ruleStore else { self.finish(nil); return }
++                self.domainCount = rules.domains.count
++                store.lookUpContentRuleList(forIdentifier: rules.identifier) { [weak self] list, _ in
++                    guard let self else { return }
++                    if let list { self.finish(list); return }
++                    DispatchQueue.global(qos: .userInitiated).async {
++                        let json = rules.encoded()
++                        DispatchQueue.main.async {
++                            guard let json else { self.finish(nil); return }
++                            store.compileContentRuleList(forIdentifier: rules.identifier, encodedContentRuleList: json) { list, _ in
++                                self.finish(list)
++                            }
++                        }
++                    }
++                }
++            }
++        }
++    }
++
++    private func finish(_ list: WKContentRuleList?) {
++        self.active = list
++        let callbacks = self.requests
++        self.requests.removeAll()
++        for callback in callbacks { callback(list) }
++    }
++}
++
++/// One binding per content controller. A window opened by a site can share
++/// its parent's controller. Never clear rule lists owned by Telegram.
++@MainActor
++final class ChatModsBrowserFilter {
++    static let key = "ChatMods.browser.adBlock"
++    private static let bindings = NSMapTable<WKUserContentController, ChatModsBrowserFilter>.weakToWeakObjects()
++    private weak var content: WKUserContentController?
++    private var installed: WKContentRuleList?
++    private var observer: NSObjectProtocol?
++    private var pending: [() -> Void] = []
++    private var loading = false
++    private var navigationTimedOut = false
++    private var afterInstallation: (() -> Void)?
++    private var revision = 0
++    private var failed = false
++    private var enabled = UserDefaults.standard.bool(forKey: ChatModsBrowserFilter.key)
++
++    static func bind(_ controller: WKUserContentController) -> ChatModsBrowserFilter {
++        if let existing = self.bindings.object(forKey: controller) { return existing }
++        let filter = ChatModsBrowserFilter(controller)
++        self.bindings.setObject(filter, forKey: controller)
++        return filter
++    }
++
++    private init(_ controller: WKUserContentController) {
++        self.content = controller
++        self.observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main) { [weak self] _ in
++            DispatchQueue.main.async { self?.synchronize() }
++        }
++    }
++
++    deinit {
++        if let observer = self.observer { NotificationCenter.default.removeObserver(observer) }
++    }
++
++    var isEnabled: Bool { self.enabled }
++    var isActive: Bool { self.installed != nil }
++
++    var status: String {
++        if !self.enabled { return "Выключен" }
++        if self.installed != nil { return "Включён · доменов в правилах \(ChatModsBrowserRuleStore.shared.domainCount)" }
++        return self.failed ? "Не удалось применить правила" : "Подготовка правил…"
++    }
++
++    func toggle(afterChange: @escaping () -> Void) {
++        self.synchronize()
++        UserDefaults.standard.set(!self.enabled, forKey: Self.key)
++        self.synchronize()
++        // A slow first compile can release waiting navigations. A user who
++        // turns filtering on for an open page only needs a reload once active.
++        if self.loading { self.afterInstallation = afterChange }
++        else if !self.failed { afterChange() }
++    }
++
++    private func synchronize() {
++        let value = UserDefaults.standard.bool(forKey: Self.key)
++        guard self.enabled != value else { return }
++        self.enabled = value
++        self.failed = false
++        self.revision &+= 1
++        self.afterInstallation = nil
++        self.navigationTimedOut = false
++        self.loading = false
++        if let installed = self.installed {
++            self.content?.remove(installed)
++            self.installed = nil
++        }
++        if value { self.whenReady({}) }
++        else { self.finishPending() }
++    }
++
++    /// Hold a new top-level request only until rules are installed or
++    /// preparation fails. A bad resource must not permanently hang navigation.
++    func whenReady(_ completion: @escaping () -> Void) {
++        self.synchronize()
++        guard self.enabled, self.installed == nil, !self.failed, !self.navigationTimedOut else { completion(); return }
++        self.pending.append(completion)
++        guard !self.loading else { return }
++        self.loading = true
++        let revision = self.revision
++        ChatModsBrowserRuleStore.shared.prepare { [weak self] list in
++            guard let self, self.enabled, self.revision == revision else { return }
++            self.loading = false
++            if let list, let content = self.content {
++                content.add(list)
++                self.installed = list
++            }
++            self.failed = self.installed == nil
++            let afterInstallation = self.afterInstallation
++            self.afterInstallation = nil
++            self.finishPending()
++            if !self.failed, self.revision == revision { afterInstallation?() }
++        }
++        if self.loading {
++            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
++                guard let self, self.revision == revision, self.loading else { return }
++                self.navigationTimedOut = true
++                self.finishPending()
++            }
++        }
++    }
++
++    private func finishPending() {
++        let callbacks = self.pending
++        self.pending.removeAll()
++        for callback in callbacks { callback() }
++    }
++}
 diff --git a/submodules/BrowserUI/Sources/ChatModsPdfSearchState.swift b/submodules/BrowserUI/Sources/ChatModsPdfSearchState.swift
 new file mode 100644
 index 00000000..e798346c
@@ -5875,10 +6179,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..ef3eaada
+index 00000000..6e401dc9
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2806 @@
+@@ -0,0 +1,2810 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -6694,6 +6998,9 @@ index 00000000..ef3eaada
 +                option("Отключить свайп по вкладкам", .disableTabSwipe)
 +            ], "Если выбранная вкладка недоступна, откроются чаты. В режиме одной кнопки нажмите на неё слева внизу, чтобы перейти к вкладкам, открыть поиск или вернуть панель. Для боковой панели на планшете сохраняется раскладка Telegram.")
 +        case .other:
++            section("Браузер", [
++                pref("Блокировщик рекламы", "browser.adBlock", note: "Скрывать рекламные блоки и блокировать сторонние рекламные и отслеживающие запросы.")
++            ], "Только во встроенном браузере Telegram. В меню страницы можно включить или отключить фильтр и перезагрузить сайт. Используются локальные правила EasyList и EasyPrivacy.")
 +            section("Настройки", [link(.backup, "externaldrive", "Экспорт, выборочный импорт и сброс")])
 +            section("Оформление", [row("Темы, акценты и обои", icon: "paintbrush") { $0.show(themeSettingsController(context: $0.context)) }, row("Взять акцент из обоев чата", icon: "eyedropper") { chatModsApplyWallpaperAccent(context: $0.context, controller: $0) }])
 +            section("История", [row("Ayu", icon: "clock.arrow.circlepath") { $0.show(chatModsAyuSettingsController(context: $0.context)) }])
@@ -7298,6 +7605,7 @@ index 00000000..ef3eaada
 +            "Сбросить выбранные разделы"
 +        ]),
 +        (.other, [
++            "Браузер", "Блокировщик рекламы", "EasyList", "EasyPrivacy",
 +            "Ayu",
 +            "Темы, акценты и обои"
 +        ]),
@@ -21317,7 +21625,7 @@ index 00000000..f0f35c90
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..cba4c9ba
+index 00000000..5297671d
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 @@ -0,0 +1,944 @@
@@ -21849,7 +22157,7 @@ index 00000000..cba4c9ba
 +        fileprivate var toggles: [String] {
 +            switch self {
 +            case .general:
-+                return ["exactCounts", "seconds", "haptics", "zalgo", "upload", "relativePresence", "hidePhone", "archiveOnPull", "noUnarchive"]
++                return ["browser.adBlock", "exactCounts", "seconds", "haptics", "zalgo", "upload", "relativePresence", "hidePhone", "archiveOnPull", "noUnarchive"]
 +            case .appearance:
 +                return ["navigation.drawer", "navigation.drawerImmersive", "feed.enabled", "feed.archived", "feed.badge", "player.extended", "player.colors", "player.miniColors", "player.rhythm", "player.particles", "player.rate", "player.speedPitch", "player.follow", "centerTitle", "stickyAvatar", "profile.tint", "chatThemes", "systemEmoji", "separateTitles", "md.progress", "md.sliders", "md.switches", "md.title", "md.tabs", "md.compose", "md.profile", "md.player"]
 +                    + [2, 3, 6, 10, 11, 12, 14, 16, 17, 18, 19, 20, 21].map { "appearance.\($0)" }

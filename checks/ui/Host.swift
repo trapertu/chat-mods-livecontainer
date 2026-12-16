@@ -1,4 +1,5 @@
 import UIKit
+@preconcurrency import WebKit
 import AVFoundation
 import AudioToolbox
 import Display
@@ -190,6 +191,7 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         try await self.checkCoverPalette(host)
         try self.checkMusicSpeed()
         try await self.checkProfileTint(host)
+        try await self.checkBrowser(host)
     }
 
     // Visualize the production AOSP samples using a real editor as the
@@ -547,6 +549,87 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
             CATransaction.commit()
             try await self.capture(enabled ? "28-profile" : "27-header")
         }
+    }
+
+
+    @MainActor
+    private func checkBrowser(_ host: UIView) async throws {
+        let d = UserDefaults.standard
+        let key = ChatModsBrowserFilter.key
+        let original = d.object(forKey: key)
+        d.set(false, forKey: key)
+        defer { d.set(original, forKey: key) }
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let web = WKWebView(frame: host.bounds, configuration: configuration)
+        web.overrideUserInterfaceStyle = .light
+        host.addSubview(web)
+        defer { web.stopLoading(); web.removeFromSuperview() }
+        let content = web.configuration.userContentController
+        let filter = ChatModsBrowserFilter.bind(content)
+        try self.assertUI(filter === ChatModsBrowserFilter.bind(content) && !filter.isActive && !filter.isEnabled, "One disabled binding per WebKit controller")
+        guard let bundled = ChatModsBrowserRules.bundled() else { throw Failure("No bundled browser rules") }
+        try self.assertUI(bundled.selectors.contains(".ad-leaderboard") && bundled.domains.count >= 20000, "Pinned WebKit data, \(bundled.domains.count) hosts, \(bundled.selectors.count) selectors")
+        let html = """
+        <!doctype html><html lang="ru"><head>
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+        <style>
+        body { margin: 0; padding: 82px 22px; background: #f3f5f8; color: #172433; font: 17px/1.45 -apple-system, sans-serif }
+        h1 { font-size: 30px; letter-spacing: -0.5px; line-height: 1.1; margin: 18px 0 }
+        p { margin: 12px 0 }
+        article { background: white; padding: 20px; border-radius: 18px }
+        aside { background: #ffe4a8; border: 1px solid #edc06a; padding: 24px; border-radius: 16px; margin-bottom: 16px }
+        small { font-size: 13px; font-weight: 600; color: #476283 }
+        </style></head>
+        <body><small>ПРОВЕРКА БРАУЗЕРА</small><h1>Новости города</h1>
+        <aside id="testbanner" class="ad-leaderboard">Рекламный блок</aside>
+        <article id="story"><small>СЕГОДНЯ</small><h1>Открылась новая набережная</h1>
+        <p>Пешеходная дорожка соединила два парка. Теперь от моста до пристани можно дойти за десять минут.</p></article>
+        </body></html>
+        """
+        func load() async throws -> String {
+            web.loadHTMLString(html, baseURL: URL(string: "https://exteragram-test.invalid/"))
+            for _ in 0..<240 {
+                try await Task.sleep(nanoseconds: 100_000_000)
+                if !web.isLoading {
+                    let script = "document.getElementById('story') ? [getComputedStyle(document.getElementById('testbanner')).display, getComputedStyle(document.getElementById('story')).display].join('/') : 'pending'"
+                    if let result = try? await web.evaluateJavaScript(script) as? String, result != "pending" { return result }
+                }
+            }
+            throw Failure("Local browser fixture timeout")
+        }
+        let before = try await load()
+        try self.assertUI(before == "block/block", "Unfiltered local page shows the ad and article")
+        try await self.capture("29-unfiltered")
+        let started = CACurrentMediaTime()
+        var callbacks = 0
+        filter.toggle { callbacks += 1 }
+        filter.whenReady { callbacks += 1 }
+        for _ in 0..<1200 {
+            if filter.isActive && callbacks == 2 { break }
+            if filter.status.contains("Не удалось") { break }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        self.note("WebKit prepare: \(String(format: "%.2f", CACurrentMediaTime() - started))s, \(filter.status)")
+        try self.assertUI(filter.isActive && callbacks == 2, "WebKit compiled and applied bundled filters; pending requests resumed exactly once")
+        let after = try await load()
+        try self.assertUI(after == "none/block", "Ad hidden, ordinary article unchanged")
+        try await self.capture("30-filtered")
+        filter.toggle { callbacks += 1 }
+        let restored = try await load()
+        try self.assertUI(restored == "block/block" && !filter.isActive && callbacks == 3, "Disabling removes only the exteraGram rule list")
+        let otherController = WKUserContentController()
+        let other = ChatModsBrowserFilter.bind(otherController)
+        defer { withExtendedLifetime(otherController) {} }
+        let loaded = CACurrentMediaTime()
+        filter.toggle { callbacks += 1 }
+        try self.assertUI(filter.isActive && callbacks == 4 && CACurrentMediaTime() - loaded < 2, "Re-enable uses a warm compiled list")
+        other.whenReady {}
+        try self.assertUI(other.isActive && other.isEnabled, "A second WebKit controller uses the same setting")
+        filter.toggle { callbacks += 1 }
+        other.whenReady {}
+        try self.assertUI(!filter.isActive && callbacks == 5 && !other.isEnabled && !other.isActive, "Restored browser switch state")
     }
 
 
