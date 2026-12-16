@@ -4240,6 +4240,182 @@ index 9b8d11dc..fdf90fb8 100644
          if highQualityPhoto {
              self.interaction?.editingState.setHighQualityPhoto(highQualityPhoto)
          }
+diff --git a/submodules/MediaPlayer/Sources/ChatModsMusicSpeed.swift b/submodules/MediaPlayer/Sources/ChatModsMusicSpeed.swift
+new file mode 100644
+index 00000000..4bc5f5c5
+--- /dev/null
++++ b/submodules/MediaPlayer/Sources/ChatModsMusicSpeed.swift
+@@ -0,0 +1,26 @@
++import Foundation
++import AudioToolbox
++
++/// Preserve Telegram's normal time-stretch unit unless a music track opts into
++/// linked pitch. All other MediaPlayer clients use the original default.
++public enum ChatModsMusicSpeed {
++    public static let key = "ChatMods.player.speedPitch"
++
++    public static func linkedPitch(music: Bool, defaults: UserDefaults = .standard) -> Bool {
++        return music && defaults.bool(forKey: "ChatMods.player.extended") && defaults.bool(forKey: self.key)
++    }
++
++    static func description(linkedPitch: Bool) -> AudioComponentDescription {
++        var result = AudioComponentDescription()
++        result.componentType = kAudioUnitType_FormatConverter
++        result.componentSubType = linkedPitch ? kAudioUnitSubType_Varispeed : kAudioUnitSubType_AUiPodTimeOther
++        result.componentManufacturer = kAudioUnitManufacturer_Apple
++        return result
++    }
++
++    @discardableResult
++    static func apply(_ rate: Double, to unit: AudioUnit, linkedPitch: Bool) -> OSStatus {
++        let parameter = linkedPitch ? kVarispeedParam_PlaybackRate : kTimePitchParam_Rate
++        return AudioUnitSetParameter(unit, parameter, kAudioUnitScope_Global, 0, Float32(rate), 0)
++    }
++}
+diff --git a/submodules/MediaPlayer/Sources/MediaPlayer.swift b/submodules/MediaPlayer/Sources/MediaPlayer.swift
+index 0aacfc1b..58b22ad9 100644
+--- a/submodules/MediaPlayer/Sources/MediaPlayer.swift
++++ b/submodules/MediaPlayer/Sources/MediaPlayer.swift
+@@ -133,6 +133,7 @@ private final class MediaPlayerContext {
+     private var continuePlayingWithoutSoundOnLostAudioSession: Bool
+     private let storeAfterDownload: (() -> Void)?
+     private let isAudioVideoMessage: Bool
++    private let linkMusicPitch: Bool
+     
+     private var seekId: Int = 0
+     
+@@ -154,7 +155,7 @@ private final class MediaPlayerContext {
+     
+     private var stoppedAtEnd = false
+     
+-    init(queue: Queue, audioSessionManager: ManagedAudioSession, playerStatus: Promise<MediaPlayerStatus>, audioLevelPipe: ValuePipe<Float>, audioFeatureTap: MediaPlayerAudioFeatureTap, postbox: Postbox, userLocation: MediaResourceUserLocation, userContentType: MediaResourceUserContentType, resourceReference: MediaResourceReference, tempFilePath: String?, limitedFileRange: Range<Int64>?, streamable: MediaPlayerStreaming, video: Bool, preferSoftwareDecoding: Bool, playAutomatically: Bool, enableSound: Bool, baseRate: Double, fetchAutomatically: Bool, playAndRecord: Bool, soundMuted: Bool, ambient: Bool, mixWithOthers: Bool, keepAudioSessionWhilePaused: Bool, continuePlayingWithoutSoundOnLostAudioSession: Bool, storeAfterDownload: (() -> Void)? = nil, isAudioVideoMessage: Bool) {
++    init(queue: Queue, audioSessionManager: ManagedAudioSession, playerStatus: Promise<MediaPlayerStatus>, audioLevelPipe: ValuePipe<Float>, audioFeatureTap: MediaPlayerAudioFeatureTap, postbox: Postbox, userLocation: MediaResourceUserLocation, userContentType: MediaResourceUserContentType, resourceReference: MediaResourceReference, tempFilePath: String?, limitedFileRange: Range<Int64>?, streamable: MediaPlayerStreaming, video: Bool, preferSoftwareDecoding: Bool, playAutomatically: Bool, enableSound: Bool, baseRate: Double, fetchAutomatically: Bool, playAndRecord: Bool, soundMuted: Bool, ambient: Bool, mixWithOthers: Bool, keepAudioSessionWhilePaused: Bool, continuePlayingWithoutSoundOnLostAudioSession: Bool, storeAfterDownload: (() -> Void)? = nil, isAudioVideoMessage: Bool, linkMusicPitch: Bool) {
+         assert(queue.isCurrent())
+         
+         self.queue = queue
+@@ -182,6 +183,7 @@ private final class MediaPlayerContext {
+         self.continuePlayingWithoutSoundOnLostAudioSession = continuePlayingWithoutSoundOnLostAudioSession
+         self.storeAfterDownload = storeAfterDownload
+         self.isAudioVideoMessage = isAudioVideoMessage
++        self.linkMusicPitch = linkMusicPitch && !isAudioVideoMessage && !video
+         
+         self.videoRenderer = VideoPlayerProxy(queue: queue)
+         
+@@ -411,7 +413,7 @@ private final class MediaPlayerContext {
+                 self.audioRenderer = nil
+                 
+                 let queue = self.queue
+-                renderer = MediaPlayerAudioRenderer(audioSession: .manager(self.audioSessionManager), forAudioVideoMessage: self.isAudioVideoMessage, playAndRecord: self.playAndRecord, soundMuted: self.soundMuted, ambient: self.ambient, mixWithOthers: self.mixWithOthers, forceAudioToSpeaker: self.forceAudioToSpeaker, baseRate: self.baseRate, audioLevelPipe: self.audioLevelPipe, audioFeatureTap: self.audioFeatureTap, updatedRate: { [weak self] in
++                renderer = MediaPlayerAudioRenderer(audioSession: .manager(self.audioSessionManager), forAudioVideoMessage: self.isAudioVideoMessage, linkMusicPitch: self.linkMusicPitch, playAndRecord: self.playAndRecord, soundMuted: self.soundMuted, ambient: self.ambient, mixWithOthers: self.mixWithOthers, forceAudioToSpeaker: self.forceAudioToSpeaker, baseRate: self.baseRate, audioLevelPipe: self.audioLevelPipe, audioFeatureTap: self.audioFeatureTap, updatedRate: { [weak self] in
+                     queue.async {
+                         if let strongSelf = self {
+                             strongSelf.tick()
+@@ -494,7 +496,7 @@ private final class MediaPlayerContext {
+                 self.lastStatusUpdateTimestamp = nil
+                 if self.enableSound {
+                     let queue = self.queue
+-                    let renderer = MediaPlayerAudioRenderer(audioSession: .manager(self.audioSessionManager), forAudioVideoMessage: self.isAudioVideoMessage, playAndRecord: self.playAndRecord, soundMuted: self.soundMuted, ambient: self.ambient, mixWithOthers: self.mixWithOthers, forceAudioToSpeaker: self.forceAudioToSpeaker, baseRate: self.baseRate, audioLevelPipe: self.audioLevelPipe, audioFeatureTap: self.audioFeatureTap, updatedRate: { [weak self] in
++                    let renderer = MediaPlayerAudioRenderer(audioSession: .manager(self.audioSessionManager), forAudioVideoMessage: self.isAudioVideoMessage, linkMusicPitch: self.linkMusicPitch, playAndRecord: self.playAndRecord, soundMuted: self.soundMuted, ambient: self.ambient, mixWithOthers: self.mixWithOthers, forceAudioToSpeaker: self.forceAudioToSpeaker, baseRate: self.baseRate, audioLevelPipe: self.audioLevelPipe, audioFeatureTap: self.audioFeatureTap, updatedRate: { [weak self] in
+                         queue.async {
+                             if let strongSelf = self {
+                                 strongSelf.tick()
+@@ -1144,11 +1146,11 @@ public final class MediaPlayer {
+         }
+     }
+     
+-    public init(audioSessionManager: ManagedAudioSession, postbox: Postbox, userLocation: MediaResourceUserLocation, userContentType: MediaResourceUserContentType, resourceReference: MediaResourceReference, tempFilePath: String? = nil, limitedFileRange: Range<Int64>? = nil, streamable: MediaPlayerStreaming, video: Bool, preferSoftwareDecoding: Bool, playAutomatically: Bool = false, enableSound: Bool, baseRate: Double = 1.0, fetchAutomatically: Bool, playAndRecord: Bool = false, soundMuted: Bool = false, ambient: Bool = false, mixWithOthers: Bool = false, keepAudioSessionWhilePaused: Bool = false, continuePlayingWithoutSoundOnLostAudioSession: Bool = false, storeAfterDownload: (() -> Void)? = nil, isAudioVideoMessage: Bool = false) {
++    public init(audioSessionManager: ManagedAudioSession, postbox: Postbox, userLocation: MediaResourceUserLocation, userContentType: MediaResourceUserContentType, resourceReference: MediaResourceReference, tempFilePath: String? = nil, limitedFileRange: Range<Int64>? = nil, streamable: MediaPlayerStreaming, video: Bool, preferSoftwareDecoding: Bool, playAutomatically: Bool = false, enableSound: Bool, baseRate: Double = 1.0, fetchAutomatically: Bool, playAndRecord: Bool = false, soundMuted: Bool = false, ambient: Bool = false, mixWithOthers: Bool = false, keepAudioSessionWhilePaused: Bool = false, continuePlayingWithoutSoundOnLostAudioSession: Bool = false, storeAfterDownload: (() -> Void)? = nil, isAudioVideoMessage: Bool = false, linkMusicPitch: Bool = false) {
+         let audioLevelPipe = self.audioLevelPipe
+         let audioFeatureTap = self.audioFeatureTap
+         self.queue.async {
+-            let context = MediaPlayerContext(queue: self.queue, audioSessionManager: audioSessionManager, playerStatus: self.statusValue, audioLevelPipe: audioLevelPipe, audioFeatureTap: audioFeatureTap, postbox: postbox, userLocation: userLocation, userContentType: userContentType, resourceReference: resourceReference, tempFilePath: tempFilePath, limitedFileRange: limitedFileRange, streamable: streamable, video: video, preferSoftwareDecoding: preferSoftwareDecoding, playAutomatically: playAutomatically, enableSound: enableSound, baseRate: baseRate, fetchAutomatically: fetchAutomatically, playAndRecord: playAndRecord, soundMuted: soundMuted, ambient: ambient, mixWithOthers: mixWithOthers, keepAudioSessionWhilePaused: keepAudioSessionWhilePaused, continuePlayingWithoutSoundOnLostAudioSession: continuePlayingWithoutSoundOnLostAudioSession, storeAfterDownload: storeAfterDownload, isAudioVideoMessage: isAudioVideoMessage)
++            let context = MediaPlayerContext(queue: self.queue, audioSessionManager: audioSessionManager, playerStatus: self.statusValue, audioLevelPipe: audioLevelPipe, audioFeatureTap: audioFeatureTap, postbox: postbox, userLocation: userLocation, userContentType: userContentType, resourceReference: resourceReference, tempFilePath: tempFilePath, limitedFileRange: limitedFileRange, streamable: streamable, video: video, preferSoftwareDecoding: preferSoftwareDecoding, playAutomatically: playAutomatically, enableSound: enableSound, baseRate: baseRate, fetchAutomatically: fetchAutomatically, playAndRecord: playAndRecord, soundMuted: soundMuted, ambient: ambient, mixWithOthers: mixWithOthers, keepAudioSessionWhilePaused: keepAudioSessionWhilePaused, continuePlayingWithoutSoundOnLostAudioSession: continuePlayingWithoutSoundOnLostAudioSession, storeAfterDownload: storeAfterDownload, isAudioVideoMessage: isAudioVideoMessage, linkMusicPitch: linkMusicPitch)
+             self.contextRef = Unmanaged.passRetained(context)
+         }
+     }
+diff --git a/submodules/MediaPlayer/Sources/MediaPlayerAudioRenderer.swift b/submodules/MediaPlayer/Sources/MediaPlayerAudioRenderer.swift
+index 6086d396..a9ecc7c5 100644
+--- a/submodules/MediaPlayer/Sources/MediaPlayerAudioRenderer.swift
++++ b/submodules/MediaPlayer/Sources/MediaPlayerAudioRenderer.swift
+@@ -224,6 +224,8 @@ private final class AudioPlayerRendererContext {
+     
+     let audioSession: MediaPlayerAudioSessionControl
+     let forAudioVideoMessage: Bool
++    private let linkMusicPitch: Bool
++    private var usesVarispeed = false
+     let useVoiceProcessingMode: Bool
+     let controlTimebase: CMTimebase
+     let updatedRate: () -> Void
+@@ -272,11 +274,12 @@ private final class AudioPlayerRendererContext {
+         }
+     }
+     
+-    init(controlTimebase: CMTimebase, audioSession: MediaPlayerAudioSessionControl, forAudioVideoMessage: Bool, playAndRecord: Bool, useVoiceProcessingMode: Bool, soundMuted: Bool, ambient: Bool, mixWithOthers: Bool, forceAudioToSpeaker: Bool, baseRate: Double, audioLevelPipe: ValuePipe<Float>, audioFeatureTap: MediaPlayerAudioFeatureTap?, updatedRate: @escaping () -> Void, audioPaused: @escaping () -> Void) {
++    init(controlTimebase: CMTimebase, audioSession: MediaPlayerAudioSessionControl, forAudioVideoMessage: Bool, linkMusicPitch: Bool, playAndRecord: Bool, useVoiceProcessingMode: Bool, soundMuted: Bool, ambient: Bool, mixWithOthers: Bool, forceAudioToSpeaker: Bool, baseRate: Double, audioLevelPipe: ValuePipe<Float>, audioFeatureTap: MediaPlayerAudioFeatureTap?, updatedRate: @escaping () -> Void, audioPaused: @escaping () -> Void) {
+         assert(audioPlayerRendererQueue.isCurrent())
+         
+         self.audioSession = audioSession
+         self.forAudioVideoMessage = forAudioVideoMessage
++        self.linkMusicPitch = linkMusicPitch && !forAudioVideoMessage
+         self.forceAudioToSpeaker = forceAudioToSpeaker
+         self.baseRate = baseRate
+         self.audioLevelPipe = audioLevelPipe
+@@ -330,7 +333,7 @@ private final class AudioPlayerRendererContext {
+     fileprivate func setBaseRate(_ baseRate: Double) {
+         if let timePitchAudioUnit = self.timePitchAudioUnit, !self.baseRate.isEqual(to: baseRate) {
+             self.baseRate = baseRate
+-            AudioUnitSetParameter(timePitchAudioUnit, kTimePitchParam_Rate, kAudioUnitScope_Global, 0, Float32(baseRate), 0)
++            ChatModsMusicSpeed.apply(baseRate, to: timePitchAudioUnit, linkedPitch: self.usesVarispeed)
+             self.bufferContext.with { context in
+                 if case .playing = context.state {
+                     context.state = .playing(rate: baseRate, didSetRate: false)
+@@ -525,12 +528,13 @@ private final class AudioPlayerRendererContext {
+             }
+             
+             var timePitchNode: AUNode = 0
+-            var timePitchDescription = AudioComponentDescription()
+-            timePitchDescription.componentType = kAudioUnitType_FormatConverter
+-            timePitchDescription.componentSubType = kAudioUnitSubType_AUiPodTimeOther
+-            timePitchDescription.componentManufacturer = kAudioUnitManufacturer_Apple
+-            guard AUGraphAddNode(audioGraph, &timePitchDescription, &timePitchNode) == noErr else {
+-                return
++            self.usesVarispeed = self.linkMusicPitch
++            var timePitchDescription = ChatModsMusicSpeed.description(linkedPitch: self.usesVarispeed)
++            if AUGraphAddNode(audioGraph, &timePitchDescription, &timePitchNode) != noErr {
++                guard self.usesVarispeed else { return }
++                self.usesVarispeed = false
++                timePitchDescription = ChatModsMusicSpeed.description(linkedPitch: false)
++                guard AUGraphAddNode(audioGraph, &timePitchDescription, &timePitchNode) == noErr else { return }
+             }
+             
+             var mixerNode: AUNode = 0
+@@ -595,7 +599,7 @@ private final class AudioPlayerRendererContext {
+             guard AUGraphNodeInfo(audioGraph, timePitchNode, &timePitchDescription, &maybeTimePitchAudioUnit) == noErr, let timePitchAudioUnit = maybeTimePitchAudioUnit else {
+                 return
+             }
+-            AudioUnitSetParameter(timePitchAudioUnit, kTimePitchParam_Rate, kAudioUnitScope_Global, 0, Float32(self.baseRate), 0)
++            ChatModsMusicSpeed.apply(self.baseRate, to: timePitchAudioUnit, linkedPitch: self.usesVarispeed)
+             
+             var maybeMixerAudioUnit: AudioComponentInstance?
+             guard AUGraphNodeInfo(audioGraph, mixerNode, &mixerDescription, &maybeMixerAudioUnit) == noErr, let mixerAudioUnit = maybeMixerAudioUnit else {
+@@ -935,7 +939,7 @@ public final class MediaPlayerAudioRenderer {
+     private let audioClock: CMClock
+     public let audioTimebase: CMTimebase
+     
+-    public init(audioSession: MediaPlayerAudioSessionControl, forAudioVideoMessage: Bool = false, playAndRecord: Bool, useVoiceProcessingMode: Bool = false, soundMuted: Bool, ambient: Bool, mixWithOthers: Bool, forceAudioToSpeaker: Bool, baseRate: Double, audioLevelPipe: ValuePipe<Float>, audioFeatureTap: MediaPlayerAudioFeatureTap? = nil, updatedRate: @escaping () -> Void, audioPaused: @escaping () -> Void) {
++    public init(audioSession: MediaPlayerAudioSessionControl, forAudioVideoMessage: Bool = false, linkMusicPitch: Bool = false, playAndRecord: Bool, useVoiceProcessingMode: Bool = false, soundMuted: Bool, ambient: Bool, mixWithOthers: Bool, forceAudioToSpeaker: Bool, baseRate: Double, audioLevelPipe: ValuePipe<Float>, audioFeatureTap: MediaPlayerAudioFeatureTap? = nil, updatedRate: @escaping () -> Void, audioPaused: @escaping () -> Void) {
+         var audioClock: CMClock?
+         CMAudioClockCreate(allocator: nil, clockOut: &audioClock)
+         if audioClock == nil {
+@@ -952,7 +956,7 @@ public final class MediaPlayerAudioRenderer {
+         self.audioTimebase = audioTimebase!
+         
+         audioPlayerRendererQueue.async {
+-            let context = AudioPlayerRendererContext(controlTimebase: audioTimebase!, audioSession: audioSession, forAudioVideoMessage: forAudioVideoMessage, playAndRecord: playAndRecord, useVoiceProcessingMode: useVoiceProcessingMode, soundMuted: soundMuted, ambient: ambient, mixWithOthers: mixWithOthers, forceAudioToSpeaker: forceAudioToSpeaker, baseRate: baseRate, audioLevelPipe: audioLevelPipe, audioFeatureTap: audioFeatureTap, updatedRate: updatedRate, audioPaused: audioPaused)
++            let context = AudioPlayerRendererContext(controlTimebase: audioTimebase!, audioSession: audioSession, forAudioVideoMessage: forAudioVideoMessage, linkMusicPitch: linkMusicPitch, playAndRecord: playAndRecord, useVoiceProcessingMode: useVoiceProcessingMode, soundMuted: soundMuted, ambient: ambient, mixWithOthers: mixWithOthers, forceAudioToSpeaker: forceAudioToSpeaker, baseRate: baseRate, audioLevelPipe: audioLevelPipe, audioFeatureTap: audioFeatureTap, updatedRate: updatedRate, audioPaused: audioPaused)
+             self.contextRef = Unmanaged.passRetained(context)
+         }
+     }
 diff --git a/submodules/PeerInfoUI/Sources/ChatModsLinkKit.swift b/submodules/PeerInfoUI/Sources/ChatModsLinkKit.swift
 new file mode 100644
 index 00000000..33a6e17c
@@ -5699,10 +5875,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..e5538559
+index 00000000..ad328aa7
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2801 @@
+@@ -0,0 +1,2805 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -6430,7 +6606,11 @@ index 00000000..e5538559
 +                pref("Ритмический фон", "player.rhythm", note: "Меняет интенсивность фона по басам."),
 +                pref("Частицы", "player.particles")
 +            ], "Анимации отключаются при экономии энергии и уменьшении движения.")
-+            section("Воспроизведение", [pref("Скорость для всех треков", "player.rate", note: "Удерживайте кнопку скорости в развёрнутом плеере для точной настройки.")])
++            var playbackRows = [pref("Скорость для всех треков", "player.rate", note: "Удерживайте кнопку скорости в развёрнутом плеере для точной настройки.")]
++            if flag("player.extended") {
++                playbackRows.append(pref("Менять высоту тона", "player.speedPitch", note: "При ускорении музыка звучит выше, при замедлении — ниже. Применяется со следующего трека."))
++            }
++            section("Воспроизведение", playbackRows)
 +            section("Тексты песен", [
 +                pref("Искать текст в сети", "player.lyrics", note: "В расширенном плеере нажмите «Загрузить текст» для нужного трека. В обычном плеере появится кнопка слева под шкалой."),
 +                pref("LRCLIB", "player.LRCLIB", true),
@@ -7122,7 +7302,7 @@ index 00000000..e5538559
 +            "Темы, акценты и обои"
 +        ]),
 +        (.icons, ["Наборы интерфейса", "Solar", "Remix", "Создать набор", "Редактировать набор", "Импортировать .icons", "Нижняя панель"]),
-+        (.player, ["Расширенный плеер", "Режим плеера", "Обложка", "Очередь", "Цвета из обложки", "Цвета мини-плеера", "Ритмический фон", "Частицы", "Скорость для всех треков", "Тексты песен", "Искать текст в сети", "LRCLIB", "LrcMux", "Better Lyrics", "Под строкой", "Транслит", "Подсветка строки", "Прокручивать за музыкой"]),
++        (.player, ["Расширенный плеер", "Режим плеера", "Обложка", "Очередь", "Цвета из обложки", "Цвета мини-плеера", "Ритмический фон", "Частицы", "Скорость для всех треков", "Менять высоту тона", "Тексты песен", "Искать текст в сети", "LRCLIB", "LrcMux", "Better Lyrics", "Под строкой", "Транслит", "Подсветка строки", "Прокручивать за музыкой"]),
 +        (.launcher, []),
 +        (.incoming, []),
 +        (.outgoing, []),
@@ -20283,9 +20463,18 @@ index 6182073c..7c7a7192 100644
                  appliedVoipList.append(appliedVoip)
              }
 diff --git a/submodules/TelegramUI/Sources/SharedMediaPlayer.swift b/submodules/TelegramUI/Sources/SharedMediaPlayer.swift
-index fcfa7ce1..654021ae 100644
+index fcfa7ce1..5e6179ef 100644
 --- a/submodules/TelegramUI/Sources/SharedMediaPlayer.swift
 +++ b/submodules/TelegramUI/Sources/SharedMediaPlayer.swift
+@@ -243,7 +243,7 @@ final class SharedMediaPlayer {
+                             case .voice, .music:
+                                 switch playbackData.source {
+                                     case let .telegramFile(fileReference, _, _):
+-                                    strongSelf.playbackItem = .audio(MediaPlayer(audioSessionManager: strongSelf.audioSession, postbox: strongSelf.engine.account.postbox, userLocation: .other,  userContentType: .audio, resourceReference: fileReference.resourceReference(fileReference.media.resource), streamable: playbackData.type == .music ? .conservative : .none, video: false, preferSoftwareDecoding: false, enableSound: true, baseRate: rateValue, fetchAutomatically: true, playAndRecord: controlPlaybackWithProximity, isAudioVideoMessage: playbackData.type == .voice))
++                                    strongSelf.playbackItem = .audio(MediaPlayer(audioSessionManager: strongSelf.audioSession, postbox: strongSelf.engine.account.postbox, userLocation: .other,  userContentType: .audio, resourceReference: fileReference.resourceReference(fileReference.media.resource), streamable: playbackData.type == .music ? .conservative : .none, video: false, preferSoftwareDecoding: false, enableSound: true, baseRate: rateValue, fetchAutomatically: true, playAndRecord: controlPlaybackWithProximity, isAudioVideoMessage: playbackData.type == .voice, linkMusicPitch: ChatModsMusicSpeed.linkedPitch(music: playbackData.type == .music)))
+                                 }
+                             case .instantVideo:
+                                 if let mediaManager = strongSelf.mediaManager, let context = strongSelf.context, let item = item as? MessageMediaPlaylistItem {
 @@ -412,6 +412,20 @@ final class SharedMediaPlayer {
                  }
              }
@@ -20967,7 +21156,7 @@ index 00000000..f0f35c90
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 new file mode 100644
-index 00000000..7ed089c9
+index 00000000..3749e06c
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsAppearance.swift
 @@ -0,0 +1,944 @@
@@ -21501,7 +21690,7 @@ index 00000000..7ed089c9
 +            case .general:
 +                return ["exactCounts", "seconds", "haptics", "zalgo", "upload", "relativePresence", "hidePhone", "archiveOnPull", "noUnarchive"]
 +            case .appearance:
-+                return ["navigation.drawer", "navigation.drawerImmersive", "feed.enabled", "feed.archived", "feed.badge", "player.extended", "player.colors", "player.miniColors", "player.rhythm", "player.particles", "player.rate", "player.follow", "centerTitle", "stickyAvatar", "chatThemes", "systemEmoji", "separateTitles", "md.progress", "md.sliders", "md.switches", "md.title", "md.tabs", "md.compose", "md.profile", "md.player"]
++                return ["navigation.drawer", "navigation.drawerImmersive", "feed.enabled", "feed.archived", "feed.badge", "player.extended", "player.colors", "player.miniColors", "player.rhythm", "player.particles", "player.rate", "player.speedPitch", "player.follow", "centerTitle", "stickyAvatar", "chatThemes", "systemEmoji", "separateTitles", "md.progress", "md.sliders", "md.switches", "md.title", "md.tabs", "md.compose", "md.profile", "md.player"]
 +                    + [2, 3, 6, 10, 11, 12, 14, 16, 17, 18, 19, 20, 21].map { "appearance.\($0)" }
 +            case .chats:
 +                return ["translateDraft", "disableMarkdown", "exportHistory", "exportPNG", "export.source", "export.authors", "export.time", "export.watermark", "reply.colors", "reply.emoji", "reply.background", "recentStickers", "quickAttach", "quickStickers", "reverseImage", "hideReactions.private", "hideReactions.groups", "hideReactions.channels", "wideFeed", "wideChannels", "ai.editor", "ai.summaries", "ai.instantView", "adminShortcuts", "nextChannel", "nextTopic", "pollCounts", "menu.copy", "menu.save", "menu.savedMessages", "menu.resend", "menu.clear", "menu.history", "menu.author", "menu.report", "groupMenu"]

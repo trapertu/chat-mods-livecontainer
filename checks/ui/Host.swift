@@ -1,4 +1,6 @@
 import UIKit
+import AVFoundation
+import AudioToolbox
 import Display
 import TelegramUIPreferences
 
@@ -185,6 +187,7 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         try await self.checkWindowMotion(host)
         try await self.checkPlayer(host)
         try await self.checkCoverPalette(host)
+        try self.checkMusicSpeed()
     }
 
     // Visualize the production AOSP samples using a real editor as the
@@ -408,6 +411,65 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         }
         try self.assertUI(cases == 24, "Checked accent and text contrast on 24 cover/surface pairs")
         try await self.capture("26-palette")
+    }
+
+
+    private func checkMusicSpeed() throws {
+        typealias Speed = ChatModsMusicSpeed
+        let suite = "exteraGram.preview.speed." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure("No isolated music settings") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: Speed.key)
+        try self.assertUI(!Speed.linkedPitch(music: true, defaults: defaults), "Standard player keeps the native time-stretch unit")
+        defaults.set(true, forKey: ChatModsPlayerMode.enabledKey)
+        try self.assertUI(Speed.linkedPitch(music: true, defaults: defaults) && !Speed.linkedPitch(music: false, defaults: defaults), "Pitch follows rate only in the extended music player")
+        try self.assertUI(Speed.description(linkedPitch: false).componentSubType == kAudioUnitSubType_AUiPodTimeOther, "Voice and video keep their original audio component")
+
+        let sampleRate = 44100.0
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2),
+              let tone = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 88200),
+              let destination = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024),
+              let channels = tone.floatChannelData else { throw Failure("Cannot prepare PCM buffers") }
+        tone.frameLength = tone.frameCapacity
+        for i in 0..<Int(tone.frameLength) {
+            let value = Float(0.35 * sin(2 * Double.pi * 440.0 * Double(i) / sampleRate))
+            channels[0][i] = value
+            channels[1][i] = value
+        }
+        for rate in [0.75, 1.0, 1.5] {
+            let engine = AVAudioEngine()
+            let source = AVAudioPlayerNode()
+            let unit = AVAudioUnitVarispeed()
+            let actual = unit.audioComponentDescription
+            let expected = Speed.description(linkedPitch: true)
+            guard actual.componentType == expected.componentType, actual.componentSubType == expected.componentSubType, actual.componentManufacturer == expected.componentManufacturer else { throw Failure("Unexpected speed component") }
+            engine.attach(source)
+            engine.attach(unit)
+            engine.connect(source, to: unit, format: format)
+            engine.connect(unit, to: engine.mainMixerNode, format: format)
+            try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 1024)
+            engine.prepare()
+            try engine.start()
+            defer { source.stop(); engine.stop() }
+            guard Speed.apply(rate, to: unit.audioUnit, linkedPitch: true) == noErr else { throw Failure("Could not set playback rate") }
+            source.scheduleBuffer(tone)
+            source.play()
+            var previous: Float = 0
+            var crossings = 0
+            var frames = 0
+            for block in 0..<32 {
+                let status = try engine.renderOffline(1024, to: destination)
+                guard status == .success, let samples = destination.floatChannelData?[0] else { throw Failure("Offline render failed") }
+                if block < 4 { continue }
+                for i in 0..<Int(destination.frameLength) {
+                    if previous <= 0 && samples[i] > 0 { crossings += 1 }
+                    previous = samples[i]
+                }
+                frames += Int(destination.frameLength)
+            }
+            let measured = Double(crossings) * sampleRate / Double(max(1, frames))
+            try self.assertUI(frames > 20000 && abs(measured - 440 * rate) < 4, "Offline 440 Hz tone at \(rate)x rendered at \(Int(measured.rounded())) Hz")
+        }
     }
 
 

@@ -10,6 +10,7 @@ FILES = (
     "TelegramUIPreferences/Sources/ChatModsAppearance.swift",
     "TelegramUIPreferences/Sources/ChatModsLyrics.swift",
     "TelegramUIPreferences/Sources/ChatModsTTML.swift",
+    "MediaPlayer/Sources/ChatModsMusicSpeed.swift",
     "PhotoResources/Sources/ChatModsCoverPalette.swift",
     "TelegramUI/Sources/ChatModsPlayerDeck.swift",
     "TelegramUI/Sources/ChatModsEmbeddedLyrics.swift",
