@@ -194,6 +194,7 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         try await self.checkBrowser(host)
         try await self.checkBookmarks(host)
         try await self.checkLanguages()
+        try await self.checkLocalImageRules()
     }
 
     // Visualize the production AOSP samples using a real editor as the
@@ -720,6 +721,51 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         picker.tableView(picker.tableView, didSelectRowAt: IndexPath(row: 0, section: 0))
         try self.assertUI(selection == "pt-BR", "Selection returns the Telegram language code")
         try await Task.sleep(nanoseconds: 650_000_000)
+    }
+
+
+    @MainActor
+    private func checkLocalImageRules() async throws {
+        let portFile = self.documents.appendingPathComponent("loopback-port.txt")
+        guard let port = UInt16(try String(contentsOf: portFile, encoding: .ascii)), port > 0 else { throw Failure("No local image fixture") }
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 480), configuration: config)
+        defer { web.stopLoading() }
+        func images(_ page: String, host: String) async throws -> String {
+            guard host == "127.0.0.1" || host == "localhost", let url = URL(string: "http://\(host):\(port)/\(page)") else { throw Failure("Loopback URL") }
+            web.load(URLRequest(url: url))
+            for _ in 0..<160 {
+                try await Task.sleep(nanoseconds: 100_000_000)
+                if !web.isLoading {
+                    let script = "document.getElementById('page')?.textContent === '\(page)' ? Array.from(document.images, image => image.naturalWidth).join('/') : 'pending'"
+                    if let result = try? await web.evaluateJavaScript(script) as? String, result != "pending" { return result }
+                }
+            }
+            throw Failure("Loopback page timed out: \(page)")
+        }
+        let initial = try await images("off", host: "localhost")
+        try self.assertUI(initial == "1/1", "Two 1 px loopback images loaded without a list: \(initial)")
+        // Same generator as the bundled filters. The only test host is
+        // loopback; localhost is a different site in WebKit's load-type check.
+        let rules = ChatModsBrowserRules(domains: ["127.0.0.1"], selectors: [], version: "fixture")
+        let ruleStore: WKContentRuleListStore? = WKContentRuleListStore.default()
+        guard let json = rules.encoded(), let store = ruleStore else { throw Failure("No local test rules") }
+        let list: WKContentRuleList = try await withCheckedThrowingContinuation { continuation in
+            store.compileContentRuleList(forIdentifier: rules.identifier, encodedContentRuleList: json) { list, _ in
+                if let list { continuation.resume(returning: list) }
+                else { continuation.resume(throwing: Failure("Loopback rules failed to compile")) }
+            }
+        }
+        let content = web.configuration.userContentController
+        content.add(list)
+        let filtered = try await images("on", host: "localhost")
+        try self.assertUI(filtered == "1/0", "Only the third-party HTTP image is blocked: \(filtered)")
+        let firstParty = try await images("same", host: "127.0.0.1")
+        try self.assertUI(firstParty == "1/1", "First-party image and top-level page are allowed: \(firstParty)")
+        content.remove(list)
+        let restored = try await images("again", host: "localhost")
+        try self.assertUI(restored == "1/1", "Removing rules restores the HTTP image: \(restored)")
     }
 
 

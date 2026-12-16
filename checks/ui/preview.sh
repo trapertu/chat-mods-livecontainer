@@ -81,7 +81,12 @@ udid="$(cat "$build/device.txt")"
 data="$(xcrun simctl get_app_container "$udid" "$bundle" data)/Documents"
 mkdir -p "$data"
 rec=""
+fixture=""
 finish() {
+    if [[ -n "$fixture" ]]; then
+        kill -TERM "$fixture" 2>/dev/null || true
+        wait "$fixture" || true
+    fi
     if [[ -n "$rec" ]]; then
         kill -INT "$rec" 2>/dev/null || true
         for i in {1..100}; do
@@ -94,6 +99,14 @@ finish() {
     if [[ -f "$data/report.txt" ]]; then cp "$data/report.txt" "$out/"; cat "$data/report.txt"; fi
 }
 trap finish EXIT
+python3 checks/ui/localhost.py "$data/loopback-port.txt" &
+fixture=$!
+for i in {1..100}; do
+    if [[ -s "$data/loopback-port.txt" ]]; then break; fi
+    kill -0 "$fixture"
+    sleep 0.1
+done
+test -s "$data/loopback-port.txt"
 xcrun simctl io "$udid" recordVideo --codec=h264 --force "$out/editors.mp4" > "$out/recorder.log" 2>&1 &
 rec=$!
 for i in {1..100}; do
