@@ -194,6 +194,7 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         try await self.checkBrowser(host)
         try await self.checkBookmarks(host)
         try await self.checkLanguages()
+        try await self.checkSettingsLinks(host)
         try await self.checkLocalImageRules()
     }
 
@@ -772,6 +773,73 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         content.remove(list)
         let restored = try await images("again", host: "localhost")
         try self.assertUI(restored == "1/1", "Removing rules restores the HTTP image: \(restored)")
+    }
+
+
+    private func checkSettingsLinks(_ host: UIView) async throws {
+        let suite = "org.exteragram.test.badge." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure("No badge defaults") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let canvas = UIView(frame: host.bounds)
+        canvas.overrideUserInterfaceStyle = .light
+        canvas.backgroundColor = .systemGroupedBackground
+        host.addSubview(canvas)
+        defer { canvas.removeFromSuperview() }
+        let heading = UILabel(frame: CGRect(x: 22, y: host.safeAreaInsets.top + 10, width: canvas.bounds.width - 44, height: 40))
+        heading.font = .systemFont(ofSize: 24, weight: .bold)
+        heading.text = "Настройки чатов"
+        canvas.addSubview(heading)
+        let scroll = UIScrollView(frame: CGRect(x: 0, y: heading.frame.maxY + 10, width: host.bounds.width, height: host.bounds.height - heading.frame.maxY - 50))
+        scroll.contentInsetAdjustmentBehavior = .never
+        canvas.addSubview(scroll)
+        let entries = ChatModsSettingsLinks.all.filter { $0.page == .chats && $0.title != nil && $0.group == nil }
+        let panel = UIView(frame: CGRect(x: 15, y: 0, width: host.bounds.width - 30, height: CGFloat(entries.count) * 62))
+        panel.backgroundColor = .secondarySystemGroupedBackground
+        panel.layer.cornerRadius = 20
+        panel.layer.cornerCurve = .continuous
+        scroll.addSubview(panel)
+        scroll.contentSize = CGSize(width: scroll.bounds.width, height: panel.bounds.height)
+        let tint = UIColor(red: 0.13, green: 0.61, blue: 0.95, alpha: 1)
+        var buttonForTarget: UIButton?
+        var tapped = false
+        for (i, entry) in entries.enumerated() {
+            let row = UIButton(type: .custom)
+            row.frame = CGRect(x: 0, y: CGFloat(i) * 62, width: panel.bounds.width, height: 62)
+            row.addAction(UIAction { _ in tapped = true }, for: .touchUpInside)
+            panel.addSubview(row)
+            ChatModsSettingsLinkUI.attach(entry, to: row)
+            if entry.alias == "videoMessagesCamera" { buttonForTarget = row }
+            let title = entry.title ?? ""
+            let label = UILabel()
+            label.font = .systemFont(ofSize: 16)
+            label.text = title
+            label.numberOfLines = 2
+            let stack = UIStackView()
+            stack.axis = .horizontal
+            stack.alignment = .center
+            stack.isUserInteractionEnabled = false
+            stack.spacing = 6
+            stack.frame = row.bounds.insetBy(dx: 18, dy: 3)
+            row.addSubview(stack)
+            stack.addArrangedSubview(label)
+            if ChatModsSettingsLinks.badge(page: .chats, title: title, defaults: defaults) {
+                stack.addArrangedSubview(ChatModsSettingsLinkUI.newBadge(tint: tint))
+            }
+            stack.addArrangedSubview(UIView())
+            let line = UIView(frame: CGRect(x: 18, y: 61.5, width: row.bounds.width - 36, height: 0.5))
+            line.backgroundColor = .separator
+            row.addSubview(line)
+        }
+        try await self.capture("35-badges")
+        let url = "https://t.me/exteraSettings?s=videoMessagesCamera"
+        guard let link = ChatModsSettingsLinks.resolve(url), let target = link.title, let button = buttonForTarget else { throw Failure("Camera setting alias missing") }
+        try self.assertUI(button.menu?.children.count == 1 && !button.showsMenuAsPrimaryAction && button.accessibilityCustomActions?.count == 1, "Settings copy menu leaves the normal tap intact")
+        let revealed = ChatModsSettingsLinkUI.reveal(target, in: panel, scroll: scroll, tint: tint)
+        let frame = button.convert(button.bounds, to: canvas)
+        try self.assertUI(revealed && frame.minY >= scroll.frame.minY && frame.maxY < scroll.frame.maxY && !tapped, "Read-only link scrolls to the camera choice without tapping")
+        try await self.capture("36-link")
+        button.sendActions(for: .touchUpInside)
+        try self.assertUI(tapped, "Manual tap still works on a linked row")
     }
 
 

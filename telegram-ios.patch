@@ -6357,10 +6357,10 @@ index 00000000..194e05e1
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..ccc076cd
+index 00000000..9b58ecce
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2845 @@
+@@ -0,0 +1,2847 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import UserNotifications
@@ -6462,28 +6462,11 @@ index 00000000..ccc076cd
 +    return ModsScreen(context, .home)
 +}
 +
-+private enum ModsPage: String {
-+    case home = "exteraGram"
-+    case general = "Основные"
-+    case appearance = "Внешний вид"
-+    case chats = "Чаты"
-+    case other = "Другое"
-+    case backup = "Резервная копия"
-+    case player = "Музыкальный плеер"
-+    case navigation = "Навигация в приложении"
-+    case calculator = "Результаты вычислений"
-+    case swipe = "Действия свайпом"
-+    case incoming = "Входящие сообщения"
-+    case outgoing = "Исходящие сообщения"
-+    case pills = "Pill Stack"
-+    case pillCurrency = "Валюта виджета"
-+    case widget = "Редактор виджета"
-+    case icons = "Наборы иконок"
-+    case launcher = "Иконка приложения"
-+    case push = "Проверка уведомлений"
-+    case notificationAccounts = "Уведомления по аккаунтам"
-+    case folderRoles = "Роли в папках"
++public func chatModsSettingsController(context: AccountContext, destination: ChatModsSettingsLinks.Destination) -> ViewController {
++    return ModsScreen(context, destination.page, destination: destination)
 +}
++
++private typealias ModsPage = ChatModsSettingsPage
 +
 +private let modsBlue = UIColor(red: 0.13, green: 0.61, blue: 0.95, alpha: 1)
 +private let defaults = UserDefaults.standard
@@ -6689,10 +6672,14 @@ index 00000000..ccc076cd
 +    private var language: String { self.context.sharedContext.currentPresentationData.with { $0 }.strings.baseLanguageCode }
 +    private var radius: CGFloat { CGFloat(ChatModsAppearanceOption.customSectionRadius ?? 20) }
 +
-+    init(_ context: AccountContext, _ page: ModsPage) {
++    init(_ context: AccountContext, _ page: ModsPage, destination: ChatModsSettingsLinks.Destination? = nil) {
 +        self.context = context
 +        self.page = page
 +        super.init(navigationBarPresentationData: nil)
++        if let destination {
++            self.searchTarget = destination.title
++            if let group = destination.group { self.expanded.insert(group) }
++        }
 +        self.title = page.rawValue
 +        self.statusBar.statusBarStyle = .Ignore
 +    }
@@ -6852,7 +6839,9 @@ index 00000000..ccc076cd
 +            header.layoutMargins.top = 12
 +            let headerLine = stack(.horizontal, 6)
 +            headerLine.addArrangedSubview(label(title, 14, modsBlue, .semibold))
-+            if title == "Секции" { headerLine.addArrangedSubview(newBadge()) }
++            if title == "Секции", ChatModsSettingsLinks.badge(page: page, title: title) {
++                headerLine.addArrangedSubview(ChatModsSettingsLinkUI.newBadge(tint: modsBlue))
++            }
 +            headerLine.addArrangedSubview(UIView())
 +            header.addArrangedSubview(headerLine)
 +            if flag("separateTitles", true) { group.addArrangedSubview(header) }
@@ -6882,17 +6871,6 @@ index 00000000..ccc076cd
 +        content.addArrangedSubview(group)
 +    }
 +
-+    private func newBadge() -> UILabel {
-+        let badge = label(" NEW ", 10, .white, .bold)
-+        badge.backgroundColor = modsBlue
-+        badge.layer.cornerRadius = 4
-+        badge.clipsToBounds = true
-+        badge.heightAnchor.constraint(equalToConstant: 16).isActive = true
-+        badge.setContentHuggingPriority(.required, for: .horizontal)
-+        badge.setContentCompressionResistancePriority(.required, for: .horizontal)
-+        return badge
-+    }
-+
 +    private func row(_ title: String, _ value: String = "", icon: String = "", note: String = "", accessory: UIView? = nil, tap: ((ModsScreen) -> Void)? = nil) -> UIView {
 +        let line = stack(.horizontal, 12)
 +        inset(line, 11)
@@ -6902,12 +6880,13 @@ index 00000000..ccc076cd
 +            line.addArrangedSubview(symbol(icon, color))
 +        }
 +        let titleBlock = stack(.vertical, 3)
-+        let decorated = ["Вкладка по умолчанию", "Папка для сохранения", "Скрыть строку поиска", "Время на стикерах", "Результаты вычислений", "Валюты", "Единицы измерения", "Часовые пояса", "Слайдер зума", "Действия свайпом", "Создать виджет", "Стеклянное меню сообщения"]
++        let searchActive = page == .home && !(searchField.text ?? "").isEmpty
++        let destination = searchActive ? nil : ChatModsSettingsLinks.find(page: page, title: title)
 +        let headline = label(title, 16, title == "Создать виджет" ? modsBlue : .label)
-+        if decorated.contains(title) && !(note.count > 0 && page == .calculator) {
++        if !searchActive && ChatModsSettingsLinks.badge(page: page, title: title) {
 +            let captions = stack(.horizontal, 6)
 +            captions.addArrangedSubview(headline)
-+            captions.addArrangedSubview(newBadge())
++            captions.addArrangedSubview(ChatModsSettingsLinkUI.newBadge(tint: modsBlue))
 +            captions.addArrangedSubview(UIView())
 +            titleBlock.addArrangedSubview(captions)
 +        } else {
@@ -6926,6 +6905,7 @@ index 00000000..ccc076cd
 +        if let tap {
 +            let button = UIButton(type: .custom)
 +            button.accessibilityLabel = [title, note, value].filter { !$0.isEmpty }.joined(separator: ", ")
++            if let destination { ChatModsSettingsLinkUI.attach(destination, to: button) }
 +            line.isUserInteractionEnabled = false
 +            fit(line, to: button)
 +            button.addAction(UIAction { [weak self] _ in if let self { tap(self) } }, for: .touchUpInside)
@@ -7645,6 +7625,7 @@ index 00000000..ccc076cd
 +    }
 +
 +    private static let searchIndex: [(ModsPage, [String])] = [
++        (.home, ["Сообщество", "Канал exteraGram", "Чат сообщества", "Помочь с переводом", "На основе exteraGram"]),
 +        (.general, [
 +            "Сервис перевода",
 +            "Перевод сообщений",
@@ -7814,6 +7795,15 @@ index 00000000..ccc076cd
 +    }
 +
 +    private func searchSettings(_ query: String) {
++        if let link = ChatModsSettingsLinks.resolve(query) ?? ChatModsSettingsLinks.byName(query) {
++            section("Ссылка на настройку", [
++                row(link.title ?? link.page.rawValue, icon: "link", note: link.page.rawValue) { screen in
++                    screen.searchField.resignFirstResponder()
++                    screen.show(ModsScreen(screen.context, link.page, destination: link))
++                }
++            ])
++            return
++        }
 +        let terms = query.lowercased().replacingOccurrences(of: "ё", with: "е").split(whereSeparator: { $0.isWhitespace }).map { String($0) }
 +        let menu = "Меню сообщения"
 +        let details = ["Копировать фото", "Сохранить в Избранное", "Сохранить в галерею", "Повторить отправку", "Очистить", "История сообщений автора", "История правок", "Пожаловаться", "Детали"]
@@ -7854,22 +7844,27 @@ index 00000000..ccc076cd
 +        guard let target = searchTarget else { return }
 +        searchTarget = nil
 +        self.view.layoutIfNeeded()
-+        func find(_ view: UIView) -> UILabel? {
-+            if let label = view as? UILabel, let title = label.text, title == target || title.hasPrefix(target + "   ") { return label }
-+            for child in view.subviews {
-+                if let result = find(child) { return result }
++        if !ChatModsSettingsLinkUI.reveal(target, in: content, scroll: scroll, tint: modsBlue) {
++            let alternative: String
++            switch target {
++            case "Запоминать последнюю камеру", "Начинать с широкоугольной камеры": alternative = "Камера в видеосообщениях"
++            case "Сдвигать экран целиком": alternative = "Боковое меню"
++            case "Счётчик ленты", "Включать архивные каналы": alternative = "Вкладка «Лента»"
++            case "Транслит", "Под строкой", "Подсветка строки", "Прокручивать за музыкой": alternative = "Тексты песен"
++            case "Режим плеера", "Обложка", "Очередь": alternative = "Расширенный плеер"
++            case "AOSP", "Пружина", "Сдвиг и затухание": alternative = "Анимация переходов"
++            case "Цвет профиля", "Коллекционный подарок": alternative = "Тонирование профиля"
++            case "Закрепить прокси", "Имя прокси": alternative = "Сохранённые прокси"
++            case "EasyList", "EasyPrivacy": alternative = "Блокировщик рекламы"
++            case "Язык перевода перед отправкой": alternative = "Язык черновиков"
++            default: return
 +            }
-+            return nil
++            ChatModsSettingsLinkUI.reveal(alternative, in: content, scroll: scroll, tint: modsBlue)
 +        }
-+        guard let label = find(content) else { return }
-+        let position = label.convert(label.bounds, to: scroll).minY
-+        let minY = -scroll.contentInset.top
-+        let maxY = max(minY, scroll.contentSize.height + scroll.contentInset.bottom - scroll.bounds.height)
-+        scroll.setContentOffset(CGPoint(x: 0, y: min(maxY, max(minY, position + minY - 44))), animated: false)
-+        let color = label.backgroundColor
-+        label.backgroundColor = modsBlue.withAlphaComponent(0.23)
-+        UIView.animate(withDuration: 1.4) { label.backgroundColor = color }
-+        UIAccessibility.post(notification: .layoutChanged, argument: label)
++    }
++
++    private func openCommunity(_ username: String) {
++        context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: "https://t.me/" + username, forceExternal: false, presentationData: context.sharedContext.currentPresentationData.with { $0 }, navigationController: self.navigationController as? NavigationController, dismissInput: {})
 +    }
 +
 +    private func home() {
@@ -7896,6 +7891,11 @@ index 00000000..ccc076cd
 +            row("Плагины", icon: "puzzlepiece.extension") { $0.show(chatModsPluginsController(context: $0.context)) },
 +            link(.other, "star")
 +        ])
++        section("Сообщество", [
++            row("Канал exteraGram", "@exteraGram", icon: "megaphone") { $0.openCommunity("exteraGram") },
++            row("Чат сообщества", "@exteraForum", icon: "bubble.left.and.bubble.right") { $0.openCommunity("exteraForum") },
++            row("Помочь с переводом", "Crowdin", icon: "globe") { $0.context.sharedContext.applicationBindings.openUrl("https://crowdin.com/project/exteralocales") }
++        ], "Удерживайте название настройки, чтобы скопировать ссылку на неё. Ссылку также можно вставить в поиск.")
 +        section("Исходный код", [row("На основе exteraGram", icon: "link") { $0.context.sharedContext.applicationBindings.openUrl("https://github.com/exteraSquad/exteraGram") }])
 +    }
 +
@@ -8003,6 +8003,7 @@ index 00000000..ccc076cd
 +    private func slider(_ title: String, _ key: String, _ range: ClosedRange<Int>, _ value: Int, _ left: String, _ right: String) -> UIView {
 +        let box = stack(.vertical, 9)
 +        inset(box, 16)
++        box.accessibilityIdentifier = "exteraSetting." + title
 +        let reset = key == "stickerSize" ? UIButton(type: .system) : nil
 +        let badge = label("", 13, modsBlue, .semibold)
 +        if key != "sections" && key != "download" {
@@ -8368,6 +8369,7 @@ index 00000000..ccc076cd
 +            link(.pills, "magnifyingglass", "Интерактивные виджеты в поле поиска")
 +        ])
 +        var styles = [shapes(["◉  Круглая", "▣  Квадратная"], snapshot.enabled.contains(.squareChatListCompose) ? 1 : 0) { ChatModsAppearanceOption.squareChatListCompose.setEnabled($0 == 1) }]
++        styles.first?.accessibilityIdentifier = "exteraSetting.Форма кнопки создания"
 +        styles.append(toggle("Системные шрифты", !serif, note: "При отключении текст сообщений набирается шрифтом New York") { screen, value in
 +            let _ = updatePresentationThemeSettingsInteractively(accountManager: screen.context.sharedContext.accountManager, { current in
 +                var current = current
@@ -9204,6 +9206,73 @@ index 00000000..ccc076cd
 +                    screen.rebuild()
 +                }], "Данные Open-Meteo.com · CC BY 4.0. Обновляются раз в 30 минут при показе виджета.")
 +        }
++    }
++}
+diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsLinkUI.swift b/submodules/SettingsUI/Sources/ChatModsSettingsLinkUI.swift
+new file mode 100644
+index 00000000..3f482bd6
+--- /dev/null
++++ b/submodules/SettingsUI/Sources/ChatModsSettingsLinkUI.swift
+@@ -0,0 +1,61 @@
++import UIKit
++import TelegramUIPreferences
++
++enum ChatModsSettingsLinkUI {
++    static func attach(_ destination: ChatModsSettingsLinks.Destination, to button: UIButton) {
++        let copy = {
++            UIPasteboard.general.string = destination.url
++            UIAccessibility.post(notification: .announcement, argument: "Ссылка скопирована")
++        }
++        let title = "Скопировать ссылку"
++        button.menu = UIMenu(children: [
++            UIAction(title: title, image: UIImage(systemName: "link")) { _ in copy() }
++        ])
++        button.showsMenuAsPrimaryAction = false
++        button.accessibilityCustomActions = [UIAccessibilityCustomAction(name: title) { _ in
++            copy()
++            return true
++        }]
++    }
++
++    static func newBadge(tint: UIColor) -> UILabel {
++        let badge = UILabel()
++        badge.text = " NEW "
++        badge.font = .systemFont(ofSize: 10, weight: .bold)
++        badge.textColor = .white
++        badge.backgroundColor = tint
++        badge.accessibilityLabel = "Новое"
++        badge.layer.cornerRadius = 4
++        badge.clipsToBounds = true
++        badge.heightAnchor.constraint(equalToConstant: 16).isActive = true
++        badge.setContentHuggingPriority(.required, for: .horizontal)
++        badge.setContentCompressionResistancePriority(.required, for: .horizontal)
++        return badge
++    }
++
++    @discardableResult
++    static func reveal(_ target: String, in content: UIView, scroll: UIScrollView, tint: UIColor) -> Bool {
++        func find(_ view: UIView) -> UIView? {
++            guard !view.isHidden else { return nil }
++            if view.accessibilityIdentifier == "exteraSetting." + target { return view }
++            if let label = view as? UILabel, let title = label.text, title == target || title.hasPrefix(target + "   ") { return label }
++            for child in view.subviews {
++                if let result = find(child) { return result }
++            }
++            return nil
++        }
++        guard let anchor = find(content) else { return false }
++        let position = anchor.convert(anchor.bounds, to: scroll).minY
++        let minY = -scroll.adjustedContentInset.top
++        let maxY = max(minY, scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height)
++        scroll.setContentOffset(CGPoint(x: 0, y: min(maxY, max(minY, position + minY - 44))), animated: false)
++        let color = anchor.backgroundColor
++        anchor.backgroundColor = tint.withAlphaComponent(0.23)
++        let duration = UIAccessibility.isReduceMotionEnabled ? 0.3 : 1.4
++        UIView.animate(withDuration: duration, delay: 0.12, options: [.allowUserInteraction, .beginFromCurrentState]) {
++            anchor.backgroundColor = color
++        }
++        UIAccessibility.post(notification: .layoutChanged, argument: anchor)
++        return true
 +    }
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsTabEditor.swift b/submodules/SettingsUI/Sources/ChatModsTabEditor.swift
@@ -20997,6 +21066,39 @@ index 32521386..5d888e50 100644
                                  subject = .pdfDocument(file: fileReference, canShare: canShare)
                              } else {
                                  subject = .document(file: fileReference, canShare: canShare)
+diff --git a/submodules/TelegramUI/Sources/OpenResolvedUrl.swift b/submodules/TelegramUI/Sources/OpenResolvedUrl.swift
+index 07e01f8c..c5710e1d 100644
+--- a/submodules/TelegramUI/Sources/OpenResolvedUrl.swift
++++ b/submodules/TelegramUI/Sources/OpenResolvedUrl.swift
+@@ -1039,6 +1039,13 @@ func openResolvedUrlImpl(
+             dismissInput()
+             switch section {
+             case let .path(path):
++                if let destination = ChatModsSettingsLinks.destination(path: path) {
++                    let controller = chatModsSettingsController(context: context, destination: destination)
++                    if let navigation = navigationController ?? (context.sharedContext.mainWindow?.viewController as? TelegramRootController) {
++                        navigation.pushViewController(controller)
++                    }
++                    return
++                }
+                 if let navigationController {
+                     if path.isEmpty {
+                         if let rootController = context.sharedContext.mainWindow?.viewController as? TelegramRootController {
+diff --git a/submodules/TelegramUI/Sources/OpenUrl.swift b/submodules/TelegramUI/Sources/OpenUrl.swift
+index b98b8902..d5ff1f74 100644
+--- a/submodules/TelegramUI/Sources/OpenUrl.swift
++++ b/submodules/TelegramUI/Sources/OpenUrl.swift
+@@ -429,6 +429,10 @@ private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURL
+         navigationController: navigationController,
+         dismissInput: dismissInput
+     )
++    if let destination = ChatModsSettingsLinks.resolve(url) {
++        handleResolvedUrl(.settings(.path(destination.path)))
++        return
++    }
+     let handleInternalUrl = makeInternalUrlHandler(
+         context: context,
+         resolvedHandler: handleResolvedUrl
 diff --git a/submodules/TelegramUI/Sources/OverlayAudioPlayerControllerNode.swift b/submodules/TelegramUI/Sources/OverlayAudioPlayerControllerNode.swift
 index 14821932..e7c327f3 100644
 --- a/submodules/TelegramUI/Sources/OverlayAudioPlayerControllerNode.swift
@@ -26384,6 +26486,251 @@ index 00000000..a4f4c225
 +        return ChatModsPythonPlugin.MenuItem(title: title, operation: operation, field: field, prefix: prefix, suffix: suffix, transforms: Array(transforms.reversed()))
 +    }
 +}
+diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsSettingsLinks.swift b/submodules/TelegramUIPreferences/Sources/ChatModsSettingsLinks.swift
+new file mode 100644
+index 00000000..f79d6540
+--- /dev/null
++++ b/submodules/TelegramUIPreferences/Sources/ChatModsSettingsLinks.swift
+@@ -0,0 +1,239 @@
++import Foundation
++
++public enum ChatModsSettingsPage: String {
++    case home = "exteraGram"
++    case general = "Основные"
++    case appearance = "Внешний вид"
++    case chats = "Чаты"
++    case other = "Другое"
++    case backup = "Резервная копия"
++    case player = "Музыкальный плеер"
++    case navigation = "Навигация в приложении"
++    case calculator = "Результаты вычислений"
++    case swipe = "Действия свайпом"
++    case incoming = "Входящие сообщения"
++    case outgoing = "Исходящие сообщения"
++    case pills = "Pill Stack"
++    case pillCurrency = "Валюта виджета"
++    case widget = "Редактор виджета"
++    case icons = "Наборы иконок"
++    case launcher = "Иконка приложения"
++    case push = "Проверка уведомлений"
++    case notificationAccounts = "Уведомления по аккаунтам"
++    case folderRoles = "Роли в папках"
++}
++
++/// The accepted URL carries a public setting alias only. A link can scroll to
++/// a row but cannot change a preference, run an action or open a plugin.
++public enum ChatModsSettingsLinks {
++    public struct Destination: Equatable {
++        public let alias: String
++        public let page: ChatModsSettingsPage
++        public let title: String?
++        public let group: String?
++
++        fileprivate init(_ alias: String, _ page: ChatModsSettingsPage, _ title: String? = nil, group: String? = nil) {
++            self.alias = alias
++            self.page = page
++            self.title = title
++            self.group = group
++        }
++        public var url: String { "https://t.me/exteraSettings?s=" + self.alias }
++        public var path: String { "exteragram/" + self.alias }
++    }
++
++    public static let all: [Destination] = [
++        Destination("sourceCode", .home, "На основе exteraGram"),
++        Destination("general", .general),
++        Destination("showTranslateButton", .general, "Показывать кнопку «Перевести»"),
++        Destination("showTranslateChatButton", .general, "Переводить чаты целиком"),
++        Destination("translationProvider", .general, "Сервис перевода"),
++        Destination("translationTargetLanguage", .general, "Целевой язык"),
++        Destination("doNotTranslateLanguages", .general, "Не переводить"),
++        Destination("disableNumberRounding", .general, "Отключить округление чисел"),
++        Destination("formatTimeWithSeconds", .general, "Форматировать время с секундами"),
++        Destination("inAppVibration", .general, "Вибрация в приложении"),
++        Destination("filterZalgo", .general, "Фильтр «Zalgo»"),
++        Destination("downloadSpeedBoost", .general, "Ускорение загрузки"),
++        Destination("uploadSpeedBoost", .general, "Ускорение отправки"),
++        Destination("customSavePath", .general, "Папка для сохранения"),
++        Destination("relativeLastSeen", .general, "Относительное время онлайна"),
++        Destination("hidePhoneNumber", .general, "Скрыть номер телефона"),
++        Destination("defaultProfileTab", .general, "Вкладка по умолчанию"),
++        Destination("showIdAndDc", .general, "Показывать ID и DC"),
++        Destination("hideArchiveFolder", .general, "Скрыть архив из списка чатов"),
++        Destination("archiveOnPull", .general, "Открывать архив при вытягивании"),
++        Destination("disableUnarchiveSwipe", .general, "Отключить жест «Вернуть»"),
++        Destination("appearance", .appearance),
++        Destination("md3Styles", .appearance, "Material Design 3"),
++        Destination("avatarCorners", .appearance, "Закругление аватарок"),
++        Destination("singleCornerRadius", .appearance, "Единое закругление"),
++        Destination("forceSnow", .appearance, "Принудительный снег"),
++        Destination("hideActionBarStatus", .appearance, "Скрыть статус"),
++        Destination("centerTitle", .appearance, "Заголовок по центру"),
++        Destination("hideStories", .appearance, "Скрыть истории"),
++        Destination("hideFloatingButton", .appearance, "Скрыть плавающую кнопку"),
++        Destination("hideDialogsSearchBar", .appearance, "Скрыть строку поиска"),
++        Destination("senderMiniAvatars", .appearance, "Мини-аватарки отправителей"),
++        Destination("actionBarTitle", .appearance, "Текст в заголовке"),
++        Destination("tabTitleStyle", .appearance, "Заголовки папок"),
++        Destination("tabCounter", .appearance, "Счётчик уведомлений"),
++        Destination("hideAllChats", .appearance, "Скрыть вкладку «Все чаты»"),
++        Destination("fabShape", .appearance, "Форма кнопки создания"),
++        Destination("useSystemFonts", .appearance, "Системные шрифты"),
++        Destination("useSystemEmoji", .appearance, "Системные эмодзи"),
++        Destination("gooeyAvatarAnimation", .appearance, "«Липкая» анимация аватарок"),
++        Destination("customThemes", .appearance, "Различные темы в чатах"),
++        Destination("sectionRadius", .appearance, "Закругление секций"),
++        Destination("sectionsSeparatedHeaders", .appearance, "Отделить заголовки"),
++        Destination("dividerStyle", .appearance, "Тип разделителей"),
++        Destination("glassOutlineStyle", .appearance, "Обводка стекла"),
++        Destination("glassMessageMenu", .appearance, "Стеклянное меню сообщения"),
++        Destination("headerBlurStyle", .appearance, "Размытие заголовка"),
++        Destination("transitionAnimation", .appearance, "Анимация переходов"),
++        Destination("appNavigationSettings", .navigation),
++        Destination("tabletMode", .navigation, "Планшетный режим"),
++        Destination("bottomNavigationBarMode", .navigation, "Вид панели"),
++        Destination("hideNavigationBarLabels", .navigation, "Скрыть подписи вкладок"),
++        Destination("navigationDrawer", .navigation, "Боковое меню"),
++        Destination("immersiveDrawerAnimation", .navigation, "Сдвигать экран целиком"),
++        Destination("feedBottomTab", .navigation, "Вкладка «Лента»"),
++        Destination("appIcon", .launcher),
++        Destination("iconPacks", .icons),
++        Destination("pillStack", .pills),
++        Destination("pillStackCustom", .pills, "Создать виджет"),
++        Destination("chats", .chats),
++        Destination("replyElements", .chats, "Ответы"),
++        Destination("hideReactions", .chats, "Скрыть реакции"),
++        Destination("widePosts", .chats, "Широкие посты"),
++        Destination("aiFeatures", .chats, "ИИ-функции"),
++        Destination("quickTransitions", .chats, "Быстрый переход свайпом"),
++        Destination("messageMenu", .chats, "Меню сообщения"),
++        Destination("cameraSettings", .chats, "Камера"),
++        Destination("pauseOnMinimize", .chats, "Автопауза"),
++        Destination("stickerSize", .chats, "Размер стикеров"),
++        Destination("stickerTime", .chats, "Время на стикерах"),
++        Destination("stickerShape", .chats, "Форма стикеров"),
++        Destination("chatSettings", .chats, "Настройки чатов"),
++        Destination("unlimitedRecentStickers", .chats, "Расширенные недавние стикеры"),
++        Destination("bottomButton", .chats, "Нижняя кнопка"),
++        Destination("adminShortcuts", .chats, "Быстрые админ-действия"),
++        Destination("disableGreetingSticker", .chats, "Скрыть приветственный стикер"),
++        Destination("autoRunWidgets", .chats, "Автозапуск виджетов"),
++        Destination("hideKeyboardOnScroll", .chats, "Скрывать клавиатуру при прокрутке"),
++        Destination("addCommaAfterMention", .chats, "Запятая после упоминания"),
++        Destination("hideSendAsPeer", .chats, "Скрыть кнопку «Отправить как…»"),
++        Destination("removeMessageTail", .chats, "Убрать хвост у сообщений"),
++        Destination("replaceEditedWithIcon", .chats, "Заменять «изменено» иконкой"),
++        Destination("showOnlineStatus", .chats, "Показывать индикатор онлайна"),
++        Destination("showForwardsCount", .chats, "Показывать число пересылок"),
++        Destination("hideShareButton", .chats, "Скрыть боковую кнопку «Поделиться»"),
++        Destination("showResultsBeforeVoting", .chats, "Итоги до голосования"),
++        Destination("groupMessageMenu", .chats, "Группировать меню сообщения"),
++        Destination("recognitionLanguage", .chats, "Язык распознавания"),
++        Destination("cameraType", .chats, "Тип камеры для фото"),
++        Destination("videoMessagesCamera", .chats, "Камера в видеосообщениях"),
++        Destination("rememberLastUsedCamera", .chats, "Запоминать последнюю камеру"),
++        Destination("zoomSlider", .chats, "Слайдер зума"),
++        Destination("staticZoom", .chats, "Статичный зум"),
++        Destination("alwaysSendInHD", .chats, "Всегда отправлять в HD"),
++        Destination("hideCameraTile", .chats, "Скрыть плитку камеры"),
++        Destination("doubleTapSeekDuration", .chats, "Перемотка двойным нажатием"),
++        Destination("preferOriginalQuality", .chats, "Предпочитать исходное качество"),
++        Destination("swipeToPip", .chats, "Картинка-в-картинке по свайпу"),
++        Destination("unmuteWithVolumeButtons", .chats, "Включение звука кнопками громкости"),
++        Destination("doubleTapIncoming", .incoming),
++        Destination("doubleTapOutgoing", .outgoing),
++        Destination("swipeActions", .swipe),
++        Destination("swipeActionsLoop", .swipe, "Бесконечная прокрутка"),
++        Destination("swipeActionsReversed", .swipe, "Обратное направление"),
++        Destination("inlineMathResult", .calculator),
++        Destination("inlineCalculator", .calculator, "Калькулятор"),
++        Destination("inlineCurrencyRates", .calculator, "Валюты"),
++        Destination("inlineUnitConversion", .calculator, "Единицы измерения"),
++        Destination("inlineTimeZones", .calculator, "Часовые пояса"),
++        Destination("inlineDigitGrouping", .calculator, "Разделять разряды"),
++        Destination("inlineAngleUnit", .calculator, "Углы в sin, cos, tan"),
++        Destination("inlineTargetCurrency", .calculator, "Валюта по умолчанию"),
++        Destination("inlineMeasureSystem", .calculator, "Система мер"),
++        Destination("other", .other),
++        Destination("exportSettings", .backup, "Экспорт настроек"),
++        Destination("resetSettings", .backup, "Сбросить выбранные разделы"),
++        Destination("feedUnreadCounter", .navigation, "Счётчик ленты"),
++        Destination("feedIncludeArchived", .navigation, "Включать архивные каналы"),
++        Destination("feedWidePosts", .chats, "Лента", group: "Широкие посты"),
++        Destination("pillStackInfiniteScrolling", .pills, "Бесконечная прокрутка"),
++        Destination("community", .home, "Сообщество"),
++        Destination("channel", .home, "Канал exteraGram"),
++        Destination("chat", .home, "Чат сообщества"),
++        Destination("crowdin", .home, "Помочь с переводом"),
++    ]
++
++    private static let byAlias = Dictionary(uniqueKeysWithValues: all.map { ($0.alias, $0) })
++
++    public static func destination(path: String) -> Destination? {
++        guard path.hasPrefix("exteragram/") else { return nil }
++        return self.byAlias[String(path.dropFirst("exteragram/".count))]
++    }
++
++    public static func resolve(_ input: String) -> Destination? {
++        guard input.utf8.count <= 200 else { return nil }
++        let link = input.hasPrefix("t.me/") ? "https://" + input : input
++        guard let url = URLComponents(string: link), let scheme = url.scheme?.lowercased(),
++              scheme == "https" || scheme == "http", url.host?.lowercased() == "t.me",
++              url.user == nil, url.password == nil, url.port == nil, url.fragment == nil,
++              url.percentEncodedPath.lowercased() == "/exterasettings",
++              let query = url.queryItems, query.count == 1, query[0].name == "s",
++              let alias = query[0].value else { return nil }
++        return self.byAlias[alias]
++    }
++
++    public static func find(page: ChatModsSettingsPage, title: String) -> Destination? {
++        let clean = title.components(separatedBy: "   ").first ?? title
++        if let match = all.first(where: { $0.page == page && $0.title == clean }) { return match }
++        return all.first(where: { $0.title == nil && $0.page.rawValue == clean })
++    }
++
++    public static func byName(_ alias: String) -> Destination? {
++        self.byAlias[alias]
++    }
++
++    public static func isNew(_ alias: String, now: Date = Date(), defaults: UserDefaults = .standard) -> Bool {
++        guard newAliases.contains(alias) else { return false }
++        let key = "ChatMods.new." + alias
++        let first = defaults.double(forKey: key)
++        if first < 0 { return false }
++        if first == 0 {
++            defaults.set(now.timeIntervalSince1970, forKey: key)
++            return true
++        }
++        if abs(now.timeIntervalSince1970 - first) > 86400 {
++            defaults.set(-1.0, forKey: key)
++            return false
++        }
++        return true
++    }
++
++    public static let newAliases: Set<String> = [
++        "customSavePath", "defaultProfileTab", "Camera-ExtendedSettings-StartWithWideAngle",
++        "zoomSlider", "widePosts", "swipeActions", "swipeActionsLoop", "swipeActionsReversed",
++        "aiFeatures", "inlineMathResult", "inlineCurrencyRates", "inlineUnitConversion",
++        "inlineTimeZones", "stickerTime", "hideDialogsSearchBar", "Appearance-M3Styles-ChatHeader",
++        "Appearance-M3Styles-NavigationBar", "hideNavigationBarLabels", "Appearance-M3Styles-FloatingButton",
++        "Appearance-Sections", "glassOutlineStyle", "glassMessageMenu", "pillStackCustom", "feedBottomTab"
++    ]
++
++    public static func badge(page: ChatModsSettingsPage, title: String, defaults: UserDefaults = .standard) -> Bool {
++        let special: String?
++        switch (page, title) {
++        case (.appearance, "Заголовок чата"): special = "Appearance-M3Styles-ChatHeader"
++        case (.appearance, "Нижняя панель навигации"): special = "Appearance-M3Styles-NavigationBar"
++        case (.appearance, "Плавающая кнопка"): special = "Appearance-M3Styles-FloatingButton"
++        case (.appearance, "Секции"): special = "Appearance-Sections"
++        case (.chats, "Начинать с широкоугольной камеры"): special = "Camera-ExtendedSettings-StartWithWideAngle"
++        default: special = nil
++        }
++        guard let alias = special ?? find(page: page, title: title)?.alias else { return false }
++        return isNew(alias, defaults: defaults)
++    }
++}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsTTML.swift b/submodules/TelegramUIPreferences/Sources/ChatModsTTML.swift
 new file mode 100644
 index 00000000..ced3c409
@@ -26692,3 +27039,17 @@ index 9de9c1b5..7f534ed6 100644
      var string = text.string as NSString
      
      var offsetRanges:[(NSRange, Int)] = []
+diff --git a/submodules/UrlHandling/Sources/UrlHandling.swift b/submodules/UrlHandling/Sources/UrlHandling.swift
+index 6d1bc090..fd25ecb1 100644
+--- a/submodules/UrlHandling/Sources/UrlHandling.swift
++++ b/submodules/UrlHandling/Sources/UrlHandling.swift
+@@ -1685,6 +1685,9 @@ private struct UrlHandlingConfiguration {
+ }
+ 
+ public func resolveUrlImpl(context: AccountContext, peerId: EnginePeer.Id?, url: String, skipUrlAuth: Bool) -> Signal<ResolveUrlResult, NoError> {
++    if let destination = ChatModsSettingsLinks.resolve(url) {
++        return .single(.result(.settings(.path(destination.path))))
++    }
+     let schemes = ["http://", "https://", ""]
+     
+     return ApplicationSpecificNotice.getSecretChatLinkPreviews(accountManager: context.sharedContext.accountManager)
