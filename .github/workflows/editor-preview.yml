@@ -1,6 +1,14 @@
 name: Check iPhone editors
 on:
   workflow_dispatch:
+    inputs:
+      section:
+        description: Screens to exercise
+        type: choice
+        default: all
+        options:
+          - all
+          - web-push
 
 permissions:
   contents: read
@@ -40,6 +48,8 @@ jobs:
 
       - name: Check controls, record transitions and capture screens
         timeout-minutes: 10
+        env:
+          EXTERA_PREVIEW_SCOPE: ${{ inputs.section }}
         run: bash checks/ui/preview.sh capture
 
       - name: Upload screenshots and recording

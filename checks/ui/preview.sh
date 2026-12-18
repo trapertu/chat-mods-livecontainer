@@ -114,7 +114,7 @@ for i in {1..100}; do
     kill -0 "$rec" || { cat "$out/recorder.log"; exit 1; }
     sleep 0.1
 done
-xcrun simctl launch --stdout="$out/app.stdout" --stderr="$out/app.stderr" "$udid" "$bundle" -AppleLanguages '(ru)' -AppleLocale ru_RU
+xcrun simctl launch --stdout="$out/app.stdout" --stderr="$out/app.stderr" "$udid" "$bundle" -AppleLanguages '(ru)' -AppleLocale ru_RU -ExteraPreviewScope "${EXTERA_PREVIEW_SCOPE:-all}"
 previous=""
 for i in {1..850}; do
     stage="$(cat "$data/stage.txt" 2>/dev/null || true)"

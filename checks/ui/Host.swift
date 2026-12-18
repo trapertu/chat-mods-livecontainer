@@ -39,7 +39,12 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         window.makeKeyAndVisible()
         Task { @MainActor in
             do {
-                try await self.check(tabs, navigation, window)
+                if UserDefaults.standard.string(forKey: "ExteraPreviewScope") == "web-push" {
+                    try await Task.sleep(nanoseconds: 650_000_000)
+                    try await self.checkWebPush(window)
+                } else {
+                    try await self.check(tabs, navigation, window)
+                }
                 self.note("PASS")
                 self.signal("done")
             } catch {
@@ -74,7 +79,8 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         self.signal(name)
         // A cold simctl screenshot can take over 100 seconds on a busy runner.
         // Keep the frame still until the runner has actually saved the PNG.
-        for _ in 0..<(name == "01-tabs" ? 1800 : 900) {
+        let first = name == "01-tabs" || name == "46-webpush"
+        for _ in 0..<(first ? 1800 : 900) {
             if FileManager.default.fileExists(atPath: self.documents.appendingPathComponent("ack-" + name).path) { return }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
