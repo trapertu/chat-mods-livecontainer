@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#f7f6f5" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#141415" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="exteraPush">
+  <title>exteraGram Push</title>
+  <link rel="apple-touch-icon" href="./touch.png">
+  <link rel="icon" href="./touch.png">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./app.css">
+  <script src="./stats.js"></script>
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <img src="./touch.png" width="36" height="36" alt="">
+      <span>exteraGram <b>Push</b></span>
+      <span class="badge">Бета</span>
+    </header>
+    <section id="install">
+      <h1>Уведомления<br>на iPhone</h1>
+      <div class="preview" aria-label="Пример уведомления">
+        <div class="banner">
+          <img src="./touch.png" width="43" height="43" alt="">
+          <div><strong>exteraGram</strong><span>Новое уведомление</span></div>
+          <small>сейчас</small>
+        </div>
+      </div>
+      <h2>Как подключить</h2>
+      <ol class="steps">
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 9H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V10a1 1 0 0 0-1-1h-3M12 14V2m-4 4 4-4 4 4"/></svg>
+          <div>Откройте страницу в Safari<span>Нажмите «Поделиться» в меню браузера.</span></div></li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M7.5 12h9M12 7.5v9"/></svg>
+          <div>Выберите «На экран Домой»<span>Если есть пункт «Открывать как веб-приложение», оставьте его включённым.</span></div></li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0c0 3 1 5 2 6.5H3C4 15 5 13 5 10ZM9.5 20a3 3 0 0 0 5 0"/></svg>
+          <div>Запустите exteraPush<span>Откройте новую иконку на экране «Домой» и разрешите уведомления.</span></div></li>
+      </ol>
+      <p class="note">Нужны iOS или iPadOS 16.4 и новее и сборка exteraGram с разделом Web Push.</p>
+      <noscript>Для подключения включите JavaScript в настройках Safari.</noscript>
+    </section>
+    <section id="standalone" hidden>
+      <h1>Уведомления</h1>
+      <div class="status card">
+        <div class="line"><i id="dot"></i><strong id="state" role="status">Проверяем подписку…</strong></div>
+        <p id="detail">Подождите несколько секунд.</p>
+        <button id="enable" hidden>Разрешить уведомления</button>
+        <button id="retry" class="secondary" hidden>Проверить ещё раз</button>
+      </div>
+      <div id="connected" hidden>
+        <section id="stats" class="card">
+          <h2>Доставка</h2>
+          <dl><div><dt>Последний push</dt><dd id="last">Пока нет</dd></div>
+            <div><dt>Получено</dt><dd id="count">0</dd></div></dl>
+          <p id="storage" hidden>Не удалось прочитать счётчик на устройстве.</p>
+          <a class="button" href="exteragram-push://open">Открыть exteraGram</a>
+        </section>
+        <details id="pair" class="card">
+          <summary>Привязать к exteraGram</summary>
+          <div id="instructions">
+            <p>В exteraGram откройте «Настройки → exteraGram → Основные → Web Push» и нажмите «Скопировать код».</p>
+            <button id="paste">Вставить код</button>
+            <details id="manual">
+              <summary>Вставить вручную</summary>
+              <label for="code">Только код Web Push из exteraGram</label>
+              <input id="code" type="text" placeholder="EXW1.…" maxlength="64" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+              <button id="create" class="secondary">Подготовить ответ</button>
+            </details>
+          </div>
+          <div id="generated" hidden>
+            <p>Сверьте эти символы перед подключением в exteraGram.</p>
+            <output id="fingerprint"></output>
+            <button id="copy">Скопировать ответ</button>
+            <textarea id="fallback" hidden readonly aria-label="Зашифрованный ответ" spellcheck="false"></textarea>
+            <p id="back" hidden>Вернитесь в Web Push в exteraGram и нажмите «Вставить ответ». Код действует 10 минут.</p>
+            <button id="reset" class="secondary">Начать заново</button>
+          </div>
+          <p id="message" role="status"></p>
+        </details>
+        <details class="card" id="tools">
+          <summary>Проверка и отключение</summary>
+          <p>Локальный тест проверяет только баннер iOS. Чтобы проверить доставку, сверните оба приложения и попросите кого-нибудь написать вам в чат со звуком.</p>
+          <button class="secondary" id="test">Показать локальный тест</button>
+          <p id="testResult" role="status"></p>
+          <p>Сначала отключите Web Push в exteraGram. Удаление подписки остановит доставку для всех привязанных здесь аккаунтов и сбросит счётчик.</p>
+          <button class="secondary" id="remove">Удалить подписку</button>
+        </details>
+      </div>
+    </section>
+    <footer>Без входа на сайте. Текст сообщений и имена отправителей в баннере скрыты. Никому не передавайте код и ответ.</footer>
+  </main>
+</body>
+</html>
