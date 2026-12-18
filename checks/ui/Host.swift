@@ -76,6 +76,18 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
     private func capture(_ name: String) async throws {
         try await Task.sleep(nanoseconds: 850_000_000)
         self.window?.layoutIfNeeded()
+        // A single simctl screenshot can take minutes on a busy runner. Save
+        // the settled UIKit frame locally, keeping the raw simctl video too.
+        if UserDefaults.standard.string(forKey: "ExteraPreviewScope") != "all-simctl" {
+            guard let window = self.window else { throw Failure("No window for " + name) }
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            guard let data = image.pngData(), !data.isEmpty else { throw Failure("No image for " + name) }
+            try data.write(to: self.documents.appendingPathComponent(name + ".png"), options: .atomic)
+            self.note("Frame " + name)
+            return
+        }
         self.signal(name)
         // A cold simctl screenshot can take over 100 seconds on a busy runner.
         // Keep the frame still until the runner has actually saved the PNG.

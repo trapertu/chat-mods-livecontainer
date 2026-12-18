@@ -96,6 +96,9 @@ finish() {
         kill -TERM "$rec" 2>/dev/null || true
         wait "$rec" || true
     fi
+    for frame in "$data"/[0-9][0-9]-*.png; do
+        if [[ -f "$frame" ]]; then cp "$frame" "$out/"; fi
+    done
     if [[ -f "$data/report.txt" ]]; then cp "$data/report.txt" "$out/"; cat "$data/report.txt"; fi
 }
 trap finish EXIT

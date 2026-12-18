@@ -9,6 +9,7 @@ on:
         options:
           - all
           - web-push
+          - all-simctl
 
 permissions:
   contents: read
