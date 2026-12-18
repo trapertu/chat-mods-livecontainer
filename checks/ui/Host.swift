@@ -1129,12 +1129,20 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         var copied = ""
         var incoming = "unrelated clipboard"
         var registrations: [String] = []
+        var privateModes: [Bool] = []
+        var result: String?
+        let encrypted = ChatModsWebPushRPC.secret(privatePreview: true)
+        try self.assertUI(encrypted.count == 256 && encrypted != ChatModsWebPushRPC.secret(privatePreview: true) && ChatModsWebPushRPC.secret(privatePreview: false).isEmpty, "Distinct private and ordinary Telegram Web secrets")
+        try self.assertUI(ChatModsWebPushRPC.failure(code: 400, description: "WEBPUSH_SECRET_INVALID") == "RPC 400 WEBPUSH_SECRET_INVALID", "Symbolic Web Push error is preserved")
+        try self.assertUI(ChatModsWebPushRPC.failure(code: 500, description: token.endpoint) == "RPC 500" && ChatModsWebPushRPC.failure(code: 400, description: token.keys.auth) == "RPC 400", "Only safe Web Push status codes are displayed")
+        try self.assertUI(ChatModsWebPushRPC.failure(code: 420, description: "FLOOD_WAIT_77") == "RPC 420 FLOOD_WAIT", "Web Push flood wait details are suppressed")
         func makeScreen() -> ChatModsWebPushController {
             return ChatModsWebPushController(accountPath: directory.path, copyCode: { code, _ in
                 copied = code
-            }, readResponse: { incoming }) { value, connect, done in
+            }, readResponse: { incoming }) { value, connect, privatePreview, done in
                 registrations.append(value)
-                done(connect ? nil : "REJECTED")
+                privateModes.append(privatePreview)
+                done(connect ? result : "REJECTED")
             }
         }
         let screen = makeScreen()
@@ -1166,7 +1174,11 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             confirm.dismiss(animated: true) { done.resume() }
         }
-        try store.save(Store.Record(token: token, accepted: nil))
+        // The build 44 record had no mode, failure, attempt, or operation fields.
+        let legacy = Data(("{\"token\":" + json + "}").utf8)
+        let oldRecord = try JSONDecoder().decode(Store.Record.self, from: legacy)
+        try self.assertUI(oldRecord.usePrivatePreview && oldRecord.lastFailure == nil && oldRecord.accepted == nil, "Existing unconfirmed build 44 subscription opens without re-pairing")
+        try store.save(oldRecord)
         let pending = try store.read()
         let other = try Store(accountPath: directory.appendingPathComponent("another").path).read()
         try self.assertUI(pending?.token == token && pending?.accepted == nil && other == nil, "Pending revocation handle is scoped to one account")
@@ -1174,17 +1186,30 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         nav.overrideUserInterfaceStyle = .light
         nav.setViewControllers([linked], animated: false)
         linked.loadViewIfNeeded()
-        let retry = IndexPath(row: 0, section: 2)
+        let retry = IndexPath(row: 1, section: 1)
+        result = "RPC 400 INPUT_REQUEST_INVALID"
         linked.tableView(linked.tableView, didSelectRowAt: retry)
-        try await self.capture("49-linked")
+        try await self.capture("49-rejected")
+        let rejected = try store.read()
+        try self.assertUI(rejected?.lastFailure == result && rejected?.accepted == nil && rejected?.usePrivatePreview == true, "Unconfirmed subscription retains safe RPC error across launches")
+        linked.tableView(linked.tableView, didSelectRowAt: IndexPath(row: 0, section: 1))
+        try await self.capture("50-standard")
+        guard let consent = linked.presentedViewController as? UIAlertController else { throw Failure("Web Push privacy confirmation missing") }
+        try self.assertUI(consent.actions.count == 2 && consent.message?.contains("текст сообщений") == true && privateModes == [true], "Ordinary Telegram Web mode requires consent before sending")
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            consent.dismiss(animated: true) { done.resume() }
+        }
+        result = nil
+        linked.send(token, connect: true, privatePreview: false)
+        try await self.capture("51-linked")
         let confirmed = try store.read()
-        try self.assertUI(registrations == [json] && confirmed?.accepted != nil, "Simulated registration uses the original JSON and persists acceptance")
+        try self.assertUI(registrations == [json, json] && privateModes == [true, false] && confirmed?.accepted != nil && confirmed?.usePrivatePreview == false && confirmed?.lastFailure == nil, "Simulated registration uses the original JSON and persists acceptance")
         let status = linked.tableView.cellForRow(at: IndexPath(row: 0, section: 0))?.contentConfiguration as? UIListContentConfiguration
         try self.assertUI(status?.text == "Telegram принял подписку" && status?.secondaryText?.contains(token.fingerprint) == true, "Acceptance status does not claim delivery")
         linked.tableView(linked.tableView, didSelectRowAt: IndexPath(row: 1, section: 2))
-        try await self.capture("50-revoke")
+        try await self.capture("52-revoke")
         guard let revoke = linked.presentedViewController as? UIAlertController else { throw Failure("Web Push removal confirmation missing") }
-        try self.assertUI(revoke.actions.contains(where: { $0.style == .destructive }) && registrations.count == 1, "Web Push disconnect asks before RPC")
+        try self.assertUI(revoke.actions.contains(where: { $0.style == .destructive }) && registrations.count == 2, "Web Push disconnect asks before RPC")
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             revoke.dismiss(animated: true) { done.resume() }
         }
