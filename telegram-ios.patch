@@ -1,5 +1,5 @@
 diff --git a/Telegram/BUILD b/Telegram/BUILD
-index 50927814..74b2d8bf 100644
+index 50927814..73224169 100644
 --- a/Telegram/BUILD
 +++ b/Telegram/BUILD
 @@ -105,6 +105,11 @@ config_setting(
@@ -58,7 +58,15 @@ index 50927814..74b2d8bf 100644
      "BlackIcon",
      "BlackClassicIcon",
      "BlackFilledIcon",
-@@ -643,10 +684,19 @@ plist_fragment(
+@@ -433,6 +474,7 @@ plist_fragment(
+             <key>CFBundleURLSchemes</key>
+             <array>
+                 <string>telegram</string>
++                <string>exteragram-push</string>
+             </array>
+         </dict>
+         <dict>
+@@ -643,10 +685,19 @@ plist_fragment(
      template =
      """
      <key>CFBundleDisplayName</key>
@@ -79,7 +87,7 @@ index 50927814..74b2d8bf 100644
  plist_fragment(
      name = "MtProtoKitInfoPlist",
      extension = "plist",
-@@ -1803,11 +1853,11 @@ plist_fragment(
+@@ -1803,11 +1854,11 @@ plist_fragment(
      <key>CFBundleDevelopmentRegion</key>
      <string>en</string>
      <key>CFBundleDisplayName</key>
@@ -93,7 +101,7 @@ index 50927814..74b2d8bf 100644
      <key>CFBundlePackageType</key>
      <string>APPL</string>
      <key>CFBundleSignature</key>
-@@ -2048,14 +2098,21 @@ ios_application(
+@@ -2048,14 +2099,21 @@ ios_application(
          ":VersionInfoPlist",
          ":RequiredDeviceCapabilitiesPlist",
          ":UrlTypesInfoPlist",
@@ -6598,10 +6606,10 @@ index 00000000..714b1c29
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..51098c7f
+index 00000000..904f86dd
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2828 @@
+@@ -0,0 +1,2843 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import AVFoundation
@@ -7543,7 +7551,20 @@ index 00000000..51098c7f
 +        section("Показывать уведомления", rows, "Текущий аккаунт всегда включён. После переключения для него снова действует ваш выбор. Настройки отдельных чатов и звонков сохраняются. Для фоновой доставки нужен настроенный APNs.")
 +    }
 +
++    private func webPushRow() -> UIView {
++        return row("Web Push", icon: "safari", note: "Уведомления через веб-приложение · iOS 16.4+") { screen in
++            guard let presenter = screen.widgetPresenter, !(presenter is UIAlertController) else { return }
++            let context = screen.context
++            let controller = ChatModsWebPushController(accountPath: context.account.basePath) { token, connect, completion in
++                let _ = (context.engine.accountData.updateWebPushSubscription(token: token, connect: connect)
++                |> deliverOnMainQueue).startStandalone(next: { failure in completion(failure) })
++            }
++            presenter.present(UINavigationController(rootViewController: controller), animated: true)
++        }
++    }
++
 +    private func pushDiagnostics() {
++        section("Альтернативная доставка", [self.webPushRow()], "Последний Web Push отображается отдельно в exteraPush.")
 +        guard let settings = self.pushSettings else {
 +            section("", [row("Проверка разрешений…")])
 +            return
@@ -7804,7 +7825,7 @@ index 00000000..51098c7f
 +            "Прокси", "Сохранённые прокси", "Закрепить прокси", "Имя прокси",
 +            "Не использовать прокси", "Напрямую по Wi-Fi", "Напрямую по мобильной сети",
 +            "Уведомления",
-+            "Уведомления и звуки",
++            "Уведомления и звуки", "Web Push",
 +            "Ускорение загрузки",
 +            "Ускорение отправки",
 +            "Хранилище",
@@ -7999,6 +8020,7 @@ index 00000000..51098c7f
 +                if item == "Камера в видеосообщениях" { haystack += " кружки спрашивать каждый раз" }
 +                if item == "Повышенная частота кадров" { haystack += " 60 fps" }
 +                if page == .push { haystack += " push apns" }
++                if item == "Web Push" { haystack += " exterapush веб пуш уведомления safari" }
 +                if item == "Ayu" { haystack += " аю удаленные правки призрак" }
 +                if page == .pills { haystack += " пилл" }
 +                if page == .backup { haystack += " восстановление бэкап" }
@@ -8172,7 +8194,8 @@ index 00000000..51098c7f
 +                screen.show(notificationsAndSoundsController(context: screen.context, exceptionsList: nil))
 +            },
 +            link(.notificationAccounts, "person.2", "Выберите, от каких аккаунтов получать сообщения"),
-+            link(.push, "bell.badge", "Разрешения iOS, APNs и регистрация в Telegram")
++            link(.push, "bell.badge", "Разрешения iOS, APNs и регистрация в Telegram"),
++            self.webPushRow()
 +        ], "Для отдельной установки проверьте профиль подписи и регистрацию. LiveContainer не поддерживает удалённые push-уведомления гостевых приложений.")
 +        section("Прокси", [
 +            row("Сохранённые прокси", icon: "network", note: "Смахните строку влево, чтобы изменить имя или закрепить прокси") { screen in
@@ -9730,6 +9753,456 @@ index 00000000..58df3bbd
 +    }
 +    return average
 +}
+diff --git a/submodules/SettingsUI/Sources/ChatModsWebPushController.swift b/submodules/SettingsUI/Sources/ChatModsWebPushController.swift
+new file mode 100644
+index 00000000..f71d7475
+--- /dev/null
++++ b/submodules/SettingsUI/Sources/ChatModsWebPushController.swift
+@@ -0,0 +1,288 @@
++import UIKit
++
++final class ChatModsWebPushController: UITableViewController {
++    typealias Transfer = (String, Bool, @escaping (String?) -> Void) -> Void
++    private typealias Record = ChatModsWebPushStore.Record
++    private static let site = "https://trapertu.github.io/chat-mods-livecontainer/"
++    private let store: ChatModsWebPushStore
++    private let transfer: Transfer
++    private let copyCode: (String, Date) -> Void
++    private let readResponse: () -> String?
++    private var pairing: ChatModsWebPushPairing?
++    private var record: Record?
++    private var busy = false
++    private var detail: String?
++    private var groups: [Group] = []
++    private var expireItem: DispatchWorkItem?
++
++    private enum Action: String {
++        case site, copy, paste, retry, disconnect, reload
++    }
++
++    private struct Row {
++        let title: String
++        let text: String
++        let icon: String
++        let action: Action?
++
++        init(_ title: String, _ text: String, _ icon: String, _ action: Action? = nil) {
++            self.title = title
++            self.text = text
++            self.icon = icon
++            self.action = action
++        }
++    }
++
++    private struct Group {
++        let title: String
++        let rows: [Row]
++        let note: String
++    }
++
++    init(accountPath: String, copyCode: @escaping (String, Date) -> Void = { code, expires in
++        UIPasteboard.general.setItems([["public.utf8-plain-text": code]], options: [.localOnly: true, .expirationDate: expires])
++    }, readResponse: @escaping () -> String? = { UIPasteboard.general.string }, transfer: @escaping Transfer) {
++        self.store = ChatModsWebPushStore(accountPath: accountPath)
++        self.transfer = transfer
++        self.copyCode = copyCode
++        self.readResponse = readResponse
++        super.init(style: .insetGrouped)
++        self.title = "Web Push"
++        self.navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(self.closeScreen))
++    }
++
++    required init?(coder: NSCoder) { return nil }
++
++    override func viewDidLoad() {
++        super.viewDidLoad()
++        self.tableView.estimatedRowHeight = 75
++        self.tableView.rowHeight = UITableView.automaticDimension
++        self.tableView.register(UITableViewCell.self, forCellReuseIdentifier: "webPush")
++        self.reload()
++        NotificationCenter.default.addObserver(self, selector: #selector(self.resumed), name: UIApplication.didBecomeActiveNotification, object: nil)
++    }
++
++    @objc private func closeScreen() {
++        guard !busy else { return }
++        self.endPairing()
++        self.dismiss(animated: true)
++    }
++
++    @objc private func resumed() {
++        if let pairing, Date() >= pairing.expires { self.expired() }
++    }
++
++    private func endPairing() {
++        self.expireItem?.cancel()
++        self.expireItem = nil
++        self.pairing = nil
++    }
++
++    private func expired() {
++        guard self.pairing != nil else { return }
++        self.endPairing()
++        self.detail = "Срок кода истёк. Скопируйте новый код и получите новый ответ."
++        self.render()
++    }
++
++    private func reload() {
++        do {
++            self.record = try self.store.read()
++            self.render()
++        } catch {
++            self.groups = [Group(title: "Подписка недоступна", rows: [
++                Row("Повторить проверку", "Не удалось прочитать данные на устройстве.", "arrow.clockwise", .reload)
++            ], note: "Разблокируйте устройство и нажмите «Повторить проверку».")]
++            self.tableView.reloadData()
++        }
++    }
++
++    private func render() {
++        var items: [Group] = []
++        if #available(iOS 16.4, *) {
++            if let record {
++                let accepted = record.accepted != nil
++                let state = busy ? "Ждём ответ Telegram…" : (accepted ? "Telegram принял подписку" : "Нет подтверждения Telegram")
++                let date = record.accepted.map { DateFormatter.localizedString(from: $0, dateStyle: .medium, timeStyle: .short) }
++                let fallback = accepted ? "Проверьте время последнего push в exteraPush. Локальный тест не подтверждает доставку из Telegram." : "Повторите регистрацию или отключите эту подписку перед новой привязкой."
++                items.append(Group(title: "Этот аккаунт", rows: [
++                    Row(state, [date, "Подписка " + record.token.fingerprint].compactMap { $0 }.joined(separator: "\n"), accepted ? "checkmark.circle.fill" : "clock")
++                ], note: self.detail ?? fallback))
++                items.append(Group(title: "Проверка доставки", rows: [
++                    Row("Новое сообщение", "Сверните оба приложения и заблокируйте iPhone. Попросите написать вам в личный чат с включённым звуком.", "bell.badge"),
++                    Row("Последний push", "Откройте exteraPush с экрана «Домой» и проверьте время и счётчик. В обычной диагностике APNs они не меняются.", "clock.arrow.circlepath")
++                ], note: "Текст сообщений и имя отправителя в баннере скрыты."))
++                items.append(Group(title: "Управление", rows: [
++                    Row("Повторить регистрацию", "Отправить ту же подписку в Telegram ещё раз.", "arrow.clockwise", .retry),
++                    Row("Отключить Web Push", "Только для этого аккаунта.", "bell.slash", .disconnect)
++                ], note: "Если вы переустановили exteraPush, сначала отключите старую подписку, затем привяжите новую."))
++            } else {
++                let copyText = self.pairing == nil ? "Оставьте этот экран открытым. Код действует 10 минут." : "Код скопирован. В exteraPush нажмите «Вставить код», затем «Скопировать ответ»."
++                let copyTitle = self.pairing == nil ? "Скопировать код" : "Скопировать новый код"
++                var steps = [Row(copyTitle, copyText, "doc.on.doc", .copy)]
++                if self.pairing != nil {
++                    steps.append(Row("Вставить ответ", "Вернитесь сюда из exteraPush и сверьте символы подписки.", "doc.on.clipboard", .paste))
++                }
++                items.append(Group(title: "1. Веб-приложение", rows: [
++                    Row("Открыть сайт exteraPush", "trapertu.github.io", "safari", .site)
++                ], note: "В Safari нажмите «Поделиться» → «На экран Домой». Запустите новую иконку, разрешите уведомления и вернитесь сюда."))
++                items.append(Group(title: "2. Привязка к этому аккаунту", rows: steps, note: self.detail ?? "Не отправляйте код и ответ другим людям. На сайте не нужно входить в Telegram."))
++                items.append(Group(title: "Как это работает", rows: [
++                    Row("Уведомления через exteraPush", "Баннеры приходят от веб-приложения без имени и текста. Нажатие открывает exteraPush.", "bell.badge")
++                ], note: "Экспериментальная функция. Доставку можно подтвердить только входящим сообщением."))
++            }
++        } else {
++            items.append(Group(title: "Версия системы", rows: [
++                Row("Нужна iOS 16.4 или новее", "На этой версии системы уведомления веб-приложений недоступны.", "info.circle")
++            ], note: ""))
++        }
++        self.groups = items
++        self.tableView.reloadData()
++    }
++
++    override func numberOfSections(in tableView: UITableView) -> Int { self.groups.count }
++    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { self.groups[section].rows.count }
++    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? { self.groups[section].title }
++    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? { self.groups[section].note }
++
++    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
++        let cell = tableView.dequeueReusableCell(withIdentifier: "webPush", for: indexPath)
++        let row = self.groups[indexPath.section].rows[indexPath.row]
++        let active = row.action != nil && !self.busy
++        let tint: UIColor = row.action == .disconnect ? .systemRed : .systemBlue
++        var content = UIListContentConfiguration.subtitleCell()
++        content.text = row.title
++        content.textProperties.numberOfLines = 0
++        content.textProperties.color = active ? tint : .label
++        content.secondaryText = row.text
++        content.secondaryTextProperties.numberOfLines = 0
++        content.secondaryTextProperties.color = .secondaryLabel
++        content.image = UIImage(systemName: row.icon)
++        content.imageProperties.tintColor = active ? tint : .secondaryLabel
++        content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 13, leading: 16, bottom: 13, trailing: 16)
++        cell.contentConfiguration = content
++        cell.accessoryType = row.action == .site ? .disclosureIndicator : .none
++        cell.selectionStyle = active ? .default : .none
++        cell.accessibilityTraits = active ? .button : .staticText
++        cell.accessibilityIdentifier = row.action.map { "webpush." + $0.rawValue }
++        return cell
++    }
++
++    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
++        tableView.deselectRow(at: indexPath, animated: false)
++        guard !self.busy, self.presentedViewController == nil,
++              let action = self.groups[indexPath.section].rows[indexPath.row].action else { return }
++        switch action {
++        case .site:
++            if let url = URL(string: Self.site) { UIApplication.shared.open(url) }
++        case .copy:
++            self.endPairing()
++            let fresh = ChatModsWebPushPairing()
++            guard let code = fresh.code else { return }
++            self.pairing = fresh
++            self.copyCode(code, fresh.expires)
++            let expiry = DispatchWorkItem { [weak self] in self?.expired() }
++            self.expireItem = expiry
++            DispatchQueue.main.asyncAfter(deadline: .now() + 600, execute: expiry)
++            self.detail = "Новый код отменяет предыдущий. Не закрывайте этот экран до привязки."
++            self.render()
++        case .paste:
++            self.importResponse()
++        case .retry:
++            if let record { self.send(record.token, connect: true) }
++        case .disconnect:
++            if let record {
++                self.confirm("Отключить Web Push?", "Уведомления этой подписки для текущего аккаунта перестанут приходить. Обычные настройки Telegram сохранятся.", "Отключить", true) { [weak self] in
++                    self?.send(record.token, connect: false)
++                }
++            }
++        case .reload:
++            self.reload()
++        }
++    }
++
++    private func confirm(_ title: String, _ message: String, _ button: String, _ destructive: Bool, action: @escaping () -> Void) {
++        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
++        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
++        alert.addAction(UIAlertAction(title: button, style: destructive ? .destructive : .default) { _ in action() })
++        self.present(alert, animated: true)
++    }
++
++    private func importResponse() {
++        guard let pairing else { return }
++        do {
++            let token = try pairing.open(self.readResponse() ?? "")
++            self.endPairing()
++            self.detail = nil
++            self.render()
++            self.confirm("Подписка " + token.fingerprint, "Сверьте символы с exteraPush на этом iPhone. Подключайте только свою подписку. Telegram получит её адрес и ключи Web Push.", "Подключить", false) { [weak self] in
++                self?.send(token, connect: true)
++            }
++        } catch {
++            if pairing.code == nil {
++                self.endPairing()
++                self.detail = "Код истёк или подписка некорректна. Скопируйте новый код."
++            } else {
++                self.detail = "Не удалось проверить ответ. В exteraPush вставьте последний код и нажмите «Скопировать ответ»."
++            }
++            self.render()
++        }
++    }
++
++    private func send(_ token: ChatModsWebPushToken, connect: Bool) {
++        guard !self.busy, self.record == nil || self.record?.token == token else { return }
++        do {
++            let json = try token.json()
++            // Keep a revocation handle even if the request times out after reaching Telegram.
++            if connect && self.record == nil {
++                let pending = Record(token: token, accepted: nil)
++                try self.store.save(pending)
++                self.record = pending
++            }
++            self.busy = true
++            self.navigationController?.isModalInPresentation = true
++            self.navigationItem.rightBarButtonItem?.isEnabled = false
++            self.detail = "Проверяем ответ сервера…"
++            self.render()
++            self.transfer(json, connect) { [self] failure in
++                self.busy = false
++                self.navigationController?.isModalInPresentation = false
++                self.navigationItem.rightBarButtonItem?.isEnabled = true
++                self.detail = nil
++                do {
++                    if let failure {
++                        if failure == "TOKEN_WAS_INVALIDATED" || (!connect && ["TOKEN_INVALID", "WEBPUSH_TOKEN_INVALID"].contains(failure)) {
++                            try self.store.remove()
++                            self.detail = "Подписка больше не действует. Создайте новую в exteraPush."
++                        } else {
++                            self.detail = Self.explanation(failure)
++                        }
++                    } else if connect {
++                        try self.store.save(Record(token: token, accepted: Date()))
++                    } else {
++                        try self.store.remove()
++                        self.detail = "Доставка для этого аккаунта отключена."
++                    }
++                } catch {
++                    self.detail = "Не удалось обновить запись на устройстве. Проверьте свободное место и повторите."
++                }
++                self.reload()
++            }
++        } catch {
++            self.detail = "Не удалось сохранить подписку на устройстве. Запрос не отправлен."
++            self.render()
++        }
++    }
++
++    private static func explanation(_ failure: String) -> String {
++        switch failure {
++        case "TIMEOUT": return "Telegram не ответил за 20 секунд. Проверьте соединение и повторите запрос."
++        case "FLOOD_WAIT": return "Слишком много попыток. Попробуйте позже."
++        case "TOKEN_TYPE_INVALID": return "Telegram отклонил тип Web Push (TOKEN_TYPE_INVALID)."
++        case "TOKEN_INVALID", "TOKEN_EMPTY", "WEBPUSH_KEY_INVALID", "WEBPUSH_TOKEN_INVALID", "WEBPUSH_AUTH_INVALID":
++            return "Telegram отклонил подписку (\(failure)). Отключите её и создайте новую."
++        case "REJECTED": return "Telegram не подтвердил операцию. Попробуйте ещё раз."
++        default: return "Не удалось связаться с Telegram. Проверьте соединение и повторите запрос."
++        }
++    }
++}
+diff --git a/submodules/SettingsUI/Sources/ChatModsWebPushPairing.swift b/submodules/SettingsUI/Sources/ChatModsWebPushPairing.swift
+new file mode 100644
+index 00000000..1101b681
+--- /dev/null
++++ b/submodules/SettingsUI/Sources/ChatModsWebPushPairing.swift
+@@ -0,0 +1,150 @@
++import Foundation
++import CryptoKit
++
++// The clipboard carries a short-lived secret OUT and an authenticated envelope IN.
++// Web Push endpoints and auth data never go in links, preferences or diagnostic reports.
++struct ChatModsWebPushToken: Codable, Equatable {
++    struct Keys: Codable, Equatable {
++        let p256dh: String
++        let auth: String
++    }
++
++    let endpoint: String
++    let keys: Keys
++    let vapid: Bool
++
++    enum Issue: Error { case invalid, expired, wrongCode, storage }
++
++    static func decode(_ value: String, length: Int? = nil) throws -> Data {
++        guard !value.isEmpty, value.utf8.count <= 4096,
++              value.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95 }) else {
++            throw Issue.invalid
++        }
++        let base64 = value.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
++        let padding = String(repeating: "=", count: (4 - base64.utf8.count % 4) % 4)
++        guard let data = Data(base64Encoded: base64 + padding), length == nil || data.count == length, encode(data) == value else {
++            throw Issue.invalid
++        }
++        return data
++    }
++
++    static func encode(_ data: Data) -> String {
++        return data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
++            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
++    }
++
++    func validate() throws {
++        guard self.vapid, self.endpoint.utf8.count <= 1800,
++              self.endpoint.range(of: #"\Ahttps://(?:[a-z0-9][a-z0-9-]{0,62}\.)+push\.apple\.com/[A-Za-z0-9_~./=+:-]{16,1536}\z"#, options: .regularExpression) != nil,
++              !self.endpoint.contains(".."), !self.endpoint.contains("/./"),
++              let url = URLComponents(string: self.endpoint), url.scheme == "https",
++              url.host?.hasSuffix(".push.apple.com") == true, url.port == nil,
++              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else {
++            throw Issue.invalid
++        }
++        let point = try Self.decode(self.keys.p256dh, length: 65)
++        guard point.first == 4, (try? P256.KeyAgreement.PublicKey(x963Representation: point)) != nil else {
++            throw Issue.invalid
++        }
++        _ = try Self.decode(self.keys.auth, length: 16)
++    }
++
++    func json() throws -> String {
++        try self.validate()
++        let encoder = JSONEncoder()
++        // Stable serialization so unregisterDevice receives precisely the same string.
++        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
++        return String(decoding: try encoder.encode(self), as: UTF8.self)
++    }
++
++    var fingerprint: String {
++        let data = Data([self.endpoint, self.keys.p256dh, self.keys.auth].joined(separator: "\n").utf8)
++        let hex = SHA256.hash(data: data).prefix(4).map { String(format: "%02X", $0) }.joined()
++        return String(hex.prefix(4)) + " " + String(hex.suffix(4))
++    }
++}
++
++final class ChatModsWebPushPairing {
++    private var key: SymmetricKey?
++    private let start: TimeInterval
++    let expires: Date
++
++    init(key: SymmetricKey = SymmetricKey(size: .bits256), now: Date = Date(), uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
++        self.key = key
++        self.start = uptime
++        self.expires = now.addingTimeInterval(600)
++    }
++
++    var code: String? {
++        return key?.withUnsafeBytes { "EXW1." + ChatModsWebPushToken.encode(Data($0)) }
++    }
++
++    func open(_ input: String, now: Date = Date(), uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) throws -> ChatModsWebPushToken {
++        typealias Token = ChatModsWebPushToken
++        guard let key = self.key, now < self.expires, uptime >= self.start, uptime - self.start < 600 else {
++            self.key = nil
++            throw Token.Issue.expired
++        }
++        guard input.utf8.count <= 4101, input.hasPrefix("EXR1.") else { throw Token.Issue.wrongCode }
++        let envelope = try Token.decode(String(input.dropFirst(5)))
++        guard envelope.count > 28, let box = try? AES.GCM.SealedBox(combined: envelope),
++              let plain = try? AES.GCM.open(box, using: key, authenticating: Data("exteraGram Web Push v1".utf8)) else {
++            throw Token.Issue.wrongCode
++        }
++        self.key = nil
++        let token = try JSONDecoder().decode(Token.self, from: plain)
++        try token.validate()
++        return token
++    }
++}
++
++// One file in the current Telegram account's directory. The account lifecycle
++// removes this directory on logout. The file is never included in a backup.
++struct ChatModsWebPushStore {
++    struct Record: Codable, Equatable {
++        let token: ChatModsWebPushToken
++        let accepted: Date?
++    }
++
++    private let directory: URL
++    private var file: URL { directory.appendingPathComponent("subscription.json") }
++
++    init(accountPath: String) {
++        self.directory = URL(fileURLWithPath: accountPath, isDirectory: true).appendingPathComponent("extera-webpush", isDirectory: true)
++    }
++
++    func read() throws -> Record? {
++        do {
++            let data = try Data(contentsOf: self.file)
++            guard data.count < 8192 else { throw ChatModsWebPushToken.Issue.storage }
++            let record = try JSONDecoder().decode(Record.self, from: data)
++            try record.token.validate()
++            return record
++        } catch CocoaError.fileReadNoSuchFile {
++            return nil
++        }
++    }
++
++    func save(_ value: Record) throws {
++        try value.token.validate()
++        let manager = FileManager.default
++        var root = self.directory
++        // Never re-create an account directory after it has been removed.
++        guard manager.fileExists(atPath: root.deletingLastPathComponent().path) else { throw ChatModsWebPushToken.Issue.storage }
++        if !manager.fileExists(atPath: root.path) {
++            try manager.createDirectory(at: root, withIntermediateDirectories: false)
++        }
++        var flags = URLResourceValues()
++        flags.isExcludedFromBackup = true
++        try root.setResourceValues(flags)
++        try JSONEncoder().encode(value).write(to: self.file, options: [.atomic, .completeFileProtection])
++    }
++
++    func remove() throws {
++        do {
++            try FileManager.default.removeItem(at: self.file)
++        } catch CocoaError.fileNoSuchFile {
++            return
++        }
++    }
++}
 diff --git a/submodules/SettingsUI/Sources/Data and Storage/ProxyListSettingsController.swift b/submodules/SettingsUI/Sources/Data and Storage/ProxyListSettingsController.swift
 index e42e4d60..28e69a54 100644
 --- a/submodules/SettingsUI/Sources/Data and Storage/ProxyListSettingsController.swift	
@@ -11220,6 +11693,22 @@ index e8e08874..2ada1ca3 100644
          if let peer = transaction.getPeer(peerId) {
              if peerId == accountPeerId {
                  return .complete()
+diff --git a/submodules/TelegramCore/Sources/State/Serialization.swift b/submodules/TelegramCore/Sources/State/Serialization.swift
+index f698f647..70cae21c 100644
+--- a/submodules/TelegramCore/Sources/State/Serialization.swift
++++ b/submodules/TelegramCore/Sources/State/Serialization.swift
+@@ -42,6 +42,11 @@ private let alwaysRedactFunctionParameters: [String: Set<String>] = [
+ ]
+ 
+ func apiFunctionDescription(of desc: FunctionDescription) -> String {
++    // Registration includes push endpoints, authentication data and notification keys.
++    // Never materialize them for a log, even when general redaction is disabled.
++    if desc.name == "account.registerDevice" || desc.name == "account.unregisterDevice" {
++        return desc.name
++    }
+     var result = desc.name
+     if !desc.parameters.isEmpty {
+         result.append("(")
 diff --git a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Finalize.swift b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Finalize.swift
 index e5be697c..7512859d 100644
 --- a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Finalize.swift
@@ -11583,10 +12072,10 @@ index 3fda88e0..71e8c729 100644
 +    }
 +}
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/AccountData/RegisterNotificationToken.swift b/submodules/TelegramCore/Sources/TelegramEngine/AccountData/RegisterNotificationToken.swift
-index 1cf44fa0..f57e6b2f 100644
+index 1cf44fa0..502d8b1d 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/AccountData/RegisterNotificationToken.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/AccountData/RegisterNotificationToken.swift
-@@ -4,6 +4,25 @@ import Postbox
+@@ -4,6 +4,55 @@ import Postbox
  internal import TelegramApi
  
  
@@ -11609,10 +12098,40 @@ index 1cf44fa0..f57e6b2f 100644
 +    }
 +}
 +
++// This is an independent, explicitly paired Web Push device. It must not enter
++// the APNs/VoIP token conversion, retry or diagnostics paths.
++func _internal_updateWebPushSubscription(account: Account, token: String, connect: Bool) -> Signal<String?, NoError> {
++    let request: (FunctionDescription, Buffer, DeserializeFunctionResponse<Api.Bool>)
++    if connect {
++        // Match Telegram Web's private-preview mode. The receiver only needs a
++        // wakeup and never gets the secret or attempts to decrypt the payload.
++        var generator = SystemRandomNumberGenerator()
++        let secret = Data((0..<256).map { _ in UInt8.random(in: 0...255, using: &generator) })
++        request = Api.functions.account.registerDevice(flags: 1, tokenType: 10, token: token, appSandbox: .boolFalse, secret: Buffer(data: secret), otherUids: [])
++    } else {
++        request = Api.functions.account.unregisterDevice(tokenType: 10, token: token, otherUids: [])
++    }
++    return account.network.request(request, automaticFloodWait: false)
++    |> map { result -> String? in
++        if case .boolTrue = result { return nil }
++        return "REJECTED"
++    }
++    |> `catch` { error -> Signal<String?, NoError> in
++        switch error.errorDescription {
++        case "TOKEN_WAS_INVALIDATED", "TOKEN_INVALID", "TOKEN_TYPE_INVALID", "TOKEN_EMPTY", "WEBPUSH_AUTH_INVALID", "WEBPUSH_TOKEN_INVALID", "WEBPUSH_KEY_INVALID":
++            return .single(error.errorDescription)
++        default:
++            return .single(error.errorDescription.hasPrefix("FLOOD_WAIT") ? "FLOOD_WAIT" : "NETWORK")
++        }
++    }
++    |> timeout(20.0, queue: .mainQueue(), alternate: .single("TIMEOUT"))
++    |> take(1)
++}
++
  public enum NotificationTokenType {
      case aps(encrypt: Bool)
      case voip
-@@ -23,6 +42,11 @@ func _internal_unregisterNotificationToken(account: Account, token: Data, type:
+@@ -23,6 +72,11 @@ func _internal_unregisterNotificationToken(account: Account, token: Data, type:
  }
  
  func _internal_registerNotificationToken(account: Account, token: Data, type: NotificationTokenType, sandbox: Bool, otherAccountUserIds: [PeerId.Id], excludeMutedChats: Bool) -> Signal<Bool, NoError> {
@@ -11624,7 +12143,7 @@ index 1cf44fa0..f57e6b2f 100644
      return masterNotificationsKey(account: account, ignoreDisabled: false)
      |> mapToSignal { masterKey -> Signal<Bool, NoError> in
          let mappedType: Int32
-@@ -42,13 +66,16 @@ func _internal_registerNotificationToken(account: Account, token: Data, type: No
+@@ -42,13 +96,16 @@ func _internal_registerNotificationToken(account: Account, token: Data, type: No
              flags |= 1 << 0
          }
          return account.network.request(Api.functions.account.registerDevice(flags: flags, tokenType: mappedType, token: hexString(token), appSandbox: sandbox ? .boolTrue : .boolFalse, secret: Buffer(data: keyData), otherUids: otherAccountUserIds.map({ $0._internalGetInt64Value() })))
@@ -11641,6 +12160,22 @@ index 1cf44fa0..f57e6b2f 100644
 +                report(.failed)
                  return .single(true)
              }
+         }
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/AccountData/TelegramEngineAccountData.swift b/submodules/TelegramCore/Sources/TelegramEngine/AccountData/TelegramEngineAccountData.swift
+index 968c665a..1febb8e2 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/AccountData/TelegramEngineAccountData.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/AccountData/TelegramEngineAccountData.swift
+@@ -122,6 +122,11 @@ public extension TelegramEngine {
+             return _internal_updateNameColorAndEmoji(account: self.account, nameColor: nameColor, profileColor: profileColor, profileBackgroundEmojiId: profileBackgroundEmojiId)
+         }
+ 
++        /// Nil confirms the requested operation. Failures contain only allowlisted codes.
++        public func updateWebPushSubscription(token: String, connect: Bool) -> Signal<String?, NoError> {
++            return _internal_updateWebPushSubscription(account: self.account, token: token, connect: connect)
++        }
++
+         public func unregisterNotificationToken(token: Data, type: NotificationTokenType, otherAccountUserIds: [PeerId.Id]) -> Signal<Never, NoError> {
+             return _internal_unregisterNotificationToken(account: self.account, token: token, type: type, otherAccountUserIds: otherAccountUserIds)
          }
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsGhostSettings.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsGhostSettings.swift
 new file mode 100644
@@ -17371,7 +17906,7 @@ index d4effd3c..9471fed2 100644
              environment: {},
              containerSize: size
 diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
-index 6444271d..ded36985 100644
+index 6444271d..9d0d73f2 100644
 --- a/submodules/TelegramUI/Sources/AppDelegate.swift
 +++ b/submodules/TelegramUI/Sources/AppDelegate.swift
 @@ -298,6 +298,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
@@ -17555,7 +18090,16 @@ index 6444271d..ded36985 100644
          let _ = (self.sharedContextPromise.get()
          |> take(1)
          |> deliverOnMainQueue).start(next: { sharedApplicationContext in
-@@ -3261,6 +3305,13 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -2825,6 +2869,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+     #endif
+     
+     private func openUrl(url: URL) {
++        // This scheme only foregrounds the app. No URL can enroll a push endpoint.
++        if url.scheme?.lowercased() == "exteragram-push" { return }
+         let _ = (self.sharedContextPromise.get()
+         |> take(1)
+         |> mapToSignal { sharedApplicationContext -> Signal<(SharedAccountContextImpl, AuthorizedApplicationContext?, UnauthorizedApplicationContext?), NoError> in
+@@ -3261,6 +3307,13 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
      }
      
      func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
@@ -17569,7 +18113,7 @@ index 6444271d..ded36985 100644
          if response.notification.request.content.userInfo[CallUnlockVideoNotificationState.userInfoKey] != nil {
              if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
                  let _ = (self.sharedContextPromise.get()
-@@ -3469,17 +3520,36 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -3469,17 +3522,36 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
      
      @available(iOS 10.0, *)
      func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {

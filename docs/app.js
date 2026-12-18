@@ -70,9 +70,9 @@ async function displaySubscription(next) {
   subscription = next;
   const count = await stats();
   if (changed) $('pair').open = !count;
-  status('Подписка iOS активна', count ?
+  status(count ? 'Уведомления получены' : 'Подписка iOS готова', count ?
     'Уведомления приходили на это устройство. Время последнего события указано ниже.' :
-    'Если вы уже связали подписку с аккаунтом, дождитесь первого сообщения. Повторять привязку не нужно.',
+    'Привяжите подписку к своему аккаунту. Если уже сделали это, дождитесь первого сообщения.',
   'connected', 'ok');
   const area = $('connected');
   area.insertBefore(count ? $('stats') : $('pair'), area.firstElementChild);

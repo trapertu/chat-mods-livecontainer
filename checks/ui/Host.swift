@@ -1,4 +1,5 @@
 import UIKit
+import CryptoKit
 @preconcurrency import WebKit
 import AVFoundation
 import AudioToolbox
@@ -200,6 +201,7 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         try await self.checkRegistrationDates(host)
         try await self.checkDirectConnection()
         try await self.checkRoundOptions(host)
+        try await self.checkWebPush(window)
         try await self.checkLocalImageRules()
     }
 
@@ -1066,6 +1068,114 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         try control(Camera.group).sendActions(for: .touchUpInside)
         render(multi: false, wide: false)
         try verify("3/3", children: 0)
+    }
+
+    private func checkWebPush(_ window: UIWindow) async throws {
+        typealias Token = ChatModsWebPushToken
+        typealias Pairing = ChatModsWebPushPairing
+        typealias Store = ChatModsWebPushStore
+        struct Fixture: Decodable {
+            let code: String
+            let text: String
+            let fingerprint: String
+            let token: Token
+        }
+        guard let file = Bundle.main.url(forResource: "webpush-test", withExtension: "json"),
+              let root = window.rootViewController else { throw Failure("Web Push fixture or presenter missing") }
+        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: file))
+        let key = SymmetricKey(data: try Token.decode(String(fixture.code.dropFirst(5)), length: 32))
+        let pairing = Pairing(key: key)
+        try self.assertUI(pairing.code == fixture.code, "One-time Web Push key encoding matches WebCrypto")
+        let expired = Pairing(key: key, now: Date(timeIntervalSince1970: 0))
+        try self.assertUI((try? expired.open(fixture.text)) == nil && expired.code == nil, "Expired Web Push key is discarded")
+        let tampered = "EXR1." + (fixture.text.dropFirst(5).first == "A" ? "B" : "A") + String(fixture.text.dropFirst(6))
+        try self.assertUI((try? pairing.open(tampered)) == nil && (try? Pairing().open(fixture.text)) == nil, "Modified or foreign Web Push answer rejected")
+        let token = try pairing.open(fixture.text)
+        try self.assertUI(token == fixture.token && token.fingerprint == fixture.fingerprint, "WebCrypto envelope opens in CryptoKit with the same fingerprint")
+        try self.assertUI(pairing.code == nil && (try? pairing.open(fixture.text)) == nil, "Consumed Web Push answer cannot be replayed")
+        let unsafe = ["https://web.push.apple.com.evil.example/1234567890abcdef", "https://web.push.apple.com:443/1234567890abcdef",
+            "https://user@web.push.apple.com/1234567890abcdef", "https://web.push.apple.com/../1234567890abcdef",
+            "http://web.push.apple.com/1234567890abcdef", token.endpoint + "?key=x", token.endpoint + "#fragment"]
+        try self.assertUI(unsafe.allSatisfy { (try? Token(endpoint: $0, keys: token.keys, vapid: true).json()) == nil }, "Invalid Web Push endpoints rejected")
+        var invalidPoint = Data(repeating: 0, count: 65)
+        invalidPoint[0] = 4
+        let invalid = Token(endpoint: token.endpoint, keys: Token.Keys(p256dh: Token.encode(invalidPoint), auth: token.keys.auth), vapid: true)
+        try self.assertUI((try? invalid.json()) == nil, "Invalid P-256 point rejected")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = Store(accountPath: directory.path)
+        let empty = try store.read()
+        try self.assertUI(empty == nil, "Empty Web Push account is disconnected")
+        let json = try token.json()
+        var copied = ""
+        var incoming = "unrelated clipboard"
+        var registrations: [String] = []
+        func makeScreen() -> ChatModsWebPushController {
+            return ChatModsWebPushController(accountPath: directory.path, copyCode: { code, _ in
+                copied = code
+            }, readResponse: { incoming }) { value, connect, done in
+                registrations.append(value)
+                done(connect ? nil : "REJECTED")
+            }
+        }
+        let screen = makeScreen()
+        let nav = UINavigationController(rootViewController: screen)
+        nav.overrideUserInterfaceStyle = .light
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            root.present(nav, animated: true) { done.resume() }
+        }
+        try await self.capture("46-webpush")
+        let first = IndexPath(row: 0, section: 1)
+        let second = IndexPath(row: 1, section: 1)
+        let table = screen.tableView!
+        try self.assertUI(table.numberOfSections == 3 && table.numberOfRows(inSection: 1) == 1, "No Web Push import before generating a code")
+        screen.tableView(table, didSelectRowAt: first)
+        nav.overrideUserInterfaceStyle = .dark
+        try await self.capture("47-code")
+        try self.assertUI(copied.hasPrefix("EXW1.") && copied.count == 48 && table.numberOfRows(inSection: 1) == 2, "Web Push reveal and local code length")
+        try self.assertUI(table.rectForRow(at: second).height >= 44 && table.rectForRow(at: first).height >= 44, "Web Push actions have usable tap targets")
+        screen.tableView(table, didSelectRowAt: second)
+        try self.assertUI(registrations.isEmpty && screen.presentedViewController == nil, "No RPC or prompt on unrelated clipboard")
+        let currentKey = SymmetricKey(data: try Token.decode(String(copied.dropFirst(5)), length: 32))
+        let box = try AES.GCM.seal(Data(json.utf8), using: currentKey, authenticating: Data("exteraGram Web Push v1".utf8))
+        guard let combined = box.combined else { throw Failure("Missing combined Web Push box") }
+        incoming = "EXR1." + Token.encode(combined)
+        screen.tableView(table, didSelectRowAt: second)
+        try await self.capture("48-verify")
+        guard let confirm = screen.presentedViewController as? UIAlertController else { throw Failure("Web Push confirmation missing") }
+        try self.assertUI(registrations.isEmpty && confirm.title?.contains(token.fingerprint) == true && confirm.actions.count == 2, "Pairing requires explicit fingerprint confirmation")
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            confirm.dismiss(animated: true) { done.resume() }
+        }
+        try store.save(Store.Record(token: token, accepted: nil))
+        let pending = try store.read()
+        let other = try Store(accountPath: directory.appendingPathComponent("another").path).read()
+        try self.assertUI(pending?.token == token && pending?.accepted == nil && other == nil, "Pending revocation handle is scoped to one account")
+        let linked = makeScreen()
+        nav.overrideUserInterfaceStyle = .light
+        nav.setViewControllers([linked], animated: false)
+        linked.loadViewIfNeeded()
+        let retry = IndexPath(row: 0, section: 2)
+        linked.tableView(linked.tableView, didSelectRowAt: retry)
+        try await self.capture("49-linked")
+        let confirmed = try store.read()
+        try self.assertUI(registrations == [json] && confirmed?.accepted != nil, "Simulated registration uses the original JSON and persists acceptance")
+        let status = linked.tableView.cellForRow(at: IndexPath(row: 0, section: 0))?.contentConfiguration as? UIListContentConfiguration
+        try self.assertUI(status?.text == "Telegram принял подписку" && status?.secondaryText?.contains(token.fingerprint) == true, "Acceptance status does not claim delivery")
+        linked.tableView(linked.tableView, didSelectRowAt: IndexPath(row: 1, section: 2))
+        try await self.capture("50-revoke")
+        guard let revoke = linked.presentedViewController as? UIAlertController else { throw Failure("Web Push removal confirmation missing") }
+        try self.assertUI(revoke.actions.contains(where: { $0.style == .destructive }) && registrations.count == 1, "Web Push disconnect asks before RPC")
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            revoke.dismiss(animated: true) { done.resume() }
+        }
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            nav.dismiss(animated: true) { done.resume() }
+        }
+        try store.remove()
+        let removed = try store.read()
+        try self.assertUI(removed == nil, "Web Push local revocation handle removed")
     }
 
     private func drawerTable(_ view: UIView) -> UITableView? {

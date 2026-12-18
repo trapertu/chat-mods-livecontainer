@@ -1,0 +1,13 @@
+{
+  "code": "EXW1.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "text": "EXR1.PG-Jy5QxZTWd-dozim0_RZbWR9ieCZJ37Eb8ptQzm7shTafXn-zZVZ_LK5_mHm8XUksWWRFOitFI4AvAfDXyTh1yPRr723BxbX34fb-9t8KzoXg_GgjkAWoMCzLkiD4M1RjI54PH2LTtf1My3NFQLAosrxq_LC8wnsRYyXxZbCiASlP58JhamHPk0D92OGl6b0tw7dJImj54-0izmqGr4OYdfAW0r0ky4B7vh_Vv-W4BC4FrUXkWAC6a3sj9yAnhV9jqcUZA3Rh3TgQMMxaBero0600HBdU0Bc5dr9v--6e04t47rm70wbSyH-NO-A2X5L_jBMtgu1A0dg",
+  "fingerprint": "A5F0 19A0",
+  "token": {
+    "endpoint": "https://web.push.apple.com/EXTERA_TEST_ONLY_1234567890",
+    "keys": {
+      "p256dh": "BB4YUy_UdUwC8wQdnHXOszuD_9gax85P6ILMscmLxYlupGwxHE4v9A3ZajZT5uRURdMt_khuztdcepDGoYiBwKM",
+      "auth": "BQUFBQUFBQUFBQUFBQUFBQ"
+    },
+    "vapid": true
+  }
+}

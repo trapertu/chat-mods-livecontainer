@@ -4,6 +4,8 @@ import subprocess
 import sys
 
 FILES = (
+    "SettingsUI/Sources/ChatModsWebPushPairing.swift",
+    "SettingsUI/Sources/ChatModsWebPushController.swift",
     "SettingsUI/Sources/ChatModsSettingRows.swift",
     "SettingsUI/Sources/ChatModsSettingsLinkUI.swift",
     "TelegramUIPreferences/Sources/ChatModsSettingsLinks.swift",
