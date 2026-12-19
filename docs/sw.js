@@ -1,13 +1,16 @@
 'use strict';
 importScripts('./stats.js');
 const home = self.registration.scope;
-const cacheName = 'exteraGram-push-shell-v4';
+const cacheName = 'exteraGram-push-shell-v5';
 const shell = ['./', './index.html', './app.css', './app.js', './stats.js', './pairing.js',
   './simple.js', './simple/protocol.js', './simple/sw.js',
   './manifest.webmanifest', './touch.png', './icon.png'].map(file => new URL(file, home).href);
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(shell)).catch(() => {}).then(() => self.skipWaiting()));
+  // Do not mix the previous HTTP cache with new modules. If a download
+  // fails, leave the last installed worker and its offline copy in place.
+  const downloads = shell.map(url => new Request(url, { cache: 'reload' }));
+  event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(downloads)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', event => {
   event.waitUntil(Promise.all([self.clients.claim(), caches.keys().then(keys => Promise.all(
@@ -16,7 +19,7 @@ self.addEventListener('activate', event => {
 });
 self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET' || !shell.includes(event.request.url)) return;
-  event.respondWith(fetch(event.request).catch(async () => {
+  event.respondWith(fetch(event.request, { cache: 'no-cache' }).catch(async () => {
     const cached = await (await caches.open(cacheName)).match(event.request);
     return cached || Response.error();
   }));

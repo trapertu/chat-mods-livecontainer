@@ -75,3 +75,52 @@ test('worker separates probes from version signals, renders no external data, op
   await job;
   assert.deepEqual(opens, [home]);
 });
+
+test('a failed shell upgrade leaves the installed receiver intact and retries with fresh modules', async () => {
+  const handlers = {}, scope = 'https://example.org/chat-mods-livecontainer/';
+  const previous = 'exteraGram-push-shell-v2';
+  let latest, fail = true, skip = 0, claimed = 0, assets = [], removed = [], job;
+  const self = {
+    registration: { scope }, addEventListener(name, fn) { handlers[name] = fn; },
+    clients: { async claim() { claimed++; } }, async skipWaiting() { skip++; }
+  };
+  const caches = {
+    async open(name) {
+      latest = name;
+      return {
+        async addAll(requests) {
+          assets = requests;
+          if (fail) throw new Error('incomplete download');
+        },
+        async match(req) { return req.url === scope ? 'offline' : undefined; }
+      };
+    },
+    async keys() { return [previous, latest, 'other-site']; },
+    async delete(key) { removed.push(key); }
+  };
+  const fetch = async (_, options) => {
+    assert.equal(options.cache, 'no-cache');
+    throw new Error('offline');
+  };
+  runInNewContext(readFileSync('docs/sw.js', 'utf8'), { self, Request, URL, Response, caches, fetch, importScripts() {} });
+  const evt = { waitUntil(task) { job = task; }, respondWith(task) { job = task; } };
+  handlers.install(evt);
+  await assert.rejects(job, /incomplete download/);
+  assert.equal(skip, 0);
+  assert.equal(claimed, 0);
+  assert.deepEqual(removed, []);
+  fail = false;
+  handlers.install(evt);
+  await job;
+  assert.equal(skip, 1);
+  assert.ok(assets.every(r => r.url.startsWith(scope) && r.cache === 'reload'));
+  for (const file of ['', 'simple.js', 'simple/protocol.js', 'simple/sw.js', 'pairing.js', 'stats.js']) {
+    assert.ok(assets.some(r => r.url === scope + file));
+  }
+  handlers.activate(evt);
+  await job;
+  assert.equal(claimed, 1);
+  assert.deepEqual(removed, [previous]);
+  handlers.fetch({ ...evt, request: new Request(scope) });
+  assert.equal(await job, 'offline');
+});

@@ -90,6 +90,12 @@ async function refresh() {
       const expected = new URL('./', location.href).href;
       const worker = await navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' });
       if (worker.scope !== expected) throw new Error('scope');
+      // A reopened Home Screen app can still be controlled by the previous
+      // worker. Check once per launch, without delaying pairing or requiring
+      // a network connection to show the last delivery.
+      if (worker.active && !worker.installing && navigator.onLine) {
+        worker.update().catch(() => {});
+      }
       registration = await Promise.race([navigator.serviceWorker.ready,
         new Promise((_, reject) => setTimeout(() => reject(new Error('worker')), 15000))]);
       if (registration.scope !== expected || !registration.pushManager) {
