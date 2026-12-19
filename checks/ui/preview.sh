@@ -110,13 +110,17 @@ for i in {1..100}; do
     sleep 0.1
 done
 test -s "$data/loopback-port.txt"
-xcrun simctl io "$udid" recordVideo --codec=h264 --force "$out/editors.mp4" > "$out/recorder.log" 2>&1 &
-rec=$!
-for i in {1..100}; do
-    if grep -q 'Recording started' "$out/recorder.log"; then break; fi
-    kill -0 "$rec" || { cat "$out/recorder.log"; exit 1; }
-    sleep 0.1
-done
+# UIKit frame capture and every assertion run independently of video.
+# Skip the recorder on constrained simulator runners when stills suffice.
+if [[ "${EXTERA_PREVIEW_SCOPE:-all}" != "all-stills" ]]; then
+    xcrun simctl io "$udid" recordVideo --codec=h264 --force "$out/editors.mp4" > "$out/recorder.log" 2>&1 &
+    rec=$!
+    for i in {1..100}; do
+        if grep -q 'Recording started' "$out/recorder.log"; then break; fi
+        kill -0 "$rec" || { cat "$out/recorder.log"; exit 1; }
+        sleep 0.1
+    done
+fi
 xcrun simctl launch --stdout="$out/app.stdout" --stderr="$out/app.stderr" "$udid" "$bundle" -AppleLanguages '(ru)' -AppleLocale ru_RU -ExteraPreviewScope "${EXTERA_PREVIEW_SCOPE:-all}"
 previous=""
 for i in {1..850}; do
