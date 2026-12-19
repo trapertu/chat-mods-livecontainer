@@ -13032,7 +13032,7 @@ index e8e08874..bea1c3ea 100644
              if peerId == accountPeerId {
                  return .complete()
 diff --git a/submodules/TelegramCore/Sources/State/MessageReactions.swift b/submodules/TelegramCore/Sources/State/MessageReactions.swift
-index b1a5ae4e..753a2bd0 100644
+index b1a5ae4e..d624f0c8 100644
 --- a/submodules/TelegramCore/Sources/State/MessageReactions.swift
 +++ b/submodules/TelegramCore/Sources/State/MessageReactions.swift
 @@ -325,7 +325,7 @@ private enum RequestUpdateMessageReactionError {
@@ -13081,7 +13081,7 @@ index b1a5ae4e..753a2bd0 100644
              }
          }
 -        return (peer, count, privacy)
-+        return (peer, count, privacy, ChatModsActionRead.capture(transaction: transaction, peerId: messageId.peerId, threadId: peer.isForumOrMonoForum ? message.threadId : nil))
++        return (peer, count, privacy, ChatModsActionRead.capture(transaction: transaction, peerId: messageId.peerId, through: messageId))
      }
      |> castError(RequestUpdateMessageReactionError.self)
      |> mapToSignal { peerAndValue in
@@ -14812,16 +14812,19 @@ index 7feca917..43a078b3 100644
              return _internal_getSearchMessageCount(account: self.account, location: location, query: query)
          }
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Peers/AddPeerMember.swift b/submodules/TelegramCore/Sources/TelegramEngine/Peers/AddPeerMember.swift
-index 1e5d3142..f84ecf86 100644
+index 1e5d3142..310b3cfd 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Peers/AddPeerMember.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Peers/AddPeerMember.swift
-@@ -369,12 +369,16 @@ func _internal_sendBotRequestedPeer(account: Account, peerId: PeerId, messageId:
+@@ -369,12 +369,19 @@ func _internal_sendBotRequestedPeer(account: Account, peerId: PeerId, messageId:
                  if let _ = requestId {
                      flags |= (1 << 1)
                  }
 +                // Only complete after the user confirmed the picker and the bot
-+                // received the reply. A web app request has no message id.
-+                let actionRead = ChatModsActionRead.capture(transaction: transaction, peerId: peerId, through: messageId)
++                // received the reply. Web app requests with no originating
++                // message must never fall back to reading the entire chat.
++                let actionRead = messageId.flatMap { sourceId in
++                    ChatModsActionRead.capture(transaction: transaction, peerId: peerId, through: sourceId)
++                }
                  let signal = account.network.request(Api.functions.messages.sendBotRequestedPeer(flags: flags, peer: inputPeer, msgId: msgId, webappReqId: requestId, buttonId: buttonId, requestedPeers: inputRequestedPeers))
                  |> mapError { error -> SendBotRequestedPeerError in
                      return .generic
