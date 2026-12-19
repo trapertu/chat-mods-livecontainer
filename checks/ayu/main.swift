@@ -31,3 +31,38 @@ for mask in 0..<8 {
     }
 }
 print("Ayu settings checks passed")
+
+let oldJSON = Data(#"{"enabled":true,"online":false,"typing":false,"reads":true}"#.utf8)
+let old = try decoder.decode(ChatModsGhostSettings.self, from: oldJSON)
+precondition(old.enabled && old.reads && !old.online && !old.typing)
+precondition(!old.readOnAction && !old.stories && !old.playback)
+for bits in 0..<64 {
+    var preset = ChatModsGhostSettings()
+    for (offset, option) in [ChatModsGhostSettings.Option.online, .reads, .typing, .stories, .playback, .readOnAction].enumerated() {
+        preset.set(option, (bits & (1 << offset)) != 0)
+    }
+    preset.set(.enabled, true)
+    let decoded = try decoder.decode(ChatModsGhostSettings.self, from: encoder.encode(preset))
+    precondition(decoded == preset)
+    precondition(decoded.hidesStoryViews == (bits & 8 != 0))
+    precondition(decoded.hidesPlayback(isSecretChat: false, hasTimer: false) == (bits & 16 != 0))
+    precondition(!decoded.hidesPlayback(isSecretChat: true, hasTimer: false))
+    precondition(!decoded.hidesPlayback(isSecretChat: false, hasTimer: true))
+    let reads = decoded.reads && decoded.readOnAction
+    for secret in [true, false] {
+        for success in [true, false] {
+            for scheduled in [true, false] {
+                let bound = decoded.receiptId(captured: 41, isSecretChat: secret, delivered: success, scheduled: scheduled)
+                precondition(bound == ((reads && !secret && success && !scheduled) ? 41 : nil))
+            }
+        }
+    }
+    for badId: Int32? in [nil, 0, -4] {
+        precondition(decoded.receiptId(captured: badId, isSecretChat: false, delivered: true, scheduled: false) == nil)
+    }
+    preset.set(.enabled, false)
+    precondition(!preset.readsOnAction(isSecretChat: false) && !preset.hidesStoryViews && !preset.hidesPlayback(isSecretChat: false, hasTimer: false))
+    preset.set(.enabled, true)
+    precondition(preset == decoded)
+}
+print("Ghost migration, action boundaries, playback exceptions and account presets passed")

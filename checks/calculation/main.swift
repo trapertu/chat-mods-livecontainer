@@ -2,7 +2,7 @@ import Foundation
 
 // Compile with ChatModsCalculation.swift and ChatModsPills.swift, in a standalone test process.
 let store = UserDefaults.standard
-let keys = ["calc", "calc.math", "calc.time", "calc.units", "calc.money", "calc.system", "calc.groups", "calc.angle", "calc.currency", "pills", "pills.currency", "pills.city", "pills.custom", "pills.taps", "pills.styles", "rates.at", "rates", "weather", "weatherRetry", "weather.error", "pills.btc", "pills.btc.error"].map { "ChatMods." + $0 }
+let keys = ["calc", "calc.math", "calc.time", "calc.units", "calc.money", "calc.system", "calc.groups", "calc.angle", "calc.currency", "pills", "pills.selected", "pills.currency", "pills.city", "pills.custom", "pills.taps", "pills.styles", "rates.at", "rates", "weather", "weatherRetry", "weather.error", "pills.btc", "pills.btc.error"].map { "ChatMods." + $0 }
 let snapshot = store.dictionaryRepresentation()
 defer { for key in keys { store.set(snapshot[key], forKey: key) } }
 for key in keys { store.removeObject(forKey: key) }
@@ -63,6 +63,20 @@ precondition(ChatModsCalculation.result("25:10 utc") == nil)
 store.set(false, forKey: "ChatMods.calc")
 precondition(ChatModsCalculation.result("1+2") == nil)
 
+let stack = ["Время", "BTC", "Дата"]
+precondition(ChatModsPills.neighbor(of: "BTC", in: stack, forward: true, loop: false) == "Дата")
+precondition(ChatModsPills.neighbor(of: "Дата", in: stack, forward: true, loop: false) == nil)
+precondition(ChatModsPills.neighbor(of: "Дата", in: stack, forward: true, loop: true) == "Время")
+precondition(ChatModsPills.neighbor(of: "Время", in: stack, forward: false, loop: true) == "Дата")
+precondition(ChatModsPills.neighbor(of: "Время", in: ["Время"], forward: true, loop: true) == nil)
+precondition(!ChatModsPills.completesSwipe(distance: 7, height: 28))
+precondition(ChatModsPills.completesSwipe(distance: -8, height: 28))
+ChatModsPills.update(stack)
+ChatModsPills.select("BTC")
+ChatModsPills.update(["Дата", "Время", "BTC"])
+precondition(ChatModsPills.selection(in: ChatModsPills.active) == "BTC")
+ChatModsPills.update(["Дата", "Время"])
+precondition(ChatModsPills.selection(in: ChatModsPills.active) == "Дата")
 ChatModsPills.update(["BTC","missing","BTC","Дата"])
 precondition(ChatModsPills.active == ["BTC","Дата"])
 ChatModsPills.edit("test", template: "USD {USD} {time}")
@@ -94,11 +108,13 @@ precondition(ChatModsPills.saveWidget(original: nil, name: " my ", template: " {
 ChatModsPills.setTap("my", .copy)
 precondition(ChatModsPills.tap("my") == .copy)
 ChatModsPills.update(["my", "Время"])
+ChatModsPills.select("my")
 precondition(!ChatModsPills.saveWidget(original: "my", name: "USD", template: "x"))
 precondition(!ChatModsPills.saveWidget(original: nil, name: "my", template: "x"))
 precondition(!ChatModsPills.saveWidget(original: nil, name: "bad", template: " "))
 precondition(ChatModsPills.saveWidget(original: "my", name: "new", template: "{BTC}"))
 precondition(ChatModsPills.active == ["new", "Время"])
+precondition(ChatModsPills.selection(in: ChatModsPills.active) == "new")
 precondition(ChatModsPills.tap("new") == .copy && ChatModsPills.tap("my") == .cycle)
 precondition(ChatModsPills.render("", preview: "{BTC}") == ChatModsPills.render("new"))
 ChatModsPills.edit("new", template: nil)
@@ -183,3 +199,14 @@ let github = try! ChatModsPills.importWidget(Data(originalPreset.utf8))
 precondition(github.tap == .github && github.style.feed == .github)
 precondition((try? ChatModsPills.importWidget(Data(originalPreset.replacingOccurrences(of:"{full_name}",with:"other").utf8))) == nil)
 print("exteraGram preset import, formatting, caching policy and export checks passed")
+
+let clockURL = URL(fileURLWithPath: "checks/fixtures/chatmods-test.pill")
+let clockDraft = try ChatModsPills.importWidget(Data(contentsOf: clockURL))
+precondition(clockDraft.name == "Часы · тест" && clockDraft.style == .init(color: "INDIGO", emoji: "🌙") && clockDraft.tap == .copy)
+precondition(ChatModsPills.saveWidget(original: nil, name: clockDraft.name, template: clockDraft.text, style: clockDraft.style, tap: clockDraft.tap))
+let renderedClock = ChatModsPills.render(clockDraft.name)
+precondition(!renderedClock.isEmpty && !renderedClock.contains("{") && renderedClock != "—")
+let clockCopy = try ChatModsPills.importWidget(ChatModsPills.exportWidget(clockDraft.name)!)
+precondition(clockCopy.text == clockDraft.text && clockCopy.style == clockDraft.style && clockCopy.tap == .copy)
+ChatModsPills.edit(clockDraft.name, template: nil)
+print("Local clock import, render and export passed")

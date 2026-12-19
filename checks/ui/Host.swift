@@ -169,6 +169,44 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         let result = try ChatModsIconArchive.decode(bytes, convert: { ChatModsIconFile.template($0, extension: $1) })
         try self.assertUI(result.skipped == 0 && result.pack.custom.count == Icons.resources.count, "All \(Icons.resources.count) resources survive .icons export/import")
 
+        for width: CGFloat in [212, 244, 288, 354] {
+            for sticker in [false, true] {
+                let title = sticker ? "Размер стикеров" : "Закругление аватарок"
+                let badge = UILabel()
+                badge.text = sticker ? "200" : "Круг"
+                let header = ChatModsRowLayout.sliderHeader(title, page: sticker ? .chats : .appearance, badge: badge, reset: sticker ? UIButton(type: .system) : nil)
+                let size = header.systemLayoutSizeFitting(CGSize(width: width, height: 0), withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+                header.frame = CGRect(x: 0, y: 0, width: width, height: size.height)
+                header.layoutIfNeeded()
+                let caption = header.arrangedSubviews[0] as! UILabel
+                let chip = header.arrangedSubviews[1]
+                try self.assertUI(caption.frame.minX == 0 && caption.frame.width >= 110 && caption.frame.maxX <= chip.frame.minX, "Slider title and value fit")
+                try self.assertUI(badge.bounds.width + 1 >= badge.intrinsicContentSize.width && caption.frame.height + 1 >= caption.sizeThatFits(CGSize(width: caption.frame.width, height: 500)).height, "Slider label is not cropped")
+            }
+        }
+
+        let stackKeys = ["Время", "Дата", "Использование памяти"]
+        ChatModsPills.update(stackKeys)
+        ChatModsPills.select("Время")
+        let pills = ChatModsPillStackView(frame: CGRect(x: 24, y: 120, width: 184, height: 44))
+        pills.reload(stackKeys)
+        window.addSubview(pills)
+        pills.layoutIfNeeded()
+        try self.assertUI(pills.point(inside: CGPoint(x: 176, y: 22), with: nil) && !pills.point(inside: CGPoint(x: 8, y: 22), with: nil), "Only the visible widget takes touches")
+        pills.advance()
+        try await Task.sleep(nanoseconds: 650_000_000)
+        try self.assertUI(pills.selected == "Дата" && ChatModsPills.selection(in: stackKeys) == "Дата", "Pill Stack advances and remembers selection")
+        pills.removeFromSuperview()
+        let snow = ChatModsSnowView.updateList(in: window, size: window.bounds.size, existing: nil, enabled: true)
+        snow?.layoutIfNeeded()
+        try self.assertUI(snow?.bounds == window.bounds && snow?.isUserInteractionEnabled == false, "Snow covers the list and passes touches through")
+        if !UIAccessibility.isReduceMotionEnabled && !ProcessInfo.processInfo.isLowPowerModeEnabled && UIApplication.shared.applicationState == .active {
+            let flakes = snow?.layer.sublayers ?? []
+            try self.assertUI(flakes.count >= 18 && flakes.allSatisfy { $0.animation(forKey: "snowfall") != nil }, "All snow particles have a full-height animation")
+        }
+        let removed = ChatModsSnowView.updateList(in: window, size: window.bounds.size, existing: snow, enabled: false)
+        try self.assertUI(removed == nil && snow?.superview == nil, "Disabling snow removes the layer")
+
         let menu = ChatModsDrawerEditor(onSave: {})
         nav.setViewControllers([menu], animated: false)
         try await self.capture("10-menu")
@@ -182,7 +220,22 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         var selected: [ChatModsDrawerPlan.Item] = []
         guard let host = nav.view.superview, host.window === window else { throw Failure("No visible tab container") }
         self.note("Drawer host \(host.bounds) safe area \(host.safeAreaInsets)")
-        let drawer = ChatModsDrawer(host: host, canOpen: { true }, content: { nav.view }, style: { window.overrideUserInterfaceStyle }, perform: { selected.append($0) })
+        let drawer = ChatModsDrawer(host: host, canOpen: { true }, content: { nav.view }, style: { window.overrideUserInterfaceStyle }, model: {
+            let users = ["Алексей", "Работа"].enumerated().map { index, name in
+                ChatModsDrawerContent.Profile(name: name, subtitle: index == 0 ? "@alex" : "Номер скрыт", selected: index == 0, premium: index == 0, avatar: { side in
+                    let image = UILabel()
+                    image.text = String(name.prefix(1))
+                    image.backgroundColor = index == 0 ? .systemIndigo : .systemTeal
+                    image.textColor = .white
+                    image.textAlignment = .center
+                    image.font = .systemFont(ofSize: side * 0.4, weight: .medium)
+                    image.layer.cornerRadius = side / 2
+                    image.clipsToBounds = true
+                    return image
+                }, activate: {})
+            }
+            return ChatModsDrawerContent(profiles: users, background: .systemBackground, foreground: .label, secondary: .secondaryLabel, accent: .systemBlue, separator: .separator, toggleTheme: {}, appearance: {}, proxy: {}, addAccount: {})
+        }, perform: { selected.append($0) })
         let edge = CGPoint(x: 8, y: host.bounds.midY)
         UserDefaults.standard.set(false, forKey: ChatModsDrawerPlan.enabledKey)
         try self.assertUI(!drawer.wantsEdge(edge), "Inactive drawer leaves gestures alone")
@@ -199,6 +252,16 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
             let expected = ChatModsDrawerPlan.width(available: window.bounds.width) * (immersive ? 1 : 0.3)
             try self.assertUI(UIAccessibility.isReduceMotionEnabled || abs(nav.view.transform.tx - expected) < 0.5, "Content offset \(expected)")
             try self.assertUI(table.numberOfSections == 2, "Menu divider")
+            guard let header = table.tableHeaderView, let picker = header.subviews.compactMap({ $0 as? UIButton }).first(where: { $0.accessibilityIdentifier == "exteraDrawer.accounts" }) else { throw Failure("Drawer identity missing") }
+            try self.assertUI(header.bounds.height == 160 && picker.accessibilityLabel == "Алексей, @alex", "Current account and username")
+            if !immersive {
+                picker.sendActions(for: .touchUpInside)
+                try await self.capture("12b-accounts")
+                try self.assertUI(header.bounds.height == 308, "Accounts expand inside the menu")
+                picker.sendActions(for: .touchUpInside)
+                try await Task.sleep(nanoseconds: 350_000_000)
+                try self.assertUI(header.bounds.height == 160, "Accounts collapse")
+            }
             if immersive {
                 try self.assertUI(panel.accessibilityPerformEscape(), "Escape closes drawer")
             } else {

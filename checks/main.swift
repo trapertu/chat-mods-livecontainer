@@ -62,6 +62,14 @@ do {
 try ChatModsPythonPlugin.removeImported(id: "imported-test", preferences: pluginPreferences)
 precondition(ChatModsPythonPlugin.imported(preferences: pluginPreferences).isEmpty)
 
+let fixtureURL = URL(fileURLWithPath: "checks/fixtures/chatmods-test.plugin")
+let importedTest = try ChatModsPythonPlugin.install(source: Data(contentsOf: fixtureURL), preferences: pluginPreferences)
+precondition(importedTest.id == "extera_import_id_test")
+precondition(importedTest.menuItems.count == 1 && importedTest.menuItems.first?.title == "Тест · скопировать ID")
+precondition(importedTest.menuItems.first?.operation == .copy)
+precondition(importedTest.menuItems.first?.output(messageID: 73, messageText: nil) == "73")
+try ChatModsPythonPlugin.removeImported(id: importedTest.id, preferences: pluginPreferences)
+
 let originalURL = URL(fileURLWithPath: "plugins/copy_message_id.py")
 let originalSource = try String(contentsOf: originalURL, encoding: .utf8)
 let compiledSource = try ChatModsPythonSource.compile(Data(originalSource.utf8))

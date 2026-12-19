@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "name": "Часы · тест",
+  "icon": {
+    "type": "emoji",
+    "value": "🌙"
+  },
+  "color": "INDIGO",
+  "text": "{$now|time}",
+  "tap": "copy"
+}
