@@ -5068,10 +5068,10 @@ index 026ef03b..9b410a9e 100644
          "//submodules/TelegramPresentationData:TelegramPresentationData",
 diff --git a/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift
 new file mode 100644
-index 00000000..4d5d42b1
+index 00000000..ce70698b
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift
-@@ -0,0 +1,292 @@
+@@ -0,0 +1,274 @@
 +import Foundation
 +import AccountContext
 +import Display
@@ -5080,10 +5080,6 @@ index 00000000..4d5d42b1
 +import SwiftSignalKit
 +import TelegramCore
 +import TelegramPresentationData
-+
-+private func chatModsIsRussian(_ languageCode: String) -> Bool {
-+    return languageCode == "ru" || languageCode.hasPrefix("ru-") || languageCode.hasPrefix("ru_")
-+}
 +
 +private struct ChatModsAyuActions {
 +    let chooseSilence: () -> Void
@@ -5180,14 +5176,14 @@ index 00000000..4d5d42b1
 +    }
 +}
 +
-+private func chatModsGhostProtectionTitle(_ option: ChatModsGhostSettings.Option, ru: Bool) -> String {
++private func chatModsGhostProtectionTitle(_ option: ChatModsGhostSettings.Option) -> String {
 +    switch option {
-+    case .online: return ru ? "Скрыть «в сети»" : "Hide Online Status"
-+    case .offlineAfterAction: return ru ? "Офлайн после действий" : "Go Offline after Actions"
-+    case .reads: return ru ? "Не отмечать прочитанным" : "Skip Automatic Read Receipts"
-+    case .typing: return ru ? "Скрыть набор и запись" : "Hide Typing and Recording"
-+    case .stories: return ru ? "Скрыть просмотр историй" : "Hide Story Views"
-+    case .playback: return ru ? "Скрыть прослушивание" : "Hide Voice and Video Playback"
++    case .online: return "Скрыть «в сети»"
++    case .offlineAfterAction: return "Офлайн после действий"
++    case .reads: return "Не отмечать прочитанным"
++    case .typing: return "Скрыть набор и запись"
++    case .stories: return "Скрыть просмотр историй"
++    case .playback: return "Скрыть прослушивание"
 +    default: return ""
 +    }
 +}
@@ -5195,16 +5191,13 @@ index 00000000..4d5d42b1
 +private func chatModsGhostPinsController(context: AccountContext) -> ViewController {
 +    let signal = combineLatest(context.sharedContext.presentationData, context.engine.messages.chatModsGhostSettings())
 +    |> map { presentationData, ghost -> (ItemListControllerState, (ItemListNodeState, Any)) in
-+        let ru = chatModsIsRussian(presentationData.strings.baseLanguageCode)
-+        let title = ru ? "Закреплённые настройки" : "Pinned Settings"
-+        var entries: [ChatModsAyuEntry] = [.ghostTitle(ru ? "Всегда включены" : "Always On")]
++        let title = "Закреплённые настройки"
++        var entries: [ChatModsAyuEntry] = [.ghostTitle("Всегда включены")]
 +        for option in ChatModsGhostSettings.pinnable {
 +            if option == .offlineAfterAction && !ghost.isPinned(.online) { continue }
-+            entries.append(.ghostPin(option, chatModsGhostProtectionTitle(option, ru: ru), ghost.isPinned(option)))
++            entries.append(.ghostPin(option, chatModsGhostProtectionTitle(option), ghost.isPinned(option)))
 +        }
-+        let help = ru
-+            ? "Эти настройки продолжат работать, даже если выключить режим призрака. Снятие закрепления сохраняет выбор для следующего включения режима. В основном списке отключение функции снимает и закрепление."
-+            : "Pinned settings remain active with Ghost Mode off. Unpinning keeps them in your preset. Turning a setting off on the main screen also unpins it."
++        let help = "Эти настройки продолжат работать, даже если выключить режим призрака. Снятие закрепления сохраняет выбор для следующего включения режима. В основном списке отключение функции снимает и закрепление."
 +        entries.append(.ghostHelp(help))
 +        let presentation = ItemListPresentationData(presentationData)
 +        let state = ItemListControllerState(presentationData: presentation, title: .text(title), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
@@ -5218,11 +5211,11 @@ index 00000000..4d5d42b1
 +    var openArchive: ((Bool) -> Void)?
 +    var clearArchive: (() -> Void)?
 +    var chooseSilence: (() -> Void)?
-+    func silenceTitle(_ value: ChatModsGhostSettings.Silence, _ ru: Bool) -> String {
++    func silenceTitle(_ value: ChatModsGhostSettings.Silence) -> String {
 +        switch value {
-+        case .never: return ru ? "Обычно" : "Default"
-+        case .whileHidden: return ru ? "В режиме призрака" : "In Ghost Mode"
-+        case .always: return ru ? "Всегда" : "Always"
++        case .never: return "Обычно"
++        case .whileHidden: return "В режиме призрака"
++        case .always: return "Всегда"
 +        }
 +    }
 +    let actions = ChatModsAyuActions(chooseSilence: { chooseSilence?() }, editPins: { editPins?() }, updateGhost: { option, enabled in
@@ -5239,63 +5232,54 @@ index 00000000..4d5d42b1
 +
 +    let signal = combineLatest(context.sharedContext.presentationData, context.engine.messages.chatModsHistorySettings(), context.engine.messages.chatModsGhostSettings())
 +    |> map { presentationData, settings, ghost -> (ItemListControllerState, (ItemListNodeState, Any)) in
-+        let isRussian = chatModsIsRussian(presentationData.strings.baseLanguageCode)
 +        var entries: [ChatModsAyuEntry] = [
-+            .ghostTitle(isRussian ? "Приватность этого аккаунта" : "Privacy for this account"),
-+            .ghost(.enabled, isRussian ? "Режим призрака" : "Ghost Mode", ghost.enabled)
++            .ghostTitle("Приватность этого аккаунта"),
++            .ghost(.enabled, "Режим призрака", ghost.enabled)
 +        ]
 +        if ghost.enabled {
-+            entries.append(.ghost(.online, chatModsGhostProtectionTitle(.online, ru: isRussian), ghost.online))
++            entries.append(.ghost(.online, chatModsGhostProtectionTitle(.online), ghost.online))
 +            if ghost.online {
-+                entries.append(.ghost(.offlineAfterAction, chatModsGhostProtectionTitle(.offlineAfterAction, ru: isRussian), ghost.offlineAfterAction))
++                entries.append(.ghost(.offlineAfterAction, chatModsGhostProtectionTitle(.offlineAfterAction), ghost.offlineAfterAction))
 +            }
-+            entries.append(.ghost(.reads, chatModsGhostProtectionTitle(.reads, ru: isRussian), ghost.reads))
++            entries.append(.ghost(.reads, chatModsGhostProtectionTitle(.reads), ghost.reads))
 +            if ghost.reads {
-+                entries.append(.ghost(.readOnAction, isRussian ? "Читать при действиях" : "Read on Interaction", ghost.readOnAction))
++                entries.append(.ghost(.readOnAction, "Читать при действиях", ghost.readOnAction))
 +            }
-+            entries.append(.ghost(.typing, chatModsGhostProtectionTitle(.typing, ru: isRussian), ghost.typing))
-+            entries.append(.ghost(.stories, chatModsGhostProtectionTitle(.stories, ru: isRussian), ghost.stories))
-+            entries.append(.ghost(.playback, chatModsGhostProtectionTitle(.playback, ru: isRussian), ghost.playback))
-+            entries.append(.ghost(.schedule, isRussian ? "Через планировщик" : "Use Scheduled Messages", ghost.schedule))
++            entries.append(.ghost(.typing, chatModsGhostProtectionTitle(.typing), ghost.typing))
++            entries.append(.ghost(.stories, chatModsGhostProtectionTitle(.stories), ghost.stories))
++            entries.append(.ghost(.playback, chatModsGhostProtectionTitle(.playback), ghost.playback))
++            entries.append(.ghost(.schedule, "Через планировщик", ghost.schedule))
 +        }
 +        if !ghost.enabled && ghost.isPinned(.reads) {
-+            entries.append(.ghost(.readOnAction, isRussian ? "Читать при действиях" : "Read on Interaction", ghost.readOnAction))
++            entries.append(.ghost(.readOnAction, "Читать при действиях", ghost.readOnAction))
 +        }
-+        entries.append(.ghost(.askBeforeStories, isRussian ? "Спрашивать перед историями" : "Ask before Viewing Stories", ghost.askBeforeStories))
-+        entries.append(.ghostPins(isRussian ? "Закреплённые настройки" : "Pinned Settings", ghost.pinnedCount == 0 ? "" : String(ghost.pinnedCount)))
-+        entries.append(.ghostSilence(isRussian ? "Без звука" : "Send Silently", silenceTitle(ghost.silence, isRussian)))
-+        var help = isRussian
-+            ? "Действует в этом клиенте для выбранного аккаунта. Другие сеансы и отправка сообщений могут выдать активность. Telegram запрещает режим призрака в правилах API."
-+            : "Only applies to this account in this client. Other sessions and outgoing messages may reveal activity. Telegram API terms prohibit ghost mode."
++        entries.append(.ghost(.askBeforeStories, "Спрашивать перед историями", ghost.askBeforeStories))
++        entries.append(.ghostPins("Закреплённые настройки", ghost.pinnedCount == 0 ? "" : String(ghost.pinnedCount)))
++        entries.append(.ghostSilence("Без звука", silenceTitle(ghost.silence)))
++        var help = "Действует в этом клиенте для выбранного аккаунта. Другие сеансы и отправка сообщений могут выдать активность. Telegram запрещает режим призрака в правилах API."
 +        if ghost.pinnedCount != 0 {
-+            help += isRussian ? "\n\nЗакреплённые настройки действуют и при выключенном режиме." : "\n\nPinned settings also apply while Ghost Mode is off."
++            help += "\n\nЗакреплённые настройки действуют и при выключенном режиме."
 +        }
 +        if ghost.hidesReads(isSecretChat: false) {
-+            help += isRussian
-+                ? "\n\n«Читать при действиях» отправляет отметку после успешной отправки сообщения. Реакция, голосование и кнопка бота отмечают чат до сообщения, с которым вы взаимодействовали. Обычный просмотр не отправляет отметку."
-+                : "\n\nRead on Interaction sends a receipt after successful delivery. Reactions, votes and bot buttons read up to the message you interacted with. Simply opening a chat sends no receipt."
++            help += "\n\n«Читать при действиях» отправляет отметку после успешной отправки сообщения. Реакция, голосование и кнопка бота отмечают чат до сообщения, с которым вы взаимодействовали. Обычный просмотр не отправляет отметку."
 +        }
 +        if ghost.enabled {
-+            help += isRussian
-+                ? "\n\nСкрытие набора включает запись и загрузку файлов. Прослушивание относится к голосовым и кружкам. Секретные чаты и медиа с таймером сохраняют обычные отметки воспроизведения."
-+                : "\n\nTyping includes recording and uploads. Playback covers voice and video messages. Secret chats and timed media keep their normal playback receipts."
++            help += "\n\nСкрытие набора включает запись и загрузку файлов. Прослушивание относится к голосовым и кружкам. Секретные чаты и медиа с таймером сохраняют обычные отметки воспроизведения."
 +        }
 +        if ghost.enabled && (ghost.schedule || ghost.reads) {
-+            help += isRussian
-+                ? "\n\nПланировщик откладывает обычные сообщения примерно на 12 секунд. Включение планировщика отключает «Читать при действиях» и наоборот."
-+                : "\n\nScheduled sending delays regular messages by about 12 seconds. Turning it on disables Read on Interaction and vice versa."
++            help += "\n\nПланировщик откладывает обычные сообщения примерно на 12 секунд. Включение планировщика отключает «Читать при действиях» и наоборот."
 +        }
 +        if ghost.hidesOnline && ghost.offlineAfterAction {
-+            help += isRussian ? "\n\nЧерез 3 секунды после отправки, реакции или голосования клиент запрашивает статус «не в сети»." : "\n\nThe app requests offline status three seconds after sending, reacting or voting."
++            help += "\n\nЧерез 3 секунды после отправки, реакции или голосования клиент запрашивает статус «не в сети»."
 +        }
 +        entries.append(.ghostHelp(help))
 +        entries += [
-+            .saveDeleted(isRussian ? "Сохранять удалённые сообщения" : "Save Deleted Messages", settings.savesDeletedMessages),
-+            .saveEdits(isRussian ? "Сохранять историю правок" : "Save Edit History", settings.savesEdits),
-+            .archive(isRussian ? "Удалённые сообщения" : "Deleted Messages", edits: false),
-+            .archive(isRussian ? "История правок" : "Edit History", edits: true),
-+            .clear(isRussian ? "Очистить локальную историю" : "Clear Local History"),
-+            .text(0, isRussian ? "Сохранённый текст и подписи остаются в чате с пометкой «Удалено», пока включено сохранение. Очистка истории уберёт их и из чата. История правок доступна через меню сообщения." : "Saved text and captions stay in the chat marked Deleted while saving is enabled. Clearing history removes them from the chat too. Edit history is available in the message menu.")
++            .saveDeleted("Сохранять удалённые сообщения", settings.savesDeletedMessages),
++            .saveEdits("Сохранять историю правок", settings.savesEdits),
++            .archive("Удалённые сообщения", edits: false),
++            .archive("История правок", edits: true),
++            .clear("Очистить локальную историю"),
++            .text(0, "Сохранённый текст и подписи остаются в чате с пометкой «Удалено», пока включено сохранение. Очистка истории уберёт их и из чата. История правок доступна через меню сообщения.")
 +        ]
 +        let presentation = ItemListPresentationData(presentationData)
 +        let state = ItemListControllerState(presentationData: presentation, title: .text("Ayu"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
@@ -5307,14 +5291,13 @@ index 00000000..4d5d42b1
 +    }
 +    chooseSilence = { [weak controller] in
 +        let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
-+        let ru = chatModsIsRussian(strings.baseLanguageCode)
 +        var options = ChatModsGhostSettings.Silence.allCases.map { mode in
-+            TextAlertAction(type: .genericAction, title: silenceTitle(mode, ru), action: {
++            TextAlertAction(type: .genericAction, title: silenceTitle(mode), action: {
 +                let _ = context.engine.messages.updateChatModsGhostSilence(mode).startStandalone()
 +            })
 +        }
 +        options.append(TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {}))
-+        let text = ru ? "Отправлять сообщения без звукового уведомления у получателя" : "Send messages without a notification sound for the recipient"
++        let text = "Отправлять сообщения без звукового уведомления у получателя"
 +        controller?.present(textAlertController(context: context, title: nil, text: text, actions: options), in: .window(.root))
 +    }
 +    openArchive = { [weak controller] edits in
@@ -5322,7 +5305,7 @@ index 00000000..4d5d42b1
 +    }
 +    clearArchive = { [weak controller] in
 +        let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
-+        let text = chatModsIsRussian(strings.baseLanguageCode) ? "Удалить сохранённые сообщения и историю правок с этого устройства?" : "Clear saved deletions and edits from this device?"
++        let text = "Удалить сохранённые сообщения и историю правок с этого устройства?"
 +        controller?.present(textAlertController(context: context, title: nil, text: text, actions: [
 +            TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {}),
 +            TextAlertAction(type: .destructiveAction, title: strings.Common_Delete, action: {
@@ -5341,10 +5324,9 @@ index 00000000..4d5d42b1
 +    let signal = combineLatest(context.sharedContext.presentationData, records)
 +    |> map { presentationData, records -> (ItemListControllerState, (ItemListNodeState, Any)) in
 +        let strings = presentationData.strings
-+        let isRussian = chatModsIsRussian(strings.baseLanguageCode)
-+        let title = isEditHistory ? (isRussian ? "История правок" : "Edit History") : (isRussian ? "Удалённые сообщения" : "Deleted Messages")
++        let title = isEditHistory ? "История правок" : "Удалённые сообщения"
 +        let formatter = DateFormatter()
-+        formatter.locale = Locale(identifier: strings.baseLanguageCode)
++        formatter.locale = Locale(identifier: "ru_RU")
 +        formatter.dateStyle = .medium
 +        formatter.timeStyle = .short
 +        var entries: [ChatModsAyuEntry] = []
@@ -5356,7 +5338,7 @@ index 00000000..4d5d42b1
 +            entries.append(.text(Int32(index), record.text))
 +        }
 +        if entries.isEmpty {
-+            entries.append(.text(0, isRussian ? "Здесь появятся сохранённые сообщения." : "Saved messages will appear here."))
++            entries.append(.text(0, "Здесь появятся сохранённые сообщения."))
 +        }
 +        let presentation = ItemListPresentationData(presentationData)
 +        let state = ItemListControllerState(presentationData: presentation, title: .text(title), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: strings.Common_Back))
@@ -11697,7 +11679,7 @@ index 950db811..5f36e449 100644
          "//submodules/TelegramUI/Components/TabBarComponent",
 diff --git a/submodules/TabBarUI/Sources/ChatModsDrawer.swift b/submodules/TabBarUI/Sources/ChatModsDrawer.swift
 new file mode 100644
-index 00000000..e7195a29
+index 00000000..c1f62c23
 --- /dev/null
 +++ b/submodules/TabBarUI/Sources/ChatModsDrawer.swift
 @@ -0,0 +1,512 @@
@@ -12077,13 +12059,13 @@ index 00000000..e7195a29
 +        self.backdrop.frame = self.bounds
 +        self.width = ChatModsDrawerPlan.width(available: self.bounds.width)
 +        let x = self.safeAreaInsets.left
-+        let topOffset: CGFloat = 8.0
-+        let y = self.safeAreaInsets.top + topOffset
++        // Inset the menu once. The background still covers the status bar,
++        // and the last row stays above the bottom safe area.
++        let y = self.safeAreaInsets.top + 8.0
 +        let available = max(0, self.width - x)
-+        let surfaceHeight = max(0, self.bounds.height - topOffset)
-+        self.surface.bounds = CGRect(x: 0, y: 0, width: self.width, height: surfaceHeight)
-+        self.surface.center = CGPoint(x: self.width / 2, y: topOffset + surfaceHeight / 2)
-+        self.table.frame = CGRect(x: x, y: y, width: available, height: max(0, self.bounds.height - y))
++        self.surface.bounds = CGRect(x: 0, y: 0, width: self.width, height: self.bounds.height)
++        self.surface.center = CGPoint(x: self.width / 2, y: self.bounds.midY)
++        self.table.frame = CGRect(x: x, y: y, width: available, height: max(0, self.surface.bounds.height - y))
 +        self.updateHeader()
 +        self.table.contentInset.bottom = self.safeAreaInsets.bottom + 12
 +        self.apply(self.progress)
@@ -13737,17 +13719,17 @@ index 968c665a..787f3e5e 100644
          }
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsGhostSettings.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsGhostSettings.swift
 new file mode 100644
-index 00000000..97ce2ab6
+index 00000000..cbd064cf
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsGhostSettings.swift
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,155 @@
 +// Each account keeps its own preset. Pausing Ghost Mode never clears it.
 +public struct ChatModsGhostSettings: Codable, Equatable {
 +    public enum Option: Int32 {
 +        case enabled, online, offlineAfterAction, reads, readOnAction, typing, stories, playback, schedule, askBeforeStories
 +    }
 +
-+    public enum Silence: Int, Codable, CaseIterable {
++    public enum Silence: Int32, CaseIterable {
 +        case never, whileHidden, always
 +    }
 +
@@ -13764,8 +13746,7 @@ index 00000000..97ce2ab6
 +    public internal(set) var silence: Silence = .never
 +    // A pin keeps one privacy setting active when the main switch is off.
 +    // Use stable raw values so an unknown pin cannot break preference decoding.
-+    // Postbox supports primitive arrays in all production builds.
-+    private var pins = [Int32]()
++    private var pins = Set<Int32>()
 +    public static let pinnable: [Option] = [.online, .offlineAfterAction, .reads, .typing, .stories, .playback]
 +    public var pinnedCount: Int { self.pins.count }
 +
@@ -13778,18 +13759,39 @@ index 00000000..97ce2ab6
 +        if value {
 +            if option == .offlineAfterAction { self.setPinned(.online, true) }
 +            self.set(option, true)
-+            if !self.pins.contains(option.rawValue) {
-+                self.pins.append(option.rawValue)
-+            }
++            self.pins.insert(option.rawValue)
 +        } else {
-+            self.pins.removeAll(where: { $0 == option.rawValue })
-+            if option == .online { self.pins.removeAll(where: { $0 == Option.offlineAfterAction.rawValue }) }
++            self.pins.remove(option.rawValue)
++            if option == .online { self.pins.remove(Option.offlineAfterAction.rawValue) }
 +        }
 +    }
 +
 +    private func applies(_ option: Option) -> Bool { self.enabled || self.isPinned(option) }
 +
 +    public init() {}
++
++    private enum CodingKeys: String, CodingKey {
++        case enabled, online, reads, typing, readOnAction, stories, playback, schedule
++        case offlineAfterAction, askBeforeStories, silence, pins
++    }
++
++    // Postbox has no single-value container. Persist a keyed Int32 directly
++    // instead of asking the raw-value enum to encode itself on every toggle.
++    public func encode(to encoder: Encoder) throws {
++        var c = encoder.container(keyedBy: CodingKeys.self)
++        try c.encode(self.enabled, forKey: .enabled)
++        try c.encode(self.online, forKey: .online)
++        try c.encode(self.reads, forKey: .reads)
++        try c.encode(self.typing, forKey: .typing)
++        try c.encode(self.readOnAction, forKey: .readOnAction)
++        try c.encode(self.stories, forKey: .stories)
++        try c.encode(self.playback, forKey: .playback)
++        try c.encode(self.schedule, forKey: .schedule)
++        try c.encode(self.offlineAfterAction, forKey: .offlineAfterAction)
++        try c.encode(self.askBeforeStories, forKey: .askBeforeStories)
++        try c.encode(self.silence.rawValue, forKey: .silence)
++        try c.encode(self.pins.sorted(), forKey: .pins)
++    }
 +
 +    // Keep the existing Postbox key. Older builds only stored the first four
 +    // switches. In particular an upgrade must never start sending receipts.
@@ -13805,7 +13807,8 @@ index 00000000..97ce2ab6
 +        self.schedule = try c.decodeIfPresent(Bool.self, forKey: .schedule) ?? false
 +        self.offlineAfterAction = try c.decodeIfPresent(Bool.self, forKey: .offlineAfterAction) ?? false
 +        self.askBeforeStories = try c.decodeIfPresent(Bool.self, forKey: .askBeforeStories) ?? false
-+        self.silence = try c.decodeIfPresent(Silence.self, forKey: .silence) ?? .never
++        let mode = try c.decodeIfPresent(Int32.self, forKey: .silence)
++        self.silence = mode.flatMap(Silence.init(rawValue:)) ?? .never
 +        if self.schedule { self.readOnAction = false }
 +        let stored = try c.decodeIfPresent([Int32].self, forKey: .pins) ?? []
 +        for option in Self.pinnable where stored.contains(option.rawValue) {
@@ -16205,7 +16208,7 @@ index 3a92b46e..32f0d6f9 100644
      override public func updateLayout(size: CGSize, leftInset: CGFloat, rightInset: CGFloat, transition: ContainedViewLayoutTransition) {
 diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageItemImpl/Sources/ChatModsDeletedItem.swift b/submodules/TelegramUI/Components/Chat/ChatMessageItemImpl/Sources/ChatModsDeletedItem.swift
 new file mode 100644
-index 00000000..8809b252
+index 00000000..242d810a
 --- /dev/null
 +++ b/submodules/TelegramUI/Components/Chat/ChatMessageItemImpl/Sources/ChatModsDeletedItem.swift
 @@ -0,0 +1,142 @@
@@ -16327,7 +16330,7 @@ index 00000000..8809b252
 +        return { [weak self] item, params, dateAtBottom in
 +            let record = item.record
 +            let theme = item.presentationData.theme.theme.list
-+            let deleted = item.presentationData.strings.baseLanguageCode == "ru" ? "Удалено" : "Deleted"
++            let deleted = "Удалено"
 +            let time = DateFormatter.localizedString(from: Date(timeIntervalSince1970: Double(record.originalIndex.timestamp)), dateStyle: .none, timeStyle: .short)
 +            let title = [record.authorName, deleted, time].filter { !$0.isEmpty }.joined(separator: " · ")
 +            let text = NSMutableAttributedString(string: title + "\n", attributes: [.font: UIFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: theme.itemAccentColor])
@@ -19639,7 +19642,7 @@ index 06ae9389..dd9e0e15 100644
          XCTAssertEqual(self.rows(f, in: .support), [.askQuestion, .faq, .features])
      }
 diff --git a/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryContainerScreen.swift b/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryContainerScreen.swift
-index 4ebe39eb..6696338e 100644
+index 4ebe39eb..435ce287 100644
 --- a/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryContainerScreen.swift
 +++ b/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryContainerScreen.swift
 @@ -8,6 +8,8 @@ import SwiftSignalKit
@@ -19651,7 +19654,7 @@ index 4ebe39eb..6696338e 100644
  import UndoUI
  import ReactionSelectionNode
  import EntityKeyboard
-@@ -448,6 +450,59 @@ private final class StoryContainerScreenComponent: Component {
+@@ -448,6 +450,58 @@ private final class StoryContainerScreenComponent: Component {
                  
          private let interactionGuide = ComponentView<Empty>()
          private var isDisplayingInteractionGuide: Bool = false
@@ -19694,13 +19697,12 @@ index 4ebe39eb..6696338e 100644
 +            self.chatModsStoryPrompt = true
 +            let context = component.context
 +            let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
-+            let ru = strings.baseLanguageCode == "ru"
-+            let alert = textAlertController(context: context, title: ru ? "Скрыть просмотр?" : "Hide this view?", text: ru ? "Можно включить режим призрака со скрытием просмотров историй. Он останется включённым для этого аккаунта." : "Enable Ghost Mode with hidden story views. It will stay on for this account.", actions: [
-+                TextAlertAction(type: .genericAction, title: ru ? "Включить режим призрака" : "Enable Ghost Mode", action: { [weak self] in
++            let alert = textAlertController(context: context, title: "Скрыть просмотр?", text: "Можно включить режим призрака со скрытием просмотров историй. Он останется включённым для этого аккаунта.", actions: [
++                TextAlertAction(type: .genericAction, title: "Включить режим призрака", action: { [weak self] in
 +                    let _ = (context.engine.messages.enableChatModsGhostForStories()
 +                    |> deliverOnMainQueue).startStandalone(completed: { [weak self] in self?.chatModsFinishStoryDecision() })
 +                }),
-+                TextAlertAction(type: .genericAction, title: ru ? "Смотреть обычно" : "View Normally", action: { [weak self] in
++                TextAlertAction(type: .genericAction, title: "Смотреть обычно", action: { [weak self] in
 +                    self?.chatModsFinishStoryDecision()
 +                }),
 +                TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: { [weak controller] in controller?.dismiss() })
@@ -19711,7 +19713,7 @@ index 4ebe39eb..6696338e 100644
          private var displayInteractionGuideDisposable: Disposable?
          
          private var previousSeekTime: Double?
-@@ -1103,6 +1158,15 @@ private final class StoryContainerScreenComponent: Component {
+@@ -1103,6 +1157,15 @@ private final class StoryContainerScreenComponent: Component {
          
          func animateIn() {
              self.isAnimatingOut = false
@@ -19727,7 +19729,7 @@ index 4ebe39eb..6696338e 100644
              self.didAnimateOut = false
              
              if let component = self.component {
-@@ -1643,7 +1707,7 @@ private final class StoryContainerScreenComponent: Component {
+@@ -1643,7 +1706,7 @@ private final class StoryContainerScreenComponent: Component {
                  self.backgroundEffectView.removeFromSuperview()
              }
              
@@ -19736,7 +19738,7 @@ index 4ebe39eb..6696338e 100644
              if self.itemSetPanState != nil {
                  isProgressPaused = true
              }
-@@ -1924,10 +1988,7 @@ private final class StoryContainerScreenComponent: Component {
+@@ -1924,10 +1987,7 @@ private final class StoryContainerScreenComponent: Component {
                                      }
                                  },
                                  markAsSeen: { [weak self] id in
@@ -22941,7 +22943,7 @@ index 8ca5944c..fb9a9f39 100644
                  if case let .customChatContents(customChatContents) = strongSelf.subject, let messageLimit = customChatContents.messageLimit {
                      hasReachedLimits = transition.historyView.originalView.entries.count >= messageLimit
 diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
-index 43adb0dd..c68befe4 100644
+index 43adb0dd..e85a0f18 100644
 --- a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
 +++ b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
 @@ -419,10 +419,10 @@ private func ephemeralReplacementContextMenuItems(chatPresentationInterfaceState
@@ -23330,7 +23332,7 @@ index 43adb0dd..c68befe4 100644
 +        if ghost.hidesReads(isSecretChat: message.id.peerId.namespace == Namespaces.Peer.SecretChat),
 +           messages.count == 1, !isEmbeddedMode, !isExpired, !isReplyThreadHead,
 +           message.id.namespace == Namespaces.Message.Cloud, message.id.peerId != context.account.peerId {
-+            let title = chatPresentationInterfaceState.strings.baseLanguageCode == "ru" ? "Прочитать до этого сообщения" : "Read up to This Message"
++            let title = "Прочитать до этого сообщения"
 +            let id = message.id
 +            let thread = chatPresentationInterfaceState.chatLocation.threadId
 +            actions.append(.action(ContextMenuActionItem(text: title, icon: { theme in
@@ -23342,7 +23344,7 @@ index 43adb0dd..c68befe4 100644
 +            })))
 +        }
 +        if allowsChatModsMessageActions && !editHistory.isEmpty && UserDefaults.standard.object(forKey: "ChatMods.menu.history") as? Bool != false {
-+            let title = chatPresentationInterfaceState.strings.baseLanguageCode == "ru" ? "История правок" : "Edit History"
++            let title = "История правок"
 +            actions.append(.action(ContextMenuActionItem(text: title, icon: { theme in
 +                return generateTintedImage(image: UIImage(systemName: "clock.arrow.circlepath"), color: theme.contextMenu.primaryColor)
 +            }, action: { controller, _ in

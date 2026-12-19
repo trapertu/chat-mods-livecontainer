@@ -71,6 +71,7 @@ jobs:
           swiftc Telegram-iOS/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsGhostSettings.swift \
             checks/ayu/main.swift -o "${RUNNER_TEMP}/chat-mods-ayu-check"
           "${RUNNER_TEMP}/chat-mods-ayu-check"
+          bash checks/ayu/postbox/run.sh
           swiftc "$preferences/ChatModsAppearance.swift" "$preferences/ChatModsLyrics.swift" "$preferences/ChatModsTTML.swift" checks/gestures/main.swift -o "${RUNNER_TEMP}/chat-mods-gestures"
           "${RUNNER_TEMP}/chat-mods-gestures"
           swiftc "$preferences/ChatModsSettingsLinks.swift" checks/links/main.swift -o "$RUNNER_TEMP/chat-mods-links"

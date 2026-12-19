@@ -304,6 +304,9 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
             let expected = ChatModsDrawerPlan.width(available: window.bounds.width) * (immersive ? 1 : 0.3)
             try self.assertUI(UIAccessibility.isReduceMotionEnabled || abs(nav.view.transform.tx - expected) < 0.5, "Content offset \(expected)")
             try self.assertUI(table.numberOfSections == 2, "Menu divider")
+            let tableRect = table.convert(table.bounds, to: panel)
+            try self.assertUI(abs(tableRect.minY - panel.safeAreaInsets.top - 8.0) < 0.5, "Drawer content starts eight points below the safe area")
+            try self.assertUI(abs(tableRect.maxY - panel.bounds.maxY) < 0.5, "Drawer fits above the bottom edge")
             guard let header = table.tableHeaderView, let picker = header.subviews.compactMap({ $0 as? UIButton }).first(where: { $0.accessibilityIdentifier == "exteraDrawer.accounts" }) else { throw Failure("Drawer identity missing") }
             let appearance = header.subviews.compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == "exteraDrawer.theme" }
             try self.assertUI(appearance?.menu?.children.count == 2, "Drawer offers the original theme schedule and appearance settings")
