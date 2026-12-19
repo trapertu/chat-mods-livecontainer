@@ -12853,10 +12853,10 @@ index 3fda88e0..71e8c729 100644
 +    }
 +}
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/AccountData/RegisterNotificationToken.swift b/submodules/TelegramCore/Sources/TelegramEngine/AccountData/RegisterNotificationToken.swift
-index 1cf44fa0..bd4b8b70 100644
+index 1cf44fa0..3ec0791c 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/AccountData/RegisterNotificationToken.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/AccountData/RegisterNotificationToken.swift
-@@ -4,6 +4,46 @@ import Postbox
+@@ -4,6 +4,50 @@ import Postbox
  internal import TelegramApi
  
  
@@ -12884,7 +12884,11 @@ index 1cf44fa0..bd4b8b70 100644
 +func _internal_updateWebPushSubscription(account: Account, route: ChatModsPushRoute, connect: Bool) -> Signal<String?, NoError> {
 +    let request: (FunctionDescription, Buffer, DeserializeFunctionResponse<Api.Bool>)
 +    if connect {
-+        request = Api.functions.account.registerDevice(flags: 1, tokenType: route.tokenType, token: route.token, appSandbox: .boolFalse, secret: Buffer(data: route.registrationSecret()), otherUids: [])
++        // Telegram's no_muted flag suppresses silent/background notifications.
++        // Simple Push is intentionally a silent wake-up channel, so type 4 must
++        // register with no_muted=false. The Web Push preview keeps the old flag.
++        let flags: Int32 = route.tokenType == 4 ? 0 : 1
++        request = Api.functions.account.registerDevice(flags: flags, tokenType: route.tokenType, token: route.token, appSandbox: .boolFalse, secret: Buffer(data: route.registrationSecret()), otherUids: [])
 +    } else {
 +        request = Api.functions.account.unregisterDevice(tokenType: route.tokenType, token: route.token, otherUids: [])
 +    }
@@ -12903,7 +12907,7 @@ index 1cf44fa0..bd4b8b70 100644
  public enum NotificationTokenType {
      case aps(encrypt: Bool)
      case voip
-@@ -23,6 +63,11 @@ func _internal_unregisterNotificationToken(account: Account, token: Data, type:
+@@ -23,6 +67,11 @@ func _internal_unregisterNotificationToken(account: Account, token: Data, type:
  }
  
  func _internal_registerNotificationToken(account: Account, token: Data, type: NotificationTokenType, sandbox: Bool, otherAccountUserIds: [PeerId.Id], excludeMutedChats: Bool) -> Signal<Bool, NoError> {
@@ -12915,7 +12919,7 @@ index 1cf44fa0..bd4b8b70 100644
      return masterNotificationsKey(account: account, ignoreDisabled: false)
      |> mapToSignal { masterKey -> Signal<Bool, NoError> in
          let mappedType: Int32
-@@ -42,13 +87,16 @@ func _internal_registerNotificationToken(account: Account, token: Data, type: No
+@@ -42,13 +91,16 @@ func _internal_registerNotificationToken(account: Account, token: Data, type: No
              flags |= 1 << 0
          }
          return account.network.request(Api.functions.account.registerDevice(flags: flags, tokenType: mappedType, token: hexString(token), appSandbox: sandbox ? .boolTrue : .boolFalse, secret: Buffer(data: keyData), otherUids: otherAccountUserIds.map({ $0._internalGetInt64Value() })))
