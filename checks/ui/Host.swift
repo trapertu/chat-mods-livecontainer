@@ -286,7 +286,7 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
                     return image
                 }, activate: {})
             }
-            return ChatModsDrawerContent(profiles: users, background: .systemBackground, foreground: .label, secondary: .secondaryLabel, accent: .systemBlue, separator: .separator, toggleTheme: {}, appearance: {}, proxy: {}, addAccount: {})
+            return ChatModsDrawerContent(profiles: users, background: .systemBackground, foreground: .label, secondary: .secondaryLabel, accent: .systemBlue, separator: .separator, toggleTheme: {}, restoreTheme: {}, appearance: {}, proxy: {}, addAccount: {})
         }, perform: { selected.append($0) })
         let edge = CGPoint(x: 8, y: host.bounds.midY)
         UserDefaults.standard.set(false, forKey: ChatModsDrawerPlan.enabledKey)
@@ -305,6 +305,8 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
             try self.assertUI(UIAccessibility.isReduceMotionEnabled || abs(nav.view.transform.tx - expected) < 0.5, "Content offset \(expected)")
             try self.assertUI(table.numberOfSections == 2, "Menu divider")
             guard let header = table.tableHeaderView, let picker = header.subviews.compactMap({ $0 as? UIButton }).first(where: { $0.accessibilityIdentifier == "exteraDrawer.accounts" }) else { throw Failure("Drawer identity missing") }
+            let appearance = header.subviews.compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == "exteraDrawer.theme" }
+            try self.assertUI(appearance?.menu?.children.count == 2, "Drawer offers the original theme schedule and appearance settings")
             try self.assertUI(header.bounds.height == 160 && picker.accessibilityLabel == "Алексей, @alex", "Current account and username")
             if !immersive {
                 picker.sendActions(for: .touchUpInside)

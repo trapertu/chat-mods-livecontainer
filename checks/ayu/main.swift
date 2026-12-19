@@ -97,3 +97,29 @@ precondition(extra.sendsSilently)
 let roundTrip = try decoder.decode(ChatModsGhostSettings.self, from: encoder.encode(extra))
 precondition(roundTrip == extra)
 print("Ayu silent modes, offline, schedule exclusions and story prompt passed")
+
+precondition(fresh.pinnedCount == 0 && old.pinnedCount == 0)
+for mask in 0..<64 {
+    var privacy = ChatModsGhostSettings()
+    for (index, option) in ChatModsGhostSettings.pinnable.enumerated() where mask & (1 << index) != 0 {
+        privacy.setPinned(option, true)
+    }
+    privacy.set(.askBeforeStories, true)
+    privacy.set(.enabled, true)
+    privacy.set(.enabled, false)
+    let pins = try decoder.decode(ChatModsGhostSettings.self, from: encoder.encode(privacy))
+    precondition(pins == privacy && !pins.enabled)
+    precondition(pins.hidesOnline == (mask & 3 != 0) && pins.restoresOffline == (mask & 2 != 0))
+    precondition(pins.hidesReads(isSecretChat: false) == (mask & 4 != 0))
+    precondition(pins.hidesTyping == (mask & 8 != 0) && pins.hidesStoryViews == (mask & 16 != 0))
+    precondition(pins.hidesPlayback(isSecretChat: false, hasTimer: false) == (mask & 32 != 0))
+    precondition(!pins.hidesReads(isSecretChat: true) && !pins.hidesPlayback(isSecretChat: true, hasTimer: false))
+    precondition(pins.promptsForStories == !pins.hidesStoryViews && !pins.readsOnAction(isSecretChat: false))
+    privacy.set(.online, false)
+    precondition(!privacy.isPinned(.online) && !privacy.isPinned(.offlineAfterAction))
+    for item in ChatModsGhostSettings.pinnable { privacy.setPinned(item, false) }
+    privacy.setPinned(.enabled, true)
+    privacy.setPinned(.schedule, true)
+    precondition(privacy.pinnedCount == 0 && !privacy.enabled && !privacy.schedule && !privacy.hidesTyping)
+}
+print("All 64 per-account pin combinations, primary switch, persistence and dependency checks passed")

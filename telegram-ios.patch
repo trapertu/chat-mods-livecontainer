@@ -5068,10 +5068,10 @@ index 026ef03b..9b410a9e 100644
          "//submodules/TelegramPresentationData:TelegramPresentationData",
 diff --git a/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift
 new file mode 100644
-index 00000000..ad27ff99
+index 00000000..dcc4c5a6
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,288 @@
 +import Foundation
 +import AccountContext
 +import Display
@@ -5083,6 +5083,7 @@ index 00000000..ad27ff99
 +
 +private struct ChatModsAyuActions {
 +    let chooseSilence: () -> Void
++    let editPins: () -> Void
 +    let updateGhost: (ChatModsGhostSettings.Option, Bool) -> Void
 +    let updateDeleted: (Bool) -> Void
 +    let updateEdits: (Bool) -> Void
@@ -5093,6 +5094,8 @@ index 00000000..ad27ff99
 +private enum ChatModsAyuEntry: ItemListNodeEntry {
 +    case ghostTitle(String)
 +    case ghost(ChatModsGhostSettings.Option, String, Bool)
++    case ghostPins(String, String)
++    case ghostPin(ChatModsGhostSettings.Option, String, Bool)
 +    case ghostSilence(String, String)
 +    case ghostHelp(String)
 +    case saveDeleted(String, Bool)
@@ -5106,6 +5109,8 @@ index 00000000..ad27ff99
 +        switch self {
 +        case .ghostTitle: return -32
 +        case let .ghost(option, _, _): return -31 + option.rawValue
++        case let .ghostPin(option, _, _): return -19 + option.rawValue
++        case .ghostPins: return -3
 +        case .ghostSilence: return -2
 +        case .ghostHelp: return -1
 +        case .saveDeleted: return 0
@@ -5119,7 +5124,7 @@ index 00000000..ad27ff99
 +
 +    var section: ItemListSectionId {
 +        switch self {
-+        case .ghostTitle, .ghost, .ghostSilence, .ghostHelp: return -1
++        case .ghostTitle, .ghost, .ghostPin, .ghostPins, .ghostSilence, .ghostHelp: return -1
 +        case .saveDeleted, .saveEdits: return 0
 +        case .archive: return 1
 +        case .clear: return 2
@@ -5138,6 +5143,14 @@ index 00000000..ad27ff99
 +        case let .ghost(option, title, value):
 +            let actions = arguments as! ChatModsAyuActions
 +            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: value, sectionId: self.section, style: .blocks, updated: { actions.updateGhost(option, $0) })
++        case let .ghostPin(option, title, value):
++            let context = arguments as! AccountContext
++            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: value, sectionId: self.section, style: .blocks, updated: { enabled in
++                let _ = context.engine.messages.updateChatModsGhostPin(option, value: enabled).startStandalone()
++            })
++        case let .ghostPins(title, value):
++            let actions = arguments as! ChatModsAyuActions
++            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: value, labelStyle: .text, sectionId: self.section, style: .blocks, action: actions.editPins)
 +        case let .ghostSilence(title, value):
 +            let actions = arguments as! ChatModsAyuActions
 +            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: value, labelStyle: .text, sectionId: self.section, style: .blocks, action: actions.chooseSilence)
@@ -5163,7 +5176,41 @@ index 00000000..ad27ff99
 +    }
 +}
 +
++private func chatModsGhostProtectionTitle(_ option: ChatModsGhostSettings.Option, ru: Bool) -> String {
++    switch option {
++    case .online: return ru ? "Скрыть «в сети»" : "Hide Online Status"
++    case .offlineAfterAction: return ru ? "Офлайн после действий" : "Go Offline after Actions"
++    case .reads: return ru ? "Не отмечать прочитанным" : "Skip Automatic Read Receipts"
++    case .typing: return ru ? "Скрыть набор и запись" : "Hide Typing and Recording"
++    case .stories: return ru ? "Скрыть просмотр историй" : "Hide Story Views"
++    case .playback: return ru ? "Скрыть прослушивание" : "Hide Voice and Video Playback"
++    default: return ""
++    }
++}
++
++private func chatModsGhostPinsController(context: AccountContext) -> ViewController {
++    let signal = combineLatest(context.sharedContext.presentationData, context.engine.messages.chatModsGhostSettings())
++    |> map { presentationData, ghost -> (ItemListControllerState, (ItemListNodeState, Any)) in
++        let ru = presentationData.strings.baseLanguageCode == "ru"
++        let title = ru ? "Закреплённые настройки" : "Pinned Settings"
++        var entries: [ChatModsAyuEntry] = [.ghostTitle(ru ? "Всегда включены" : "Always On")]
++        for option in ChatModsGhostSettings.pinnable {
++            if option == .offlineAfterAction && !ghost.isPinned(.online) { continue }
++            entries.append(.ghostPin(option, chatModsGhostProtectionTitle(option, ru: ru), ghost.isPinned(option)))
++        }
++        let help = ru
++            ? "Эти настройки продолжат работать, даже если выключить режим призрака. Снятие закрепления сохраняет выбор для следующего включения режима. В основном списке отключение функции снимает и закрепление."
++            : "Pinned settings remain active with Ghost Mode off. Unpinning keeps them in your preset. Turning a setting off on the main screen also unpins it."
++        entries.append(.ghostHelp(help))
++        let presentation = ItemListPresentationData(presentationData)
++        let state = ItemListControllerState(presentationData: presentation, title: .text(title), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
++        return (state, (ItemListNodeState(presentationData: presentation, entries: entries, style: .blocks, animateChanges: false), context))
++    }
++    return ItemListController(context: context, state: signal)
++}
++
 +public func chatModsAyuSettingsController(context: AccountContext) -> ViewController {
++    var editPins: (() -> Void)?
 +    var openArchive: ((Bool) -> Void)?
 +    var clearArchive: (() -> Void)?
 +    var chooseSilence: (() -> Void)?
@@ -5174,7 +5221,7 @@ index 00000000..ad27ff99
 +        case .always: return ru ? "Всегда" : "Always"
 +        }
 +    }
-+    let actions = ChatModsAyuActions(chooseSilence: { chooseSilence?() }, updateGhost: { option, enabled in
++    let actions = ChatModsAyuActions(chooseSilence: { chooseSilence?() }, editPins: { editPins?() }, updateGhost: { option, enabled in
 +        let _ = context.engine.messages.updateChatModsGhostSettings(option, value: enabled).startStandalone()
 +    }, updateDeleted: { enabled in
 +        let _ = context.engine.messages.updateChatModsHistorySettings(savesDeletedMessages: enabled).startStandalone()
@@ -5194,25 +5241,32 @@ index 00000000..ad27ff99
 +            .ghost(.enabled, isRussian ? "Режим призрака" : "Ghost Mode", ghost.enabled)
 +        ]
 +        if ghost.enabled {
-+            entries.append(.ghost(.online, isRussian ? "Скрыть «в сети»" : "Hide Online Status", ghost.online))
++            entries.append(.ghost(.online, chatModsGhostProtectionTitle(.online, ru: isRussian), ghost.online))
 +            if ghost.online {
-+                entries.append(.ghost(.offlineAfterAction, isRussian ? "Офлайн после действий" : "Go Offline after Actions", ghost.offlineAfterAction))
++                entries.append(.ghost(.offlineAfterAction, chatModsGhostProtectionTitle(.offlineAfterAction, ru: isRussian), ghost.offlineAfterAction))
 +            }
-+            entries.append(.ghost(.reads, isRussian ? "Не отмечать прочитанным" : "Skip Automatic Read Receipts", ghost.reads))
++            entries.append(.ghost(.reads, chatModsGhostProtectionTitle(.reads, ru: isRussian), ghost.reads))
 +            if ghost.reads {
 +                entries.append(.ghost(.readOnAction, isRussian ? "Читать при действиях" : "Read on Interaction", ghost.readOnAction))
 +            }
-+            entries.append(.ghost(.typing, isRussian ? "Скрыть набор и запись" : "Hide Typing and Recording", ghost.typing))
-+            entries.append(.ghost(.stories, isRussian ? "Скрыть просмотр историй" : "Hide Story Views", ghost.stories))
-+            entries.append(.ghost(.playback, isRussian ? "Скрыть прослушивание" : "Hide Voice and Video Playback", ghost.playback))
++            entries.append(.ghost(.typing, chatModsGhostProtectionTitle(.typing, ru: isRussian), ghost.typing))
++            entries.append(.ghost(.stories, chatModsGhostProtectionTitle(.stories, ru: isRussian), ghost.stories))
++            entries.append(.ghost(.playback, chatModsGhostProtectionTitle(.playback, ru: isRussian), ghost.playback))
 +            entries.append(.ghost(.schedule, isRussian ? "Через планировщик" : "Use Scheduled Messages", ghost.schedule))
 +        }
++        if !ghost.enabled && ghost.isPinned(.reads) {
++            entries.append(.ghost(.readOnAction, isRussian ? "Читать при действиях" : "Read on Interaction", ghost.readOnAction))
++        }
 +        entries.append(.ghost(.askBeforeStories, isRussian ? "Спрашивать перед историями" : "Ask before Viewing Stories", ghost.askBeforeStories))
++        entries.append(.ghostPins(isRussian ? "Закреплённые настройки" : "Pinned Settings", ghost.pinnedCount == 0 ? "" : String(ghost.pinnedCount)))
 +        entries.append(.ghostSilence(isRussian ? "Без звука" : "Send Silently", silenceTitle(ghost.silence, isRussian)))
 +        var help = isRussian
 +            ? "Действует в этом клиенте для выбранного аккаунта. Другие сеансы и отправка сообщений могут выдать активность. Telegram запрещает режим призрака в правилах API."
 +            : "Only applies to this account in this client. Other sessions and outgoing messages may reveal activity. Telegram API terms prohibit ghost mode."
-+        if ghost.enabled && ghost.reads {
++        if ghost.pinnedCount != 0 {
++            help += isRussian ? "\n\nЗакреплённые настройки действуют и при выключенном режиме." : "\n\nPinned settings also apply while Ghost Mode is off."
++        }
++        if ghost.hidesReads(isSecretChat: false) {
 +            help += isRussian
 +                ? "\n\n«Читать при действиях» отправляет отметку после успешной отправки сообщения. Реакция, голосование и кнопка бота отмечают чат до сообщения, с которым вы взаимодействовали. Обычный просмотр не отправляет отметку."
 +                : "\n\nRead on Interaction sends a receipt after successful delivery. Reactions, votes and bot buttons read up to the message you interacted with. Simply opening a chat sends no receipt."
@@ -5244,6 +5298,9 @@ index 00000000..ad27ff99
 +        return (state, (ItemListNodeState(presentationData: presentation, entries: entries, style: .blocks, animateChanges: false), actions))
 +    }
 +    let controller = ItemListController(context: context, state: signal)
++    editPins = { [weak controller] in
++        (controller?.navigationController as? NavigationController)?.pushViewController(chatModsGhostPinsController(context: context))
++    }
 +    chooseSilence = { [weak controller] in
 +        let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
 +        let ru = strings.baseLanguageCode == "ru"
@@ -11636,10 +11693,10 @@ index 950db811..5f36e449 100644
          "//submodules/TelegramUI/Components/TabBarComponent",
 diff --git a/submodules/TabBarUI/Sources/ChatModsDrawer.swift b/submodules/TabBarUI/Sources/ChatModsDrawer.swift
 new file mode 100644
-index 00000000..8991860d
+index 00000000..b9772b1d
 --- /dev/null
 +++ b/submodules/TabBarUI/Sources/ChatModsDrawer.swift
-@@ -0,0 +1,506 @@
+@@ -0,0 +1,510 @@
 +import UIKit
 +import Display
 +import TelegramUIPreferences
@@ -11671,11 +11728,12 @@ index 00000000..8991860d
 +    let accent: UIColor
 +    let separator: UIColor
 +    let toggleTheme: () -> Void
++    let restoreTheme: () -> Void
 +    let appearance: () -> Void
 +    let proxy: () -> Void
 +    let addAccount: (() -> Void)?
 +
-+    public init(profiles: [Profile], background: UIColor, foreground: UIColor, secondary: UIColor, accent: UIColor, separator: UIColor, toggleTheme: @escaping () -> Void, appearance: @escaping () -> Void, proxy: @escaping () -> Void, addAccount: (() -> Void)?) {
++    public init(profiles: [Profile], background: UIColor, foreground: UIColor, secondary: UIColor, accent: UIColor, separator: UIColor, toggleTheme: @escaping () -> Void, restoreTheme: @escaping () -> Void, appearance: @escaping () -> Void, proxy: @escaping () -> Void, addAccount: (() -> Void)?) {
 +        self.profiles = profiles
 +        self.background = background
 +        self.foreground = foreground
@@ -11683,6 +11741,7 @@ index 00000000..8991860d
 +        self.accent = accent
 +        self.separator = separator
 +        self.toggleTheme = toggleTheme
++        self.restoreTheme = restoreTheme
 +        self.appearance = appearance
 +        self.proxy = proxy
 +        self.addAccount = addAccount
@@ -11756,7 +11815,9 @@ index 00000000..8991860d
 +            self.addSubview(button)
 +        }
 +        configure(self.themeButton, image: dark ? "sun.max" : "moon", label: dark ? "Светлая тема" : "Тёмная тема", run: content.toggleTheme)
++        self.themeButton.accessibilityIdentifier = "exteraDrawer.theme"
 +        self.themeButton.menu = UIMenu(children: [
++            UIAction(title: "Как в настройках Telegram", image: UIImage(systemName: "circle.lefthalf.filled")) { [weak self] _ in self?.perform?(content.restoreTheme) },
 +            UIAction(title: "Оформление", image: UIImage(systemName: "paintbrush")) { [weak self] _ in self?.perform?(content.appearance) }
 +        ])
 +        configure(self.proxyButton, image: "shield", label: "Прокси", run: content.proxy)
@@ -13670,10 +13731,10 @@ index 968c665a..787f3e5e 100644
          }
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsGhostSettings.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsGhostSettings.swift
 new file mode 100644
-index 00000000..7cc98bf2
+index 00000000..87c63f5b
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsGhostSettings.swift
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,131 @@
 +// Each account keeps its own preset. Pausing Ghost Mode never clears it.
 +public struct ChatModsGhostSettings: Codable, Equatable {
 +    public enum Option: Int32 {
@@ -13695,6 +13756,29 @@ index 00000000..7cc98bf2
 +    public private(set) var offlineAfterAction = false
 +    public private(set) var askBeforeStories = false
 +    public internal(set) var silence: Silence = .never
++    // A pin keeps one privacy setting active when the main switch is off.
++    // Use stable raw values so an unknown pin cannot break preference decoding.
++    private var pins = Set<Int32>()
++    public static let pinnable: [Option] = [.online, .offlineAfterAction, .reads, .typing, .stories, .playback]
++    public var pinnedCount: Int { self.pins.count }
++
++    public func isPinned(_ option: Option) -> Bool {
++        return self.pins.contains(option.rawValue)
++    }
++
++    mutating func setPinned(_ option: Option, _ value: Bool) {
++        guard Self.pinnable.contains(option) else { return }
++        if value {
++            if option == .offlineAfterAction { self.setPinned(.online, true) }
++            self.set(option, true)
++            self.pins.insert(option.rawValue)
++        } else {
++            self.pins.remove(option.rawValue)
++            if option == .online { self.pins.remove(Option.offlineAfterAction.rawValue) }
++        }
++    }
++
++    private func applies(_ option: Option) -> Bool { self.enabled || self.isPinned(option) }
 +
 +    public init() {}
 +
@@ -13714,14 +13798,18 @@ index 00000000..7cc98bf2
 +        self.askBeforeStories = try c.decodeIfPresent(Bool.self, forKey: .askBeforeStories) ?? false
 +        self.silence = try c.decodeIfPresent(Silence.self, forKey: .silence) ?? .never
 +        if self.schedule { self.readOnAction = false }
++        let stored = try c.decodeIfPresent(Set<Int32>.self, forKey: .pins) ?? []
++        for option in Self.pinnable where stored.contains(option.rawValue) {
++            self.setPinned(option, true)
++        }
 +    }
 +
-+    public var hidesOnline: Bool { self.enabled && self.online }
-+    public var hidesTyping: Bool { self.enabled && self.typing }
-+    public var hidesStoryViews: Bool { self.enabled && self.stories }
++    public var hidesOnline: Bool { self.applies(.online) && self.online }
++    public var hidesTyping: Bool { self.applies(.typing) && self.typing }
++    public var hidesStoryViews: Bool { self.applies(.stories) && self.stories }
 +
-+    public var promptsForStories: Bool { self.askBeforeStories && !self.enabled }
-+    var restoresOffline: Bool { self.hidesOnline && self.offlineAfterAction }
++    public var promptsForStories: Bool { self.askBeforeStories && !self.enabled && !self.hidesStoryViews }
++    var restoresOffline: Bool { self.hidesOnline && self.applies(.offlineAfterAction) && self.offlineAfterAction }
 +    var sendsSilently: Bool { self.silence == .always || (self.silence == .whileHidden && self.enabled) }
 +
 +    func schedulingDelay(isSecretChat: Bool, alreadyScheduled: Bool, isTemplate: Bool) -> Int32? {
@@ -13730,11 +13818,11 @@ index 00000000..7cc98bf2
 +    }
 +
 +    public func hidesReads(isSecretChat: Bool) -> Bool {
-+        return !isSecretChat && self.enabled && self.reads
++        return !isSecretChat && self.applies(.reads) && self.reads
 +    }
 +
 +    func hidesPlayback(isSecretChat: Bool, hasTimer: Bool) -> Bool {
-+        return self.enabled && self.playback && !isSecretChat && !hasTimer
++        return self.applies(.playback) && self.playback && !isSecretChat && !hasTimer
 +    }
 +
 +    func readsOnAction(isSecretChat: Bool) -> Bool {
@@ -13752,6 +13840,7 @@ index 00000000..7cc98bf2
 +    private var hasProtection: Bool { self.online || self.reads || self.typing || self.stories || self.playback || self.schedule }
 +
 +    mutating func set(_ option: Option, _ value: Bool) {
++        if !value && Self.pinnable.contains(option) { self.setPinned(option, false) }
 +        switch option {
 +        case .enabled:
 +            self.enabled = value
@@ -13779,10 +13868,10 @@ index 00000000..7cc98bf2
 +}
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsHistory.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsHistory.swift
 new file mode 100644
-index 00000000..b45b1438
+index 00000000..e91486c1
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsHistory.swift
-@@ -0,0 +1,319 @@
+@@ -0,0 +1,328 @@
 +import Foundation
 +import Postbox
 +import SwiftSignalKit
@@ -13984,9 +14073,10 @@ index 00000000..b45b1438
 +        }
 +    }
 +
-+    func commit(postbox: Postbox, stateManager: AccountStateManager) -> Signal<Never, NoError> {
++    static func complete(_ read: Self?, postbox: Postbox, stateManager: AccountStateManager) -> Signal<Never, NoError> {
 +        return postbox.transaction { transaction -> Void in
-+            self.apply(transaction: transaction, stateManager: stateManager)
++            stateManager.chatModsDidInteract(transaction: transaction)
++            read?.apply(transaction: transaction, stateManager: stateManager)
 +        }
 +        |> ignoreValues
 +    }
@@ -14017,6 +14107,14 @@ index 00000000..b45b1438
 +        return self.account.postbox.transaction { transaction in
 +            var settings = ChatModsGhostSettings.read(transaction: transaction)
 +            settings.set(option, value)
++            transaction.setPreferencesEntry(key: ChatModsGhostSettings.key, value: PreferencesEntry(settings))
++        }
++    }
++
++    func updateChatModsGhostPin(_ option: ChatModsGhostSettings.Option, value: Bool) -> Signal<Void, NoError> {
++        return self.account.postbox.transaction { transaction in
++            var settings = ChatModsGhostSettings.read(transaction: transaction)
++            settings.setPinned(option, value)
 +            transaction.setPreferencesEntry(key: ChatModsGhostSettings.key, value: PreferencesEntry(settings))
 +        }
 +    }
@@ -14251,7 +14349,7 @@ index 18ce55ee..fcc510b0 100644
                      switch result {
                      case let .updates(updatesData):
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/QuickReplyMessages.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/QuickReplyMessages.swift
-index 3d27d1ff..c4efd724 100644
+index 3d27d1ff..1b1ab06e 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/QuickReplyMessages.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/QuickReplyMessages.swift
 @@ -383,10 +383,10 @@ func _internal_reorderMessageShortcuts(account: Account, ids: [Int32], localComp
@@ -14268,18 +14366,16 @@ index 3d27d1ff..c4efd724 100644
          guard let peer, let inputPeer = apiInputPeer(peer) else {
              return .complete()
          }
-@@ -398,6 +398,9 @@ func _internal_sendMessageShortcut(account: Account, peerId: PeerId, id: Int32)
+@@ -398,6 +398,7 @@ func _internal_sendMessageShortcut(account: Account, peerId: PeerId, id: Int32)
          |> mapToSignal { result -> Signal<Never, NoError> in
              if let result {
                  account.stateManager.addUpdates(result)
-+                if let actionRead {
-+                    return actionRead.commit(postbox: account.postbox, stateManager: account.stateManager)
-+                }
++                return ChatModsActionRead.complete(actionRead, postbox: account.postbox, stateManager: account.stateManager)
              }
              return .complete()
          }
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/RequestMessageActionCallback.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/RequestMessageActionCallback.swift
-index 44fa8160..5a3f73d5 100644
+index 44fa8160..6ebc3944 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/RequestMessageActionCallback.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/RequestMessageActionCallback.swift
 @@ -124,10 +124,10 @@ func _internal_requestMessageActionCallback(account: Account, messageId: Message
@@ -14295,18 +14391,16 @@ index 44fa8160..5a3f73d5 100644
          if let inputPeer = apiInputPeer(peer) {
              var flags: Int32 = 0
              var dataBuffer: Buffer?
-@@ -197,6 +197,9 @@ func _internal_requestMessageActionCallback(account: Account, messageId: Message
+@@ -197,6 +197,7 @@ func _internal_requestMessageActionCallback(account: Account, messageId: Message
                      guard let result = result else {
                          return .none
                      }
-+                    if let actionRead {
-+                        let _ = actionRead.commit(postbox: account.postbox, stateManager: account.stateManager).startStandalone()
-+                    }
++                    let _ = ChatModsActionRead.complete(actionRead, postbox: account.postbox, stateManager: account.stateManager).startStandalone()
                      switch result {
                          case let .botCallbackAnswer(botCallbackAnswerData):
                              let (flags, message, url) = (botCallbackAnswerData.flags, botCallbackAnswerData.message, botCallbackAnswerData.url)
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/RequestStartBot.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/RequestStartBot.swift
-index 999c8b06..e77a9b4e 100644
+index 999c8b06..1d8a4b71 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/RequestStartBot.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/RequestStartBot.swift
 @@ -7,11 +7,12 @@ import MtProtoKit
@@ -14320,12 +14414,12 @@ index 999c8b06..e77a9b4e 100644
              if let inputUser = apiInputUser(botPeer) {
                  return account.network.request(Api.functions.messages.startBot(bot: inputUser, peer: .inputPeerEmpty, randomId: Int64.random(in: Int64.min ... Int64.max), startParam: payload))
                  |> mapToSignal { result -> Signal<Void, MTRpcError> in
-+                    let _ = actionRead?.commit(postbox: account.postbox, stateManager: account.stateManager).startStandalone()
++                    let _ = ChatModsActionRead.complete(actionRead, postbox: account.postbox, stateManager: account.stateManager).startStandalone()
                      account.stateManager.addUpdates(result)
                      return .complete()
                  }
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ScheduledMessages.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ScheduledMessages.swift
-index 37bd0054..0dcff48e 100644
+index 37bd0054..65854c5e 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ScheduledMessages.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ScheduledMessages.swift
 @@ -135,15 +135,16 @@ private enum SendScheduledMessageNowError {
@@ -14348,17 +14442,16 @@ index 37bd0054..0dcff48e 100644
              return .fail(.generic)
          }
          guard let inputPeer = apiInputPeer(peer) else {
-@@ -155,6 +156,10 @@ private func sendScheduledMessageNow(postbox: Postbox, network: Network, stateMa
+@@ -155,7 +156,8 @@ private func sendScheduledMessageNow(postbox: Postbox, network: Network, stateMa
          }
          |> mapToSignal { updates -> Signal<Never, SendScheduledMessageNowError> in
              stateManager.addUpdates(updates)
-+            if let actionRead {
-+                return actionRead.commit(postbox: postbox, stateManager: stateManager)
-+                |> castError(SendScheduledMessageNowError.self)
-+            }
-             return .complete()
+-            return .complete()
++            return ChatModsActionRead.complete(actionRead, postbox: postbox, stateManager: stateManager)
++            |> castError(SendScheduledMessageNowError.self)
          }
      }
+ }
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/SearchMessages.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/SearchMessages.swift
 index d16a1001..da397a6c 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/SearchMessages.swift
@@ -14718,6 +14811,27 @@ index 7feca917..43a078b3 100644
          public func getSearchMessageCount(location: SearchMessagesLocation, query: String) -> Signal<Int?, NoError> {
              return _internal_getSearchMessageCount(account: self.account, location: location, query: query)
          }
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Peers/AddPeerMember.swift b/submodules/TelegramCore/Sources/TelegramEngine/Peers/AddPeerMember.swift
+index 1e5d3142..f84ecf86 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Peers/AddPeerMember.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Peers/AddPeerMember.swift
+@@ -369,12 +369,16 @@ func _internal_sendBotRequestedPeer(account: Account, peerId: PeerId, messageId:
+                 if let _ = requestId {
+                     flags |= (1 << 1)
+                 }
++                // Only complete after the user confirmed the picker and the bot
++                // received the reply. A web app request has no message id.
++                let actionRead = ChatModsActionRead.capture(transaction: transaction, peerId: peerId, through: messageId)
+                 let signal = account.network.request(Api.functions.messages.sendBotRequestedPeer(flags: flags, peer: inputPeer, msgId: msgId, webappReqId: requestId, buttonId: buttonId, requestedPeers: inputRequestedPeers))
+                 |> mapError { error -> SendBotRequestedPeerError in
+                     return .generic
+                 }
+                 |> map { result in
+                     account.stateManager.addUpdates(result)
++                    let _ = ChatModsActionRead.complete(actionRead, postbox: account.postbox, stateManager: account.stateManager).startStandalone()
+                 }
+                 return signal
+             }
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Peers/ChatListFiltering.swift b/submodules/TelegramCore/Sources/TelegramEngine/Peers/ChatListFiltering.swift
 index 5397b6a6..1edb32e4 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Peers/ChatListFiltering.swift
@@ -14957,7 +15071,7 @@ index 702bf96d..4b0e8bd5 100644
          let remainder = (count % (1000 * 1000)) / (1000 * 100)
          if remainder != 0 && showDecimalPart {
 diff --git a/submodules/TelegramPresentationData/Sources/PresentationData.swift b/submodules/TelegramPresentationData/Sources/PresentationData.swift
-index 48fb69ed..7a1dfca0 100644
+index 48fb69ed..d1ab226d 100644
 --- a/submodules/TelegramPresentationData/Sources/PresentationData.swift
 +++ b/submodules/TelegramPresentationData/Sources/PresentationData.swift
 @@ -40,6 +40,29 @@ public struct PresentationDateTimeFormat: Equatable {
@@ -15019,6 +15133,51 @@ index 48fb69ed..7a1dfca0 100644
      }
  }
  
+@@ -330,7 +355,7 @@ public func currentPresentationDataAndSettings(accountManager: AccountManager<Te
+         
+         let themeSettings: PresentationThemeSettings
+         if let current = internalData.presentationThemeSettings?.get(PresentationThemeSettings.self) {
+-            themeSettings = current
++            themeSettings = applyingChatModsDrawerTheme(current)
+         } else {
+             themeSettings = PresentationThemeSettings.defaultSettings
+         }
+@@ -466,6 +491,26 @@ private enum PreparedAutomaticThemeSwitchTrigger {
+     case brightness(threshold: Double)
+ }
+ 
++// Render a copy only. The saved day/night themes, wallpapers and automatic
++// schedule are untouched by quick switching, including in bubbleless mode.
++private func applyingChatModsDrawerTheme(_ original: PresentationThemeSettings) -> PresentationThemeSettings {
++    guard let night = original.automaticThemeSwitchSetting.chatModsNightOverride else { return original }
++    var settings = original
++    settings.automaticThemeSwitchSetting.force = night
++    settings.automaticThemeSwitchSetting.trigger = .explicitNone
++    switch original.currentModeTheme {
++    case .builtin(.night), .builtin(.nightAccent), .builtin(.neutralNight):
++        if night {
++            settings.currentModeAutomaticThemeSwitchSetting.theme = original.currentModeTheme
++        } else {
++            settings.currentModeTheme = original.chatBubbleSettings.bubbleMode ? .builtin(.dayClassic) : .builtin(.neutral)
++        }
++    default:
++        break
++    }
++    return settings
++}
++
+ private struct AutomaticThemeSwitchParameters {
+     let trigger: PreparedAutomaticThemeSwitchTrigger
+     let theme: PresentationThemeReference
+@@ -760,7 +805,7 @@ public func updatedPresentationData(accountManager: AccountManager<TelegramAccou
+     |> mapToSignal { sharedData, systemUserInterfaceStyle -> Signal<PresentationData, NoError> in
+         let themeSettings: PresentationThemeSettings
+         if let current = sharedData.entries[ApplicationSpecificSharedDataKeys.presentationThemeSettings]?.get(PresentationThemeSettings.self) {
+-            themeSettings = current
++            themeSettings = applyingChatModsDrawerTheme(current)
+         } else {
+             themeSettings = PresentationThemeSettings.defaultSettings
+         }
 diff --git a/submodules/TelegramPresentationData/Sources/PresentationTheme.swift b/submodules/TelegramPresentationData/Sources/PresentationTheme.swift
 index 906ac312..be6ddd5f 100644
 --- a/submodules/TelegramPresentationData/Sources/PresentationTheme.swift
@@ -20015,7 +20174,7 @@ index d4effd3c..9471fed2 100644
              environment: {},
              containerSize: size
 diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
-index 6444271d..ecd93cf4 100644
+index 6444271d..6159d6bd 100644
 --- a/submodules/TelegramUI/Sources/AppDelegate.swift
 +++ b/submodules/TelegramUI/Sources/AppDelegate.swift
 @@ -248,6 +248,11 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
@@ -20184,7 +20343,7 @@ index 6444271d..ecd93cf4 100644
          if #available(iOS 12.0, *) {
              UIApplication.shared.registerForRemoteNotifications()
          }
-@@ -2160,7 +2194,132 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -2160,7 +2194,140 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
          })
      }
  
@@ -20211,6 +20370,9 @@ index 6444271d..ecd93cf4 100644
 +            return
 +        }
 +        self.chatModsRefreshId = id
++        if ChatModsBackgroundRefresh.result == .unavailable {
++            ChatModsBackgroundRefresh.record(.none)
++        }
 +        if ChatModsBackgroundRefresh.result == .running {
 +            ChatModsBackgroundRefresh.record(.interrupted)
 +        }
@@ -20260,7 +20422,7 @@ index 6444271d..ecd93cf4 100644
 +        self.chatModsScheduleRefresh()
 +        guard self.chatModsRefreshToken == nil, ChatModsBackgroundRefresh.enabled,
 +              UIApplication.shared.backgroundRefreshStatus == .available,
-+              UIApplication.shared.applicationState == .background else {
++              !self.isInForegroundValue, UIApplication.shared.applicationState != .active else {
 +            task.setTaskCompleted(success: true)
 +            return
 +        }
@@ -20277,7 +20439,7 @@ index 6444271d..ecd93cf4 100644
 +            self.chatModsRefreshFinish = nil
 +            self.chatModsRefreshWork?.dispose()
 +            self.chatModsRefreshWork = nil
-+            self.chatModsRefreshWakeup?.chatModsSetRefreshAccounts([])
++            self.chatModsRefreshWakeup?.chatModsSetRefreshing(false)
 +            self.chatModsRefreshWakeup = nil
 +            task.expirationHandler = nil
 +            ChatModsBackgroundRefresh.record(result)
@@ -20292,17 +20454,22 @@ index 6444271d..ecd93cf4 100644
 +        }
 +        let accounts = self.sharedContextPromise.get()
 +        |> take(1)
-+        |> mapToSignal { shared -> Signal<(SharedWakeupManager, [Account]), NoError> in
++        |> deliverOnMainQueue
++        |> mapToSignal { [weak self] shared -> Signal<[Account], NoError> in
++            guard let self, self.chatModsRefreshToken == token else { return .complete() }
++            // On a cold background launch the primary account is opened before
++            // all contexts are published. Resume its Postbox and connection
++            // here, so publishing the other contexts cannot wait on a paused DB.
++            self.chatModsRefreshWakeup = shared.wakeupManager
++            shared.wakeupManager.chatModsSetRefreshing(true)
 +            return shared.sharedContext.activeAccountContexts
 +            |> take(1)
-+            |> map { active in (shared.wakeupManager, active.accounts.map { $0.1.account }) }
++            |> map { active in active.accounts.map { $0.1.account } }
 +        }
 +        |> deliverOnMainQueue
 +        work.set((accounts
-+        |> mapToSignal { [weak self] wakeup, active -> Signal<Bool, NoError> in
++        |> mapToSignal { [weak self] active -> Signal<Bool, NoError> in
 +            guard let self, self.chatModsRefreshToken == token, !active.isEmpty else { return .single(false) }
-+            self.chatModsRefreshWakeup = wakeup
-+            wakeup.chatModsSetRefreshAccounts(Set(active.map { $0.id }))
 +            let polls = active.map { $0.stateManager.chatModsRefreshFromServer() }
 +            return combineLatest(polls) |> map { results in results.allSatisfy { $0 } }
 +        }
@@ -20317,7 +20484,7 @@ index 6444271d..ecd93cf4 100644
          let _ = (self.sharedContextPromise.get()
          |> take(1)
          |> deliverOnMainQueue).start(next: { sharedApplicationContext in
-@@ -2209,6 +2368,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -2209,6 +2376,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
      }
  
      func handleWillEnterForeground() {
@@ -20325,7 +20492,7 @@ index 6444271d..ecd93cf4 100644
          self.chatReadHold.willEnterForeground()
          
          if self.isActiveValue {
-@@ -2236,6 +2396,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -2236,6 +2404,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
               |> take(1)
               |> deliverOnMainQueue).start(next: { activeAccounts in
                  for (_, context, _) in activeAccounts.accounts {
@@ -20333,7 +20500,7 @@ index 6444271d..ecd93cf4 100644
                      (context.downloadedMediaStoreManager as? DownloadedMediaStoreManagerImpl)?.runTasks()
                  }
              })
-@@ -2276,16 +2437,34 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -2276,16 +2445,34 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
          Logger.shared.log("App \(self.episodeId)", "terminating")
      }
      
@@ -20370,7 +20537,7 @@ index 6444271d..ecd93cf4 100644
          let _ = (self.sharedContextPromise.get()
          |> take(1)
          |> deliverOnMainQueue).start(next: { sharedApplicationContext in
-@@ -2825,6 +3004,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -2825,6 +3012,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
      #endif
      
      private func openUrl(url: URL) {
@@ -20379,7 +20546,7 @@ index 6444271d..ecd93cf4 100644
          let _ = (self.sharedContextPromise.get()
          |> take(1)
          |> mapToSignal { sharedApplicationContext -> Signal<(SharedAccountContextImpl, AuthorizedApplicationContext?, UnauthorizedApplicationContext?), NoError> in
-@@ -3261,6 +3442,13 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -3261,6 +3450,13 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
      }
      
      func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
@@ -20393,7 +20560,7 @@ index 6444271d..ecd93cf4 100644
          if response.notification.request.content.userInfo[CallUnlockVideoNotificationState.userInfoKey] != nil {
              if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
                  let _ = (self.sharedContextPromise.get()
-@@ -3325,13 +3513,20 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -3325,13 +3521,20 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                      |> deliverOnMainQueue
                      |> mapToSignal { account -> Signal<Void, NoError> in
                          if let messageId = messageIdFromNotification(peerId: peerId, notification: response.notification) {
@@ -20416,7 +20583,7 @@ index 6444271d..ecd93cf4 100644
                          |> map { messageIds -> MessageId? in
                              if messageIds.isEmpty {
                                  return nil
-@@ -3469,17 +3664,36 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -3469,17 +3672,36 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
      
      @available(iOS 10.0, *)
      func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
@@ -25159,7 +25326,7 @@ index fcfa7ce1..5e6179ef 100644
      
      deinit {
 diff --git a/submodules/TelegramUI/Sources/SharedWakeupManager.swift b/submodules/TelegramUI/Sources/SharedWakeupManager.swift
-index 0e41f694..462b29fd 100644
+index 0e41f694..01754e1b 100644
 --- a/submodules/TelegramUI/Sources/SharedWakeupManager.swift
 +++ b/submodules/TelegramUI/Sources/SharedWakeupManager.swift
 @@ -72,6 +72,18 @@ public final class SharedWakeupManager {
@@ -25169,12 +25336,12 @@ index 0e41f694..462b29fd 100644
 +    // A scheduled refresh already owns its iOS time. It must not replace the
 +    // completion handler of an overlapping remote notification or start a
 +    // second UIApplication background extension. Only active accounts connect.
-+    private var chatModsRefreshAccounts = Set<AccountRecordId>()
++    private var chatModsRefreshing = false
 +
-+    func chatModsSetRefreshAccounts(_ ids: Set<AccountRecordId>) {
++    func chatModsSetRefreshing(_ value: Bool) {
 +        assert(Queue.mainQueue().isCurrent())
-+        if self.chatModsRefreshAccounts == ids { return }
-+        self.chatModsRefreshAccounts = ids
++        if self.chatModsRefreshing == value { return }
++        self.chatModsRefreshing = value
 +        self.checkTasks()
 +    }
 +
@@ -25186,14 +25353,14 @@ index 0e41f694..462b29fd 100644
          let hasBackgroundLocationTask = self.accountsAndTasks.contains(where: { $0.2.backgroundLocation })
          
 -        if self.inForeground || self.hasActiveAudioSession || self.isInBackgroundExtension || self.backgroundProcessingTaskId != nil || self.backgroundStoryProcessingTaskId != nil || hasBackgroundLocationTask || (hasTasks && self.currentExternalCompletion != nil) || self.activeExplicitExtensionTimer != nil || self.silenceAudioRenderer != nil {
-+        if !self.chatModsRefreshAccounts.isEmpty || self.inForeground || self.hasActiveAudioSession || self.isInBackgroundExtension || self.backgroundProcessingTaskId != nil || self.backgroundStoryProcessingTaskId != nil || hasBackgroundLocationTask || (hasTasks && self.currentExternalCompletion != nil) || self.activeExplicitExtensionTimer != nil || self.silenceAudioRenderer != nil {
++        if self.chatModsRefreshing || self.inForeground || self.hasActiveAudioSession || self.isInBackgroundExtension || self.backgroundProcessingTaskId != nil || self.backgroundStoryProcessingTaskId != nil || hasBackgroundLocationTask || (hasTasks && self.currentExternalCompletion != nil) || self.activeExplicitExtensionTimer != nil || self.silenceAudioRenderer != nil {
              Logger.shared.log("Wakeup", "enableBeginTransactions: true (active)")
              
              for (account, primary, tasks) in self.accountsAndTasks {
                  account.postbox.setCanBeginTransactions(true)
                  
 -                if (self.inForeground && primary) || !tasks.isEmpty || (self.activeExplicitExtensionTimer != nil && primary) {
-+                if self.chatModsRefreshAccounts.contains(account.id) || (self.inForeground && primary) || !tasks.isEmpty || (self.activeExplicitExtensionTimer != nil && primary) {
++                if self.chatModsRefreshing || (self.inForeground && primary) || !tasks.isEmpty || (self.activeExplicitExtensionTimer != nil && primary) {
                      account.shouldBeServiceTaskMaster.set(.single(.always))
                  } else {
                      account.shouldBeServiceTaskMaster.set(.single(.never))
@@ -25248,7 +25415,7 @@ index 4c17d35e..ee8349c5 100644
                  guard let strongSelf = self, let context = context else {
                      return
 diff --git a/submodules/TelegramUI/Sources/TelegramRootController.swift b/submodules/TelegramUI/Sources/TelegramRootController.swift
-index 66e74ffe..c7b1aa69 100644
+index 66e74ffe..b01c1306 100644
 --- a/submodules/TelegramUI/Sources/TelegramRootController.swift
 +++ b/submodules/TelegramUI/Sources/TelegramRootController.swift
 @@ -5,12 +5,16 @@ import AsyncDisplayKit
@@ -25456,7 +25623,7 @@ index 66e74ffe..c7b1aa69 100644
          self.rootTabController = tabBarController
          self.pushViewController(tabBarController, animated: false)
      }
-@@ -285,27 +350,122 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
+@@ -285,27 +350,128 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
          guard let rootTabController = self.rootTabController as? TabBarControllerImpl else {
              return
          }
@@ -25508,7 +25675,13 @@ index 66e74ffe..c7b1aa69 100644
 +        return ChatModsDrawerContent(profiles: profiles, background: colors.itemBlocksBackgroundColor, foreground: colors.itemPrimaryTextColor, secondary: colors.itemSecondaryTextColor, accent: colors.itemAccentColor, separator: colors.itemPlainSeparatorColor, toggleTheme: {
 +            let _ = updatePresentationThemeSettingsInteractively(accountManager: context.sharedContext.accountManager, { current in
 +                var current = current
-+                current.automaticThemeSwitchSetting.force = !presentation.theme.overallDarkAppearance
++                current.automaticThemeSwitchSetting.chatModsNightOverride = !presentation.theme.overallDarkAppearance
++                return current
++            }).startStandalone()
++        }, restoreTheme: {
++            let _ = updatePresentationThemeSettingsInteractively(accountManager: context.sharedContext.accountManager, { current in
++                var current = current
++                current.automaticThemeSwitchSetting.chatModsNightOverride = nil
 +                return current
 +            }).startStandalone()
 +        }, appearance: { [weak self] in
@@ -25595,7 +25768,7 @@ index 66e74ffe..c7b1aa69 100644
      public func openChatsController(activateSearch: Bool, filter: ChatListSearchFilter = .chats, query: String? = nil) {
          guard let rootTabController = self.rootTabController else {
              return
-@@ -1015,3 +1175,321 @@ extension MediaEditorScreenImpl.Result: @retroactive MediaEditorScreenResult {
+@@ -1015,3 +1181,321 @@ extension MediaEditorScreenImpl.Result: @retroactive MediaEditorScreenResult {
      }
  }
  #endif
@@ -31408,10 +31581,46 @@ index c555fced..05d17c0a 100644
      }
  }
 diff --git a/submodules/TelegramUIPreferences/Sources/PresentationThemeSettings.swift b/submodules/TelegramUIPreferences/Sources/PresentationThemeSettings.swift
-index ff7b0c82..f6a0b4ea 100644
+index ff7b0c82..d2ddbf4b 100644
 --- a/submodules/TelegramUIPreferences/Sources/PresentationThemeSettings.swift
 +++ b/submodules/TelegramUIPreferences/Sources/PresentationThemeSettings.swift
-@@ -567,6 +567,7 @@ public struct PresentationChatBubbleSettings: Codable, Equatable {
+@@ -363,9 +363,18 @@ public enum AutomaticThemeSwitchTrigger: Codable, Equatable {
+ }
+ 
+ public struct AutomaticThemeSwitchSetting: Codable, Equatable {
+-    public var force: Bool
+-    public var trigger: AutomaticThemeSwitchTrigger
+-    public var theme: PresentationThemeReference
++    // The drawer can force either appearance. Keep the system, scheduled or
++    // brightness trigger intact so a long press can restore it exactly.
++    public var chatModsNightOverride: Bool? = nil
++    public var force: Bool {
++        didSet { self.chatModsNightOverride = nil }
++    }
++    public var trigger: AutomaticThemeSwitchTrigger {
++        didSet { self.chatModsNightOverride = nil }
++    }
++    public var theme: PresentationThemeReference {
++        didSet { if self.theme != oldValue { self.chatModsNightOverride = nil } }
++    }
+     
+     public init(force: Bool, trigger: AutomaticThemeSwitchTrigger, theme: PresentationThemeReference) {
+         self.force = force
+@@ -383,11 +392,13 @@ public struct AutomaticThemeSwitchSetting: Codable, Equatable {
+         } else {
+             self.theme = .builtin(.night)
+         }
++        self.chatModsNightOverride = try container.decodeIfPresent(Bool.self, forKey: "chatModsNight")
+     }
+     
+     public func encode(to encoder: Encoder) throws {
+         var container = encoder.container(keyedBy: StringCodingKey.self)
+ 
++        try container.encodeIfPresent(self.chatModsNightOverride, forKey: "chatModsNight")
+         try container.encode(self.force, forKey: "force")
+         try container.encode(self.trigger, forKey: "trigger")
+ 
+@@ -567,6 +578,7 @@ public struct PresentationChatBubbleSettings: Codable, Equatable {
      public var mainRadius: Int32
      public var auxiliaryRadius: Int32
      public var mergeBubbleCorners: Bool
@@ -31419,7 +31628,7 @@ index ff7b0c82..f6a0b4ea 100644
      // The bubble-free mode and its own theme choices (nil: Neutral, or Neutral Night after a dark bubbles theme; Neutral
      // Night at night). Older builds never read these keys; read and write the choices through
      // `PresentationThemeSettings.currentModeTheme` / `currentModeAutomaticThemeSwitchSetting`.
-@@ -578,10 +579,11 @@ public struct PresentationChatBubbleSettings: Codable, Equatable {
+@@ -578,10 +590,11 @@ public struct PresentationChatBubbleSettings: Codable, Equatable {
      
      public static var `default`: PresentationChatBubbleSettings = PresentationChatBubbleSettings(mainRadius: 16, auxiliaryRadius: 8, mergeBubbleCorners: true)
      
@@ -31432,7 +31641,7 @@ index ff7b0c82..f6a0b4ea 100644
          self.bubbleMode = bubbleMode
          self.bubblelessTheme = bubblelessTheme
          self.bubblelessAutomaticTheme = bubblelessAutomaticTheme
-@@ -594,6 +596,7 @@ public struct PresentationChatBubbleSettings: Codable, Equatable {
+@@ -594,6 +607,7 @@ public struct PresentationChatBubbleSettings: Codable, Equatable {
          self.mainRadius = try container.decodeIfPresent(Int32.self, forKey: "mainRadius") ?? 16
          self.auxiliaryRadius = try container.decodeIfPresent(Int32.self, forKey: "auxiliaryRadius") ?? 8
          self.mergeBubbleCorners = (try container.decodeIfPresent(Int32.self, forKey: "mergeBubbleCorners") ?? 1) != 0
@@ -31440,7 +31649,7 @@ index ff7b0c82..f6a0b4ea 100644
          self.bubbleMode = (try container.decodeIfPresent(Int32.self, forKey: "bubbleMode") ?? 1) != 0
          if let themeData = try container.decodeIfPresent(EngineAdaptedPostboxDecoder.RawObjectData.self, forKey: "bubblelessTheme") {
              self.bubblelessTheme = PresentationThemeReference(decoder: EnginePostboxDecoder(buffer: EngineMemoryBuffer(data: themeData.data)))
-@@ -625,6 +628,9 @@ public struct PresentationChatBubbleSettings: Codable, Equatable {
+@@ -625,6 +639,9 @@ public struct PresentationChatBubbleSettings: Codable, Equatable {
          if let bubblelessAutomaticTheme = self.bubblelessAutomaticTheme {
              try container.encode(EnginePostboxEncoder().encodeObjectToRawData(bubblelessAutomaticTheme), forKey: "bubblelessAutoTheme")
          }
