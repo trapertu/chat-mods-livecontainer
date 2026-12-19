@@ -9549,10 +9549,10 @@ index 00000000..dc75395d
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSimplePushController.swift b/submodules/SettingsUI/Sources/ChatModsSimplePushController.swift
 new file mode 100644
-index 00000000..6a965b12
+index 00000000..fa5b6ec5
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSimplePushController.swift
-@@ -0,0 +1,534 @@
+@@ -0,0 +1,551 @@
 +import UIKit
 +import CryptoKit
 +#if canImport(TelegramCore)
@@ -9563,7 +9563,12 @@ index 00000000..6a965b12
 +// that registration failed, so persist the exact revocation handle first.
 +struct ChatModsSimplePushStore {
 +    struct Record: Codable, Equatable {
++        // Bump when Telegram registration parameters change. Missing means a
++        // record created before the Simple Push no_muted fix and is re-registered
++        // once automatically after the app updates.
++        static let currentRegistrationRevision = 2
 +        let channel: ChatModsSimplePushChannel
++        var registrationRevision: Int? = currentRegistrationRevision
 +        var attempted = false
 +        var accepted: Date?
 +        var failure: String?
@@ -9582,6 +9587,10 @@ index 00000000..6a965b12
 +        var fingerprint: String {
 +            let hash = SHA256.hash(data: Data(self.channel.topic.utf8))
 +            return hash.prefix(4).map { String(format: "%02X", $0) }.joined()
++        }
++
++        var requiresRegistrationMigration: Bool {
++            self.accepted != nil && self.failure == nil && self.registrationRevision != Self.currentRegistrationRevision
 +        }
 +    }
 +
@@ -9703,8 +9712,13 @@ index 00000000..6a965b12
 +
 +    private func reload() {
 +        do {
-+            self.record = try self.store.read()
++            let loaded = try self.store.read()
++            self.record = loaded
 +            self.render()
++            if let loaded, loaded.requiresRegistrationMigration, !self.busy,
++               (loaded.manual == true || loaded.synced != nil) {
++                self.send(connect: true)
++            }
 +        } catch {
 +            self.groups = [Group(title: "Данные недоступны", rows: [
 +                Row("Повторить проверку", "Разблокируйте устройство и попробуйте ещё раз.", "arrow.clockwise", .reload)
@@ -10024,7 +10038,10 @@ index 00000000..6a965b12
 +                        self.detail = "Канал отключён. Удалите подписку \(pending.fingerprint) в exteraPush или ntfy."
 +                    } else {
 +                        pending.failure = failure
-+                        if failure == nil { pending.accepted = Date() }
++                        if failure == nil {
++                            pending.accepted = Date()
++                            pending.registrationRevision = Record.currentRegistrationRevision
++                        }
 +                        if name == "TOKEN_WAS_INVALIDATED" { pending.accepted = nil; pending.attempted = false }
 +                        try self.store.save(pending)
 +                    }
