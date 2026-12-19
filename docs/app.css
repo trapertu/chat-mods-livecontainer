@@ -81,3 +81,18 @@ dd { font-weight: 580; text-align: right; margin: 0; font-variant-numeric: tabul
   .banner img { width: 36px; height: 36px }
 }
 @media (min-width: 700px) { main { padding-top: 6vh } }
+
+#relayDot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex-shrink: 0 }
+#relayDot[data-state="ok"] { background: var(--green) }
+#relayDot[data-state="error"] { background: var(--accent) }
+#relayError, #relayList button { color: var(--accent) }
+#relayManual > summary, #relayTools > summary { color: var(--accent); margin-top: .5rem; font-size: .94rem }
+#relayCode { font-size: 16px; -webkit-text-security: disc }
+#relayStats dl { padding-top: .5rem; border-top: 1px solid var(--line) }
+#relayCount { color: var(--green); font-weight: 700 }
+#directMode .card { padding-inline: 0; box-shadow: none }
+#directMode .card > summary { padding-inline: 0 }
+#directMode .card + .card { border-top: 1px solid var(--line); border-radius: 0 }
+#directMode .card:not([open]) > summary { padding-block: .6rem }
+#relayConfirm output { font-variant-numeric: tabular-nums }
+#relayManual label { margin-bottom: .4rem }

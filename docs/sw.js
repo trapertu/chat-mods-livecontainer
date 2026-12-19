@@ -1,8 +1,9 @@
 'use strict';
 importScripts('./stats.js');
 const home = self.registration.scope;
-const cacheName = 'exteraGram-push-shell-v2';
+const cacheName = 'exteraGram-push-shell-v4';
 const shell = ['./', './index.html', './app.css', './app.js', './stats.js', './pairing.js',
+  './simple.js', './simple/protocol.js', './simple/sw.js',
   './manifest.webmanifest', './touch.png', './icon.png'].map(file => new URL(file, home).href);
 
 self.addEventListener('install', event => {

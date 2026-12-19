@@ -34,8 +34,11 @@ Object.defineProperty(window, 'Notification', {value: {permission: 'default'}, c
 window.testState = { events: [], clip: '', sends: 0, sub: null };
 const test = window.testState;
 const fixture = window.fixture = FIXTURE;
-let subscription;
-const manager = {
+const managers = new Map();
+function manager(scope) {
+  if (managers.has(scope)) return managers.get(scope);
+  let subscription;
+  const instance = {
     async getSubscription() { return subscription; },
     async subscribe(options) {
         if (!options.userVisibleOnly || options.applicationServerKey.byteLength !== 65) throw Error('options');
@@ -47,8 +50,11 @@ const manager = {
         };
         return subscription;
     }
-};
-Object.defineProperty(ServiceWorkerRegistration.prototype, 'pushManager', { get() { return manager; } });
+  };
+  managers.set(scope, instance);
+  return instance;
+}
+Object.defineProperty(ServiceWorkerRegistration.prototype, 'pushManager', { get() { return manager(this.scope); } });
 ServiceWorkerRegistration.prototype.showNotification = async (title, args) => { test.events.push(title); };
 Object.defineProperty(navigator, 'clipboard', {value:{
     async readText() { if (test.deny) throw Error(); return test.clip; },
@@ -90,6 +96,62 @@ def check(browser, engine, base, out, fixture):
     page = new_page(390, "light", True)
     at = page.locator
     try:
+        expect(at("#relayPaste")).to_be_visible()
+        snapshot(page, "simple")
+        # A regular Telegram Web code cannot pair the ntfy receiver.
+        page.evaluate("testState.clip = window.fixture.code")
+        at("#relayPaste").click()
+        expect(at("#relayError")).to_contain_text("EXS2.")
+        page.evaluate("testState.clip = 'EXS2.7C11EE53.' + window.fixture.code.slice(5)")
+        at("#relayPaste").click()
+        expect(at("#relayFingerprint")).to_have_text("7C11EE53")
+        assert page.evaluate("testState.sends") == 0
+        snapshot(page, "simple-approve")
+        at("#relayConnect").click()
+        expect(at("#relayCheck")).to_have_text(fixture["fingerprint"])
+        at("#relayCopy").click()
+        expect(at("#relayBack")).to_be_visible()
+        assert page.evaluate("testState.clip.startsWith('EXN2.') && !testState.clip.includes(fixture.token.endpoint) && !testState.clip.includes(fixture.token.keys.auth)")
+        snapshot(page, "simple-answer")
+        at("#relayReset").click()
+        expect(at("#relayStats")).to_be_visible()
+        page.evaluate("deliveryStats('probe','simple')")
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(at("#relayTest")).not_to_have_text("Пока нет")
+        expect(at("#relayCount")).to_have_text("0")
+        page.evaluate("deliveryStats('record','simple')")
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(at("#relayCount")).to_have_text("1")
+        page.emulate_media(color_scheme="dark")
+        page.set_viewport_size({"width": 320, "height": 700})
+        snapshot(page, "simple-received")
+        at("#relayTools > summary").click()
+        at("#relayAdd").click()
+        page.evaluate("testState.deny = true")
+        at("#relayPaste").click()
+        at("#relayCode").fill("EXS2.0657DABB." + fixture["code"][5:])
+        at("#relayRead").click()
+        expect(at("#relayFingerprint")).to_have_text("0657DABB")
+        at("#relayConnect").click()
+        at("#relayCopy").click()
+        expect(at("#relayAnswer")).to_be_visible()
+        assert at("#relayAnswer").input_value().startswith("EXN2.")
+        at("#relayReset").click()
+        expect(at("#relayList button")).to_have_count(2)
+        at("#relayTools > summary").click()
+        page.on("dialog", lambda dialog: dialog.accept())
+        at("#relayList button").first.click()
+        expect(at("#relayList button")).to_have_count(1)
+        expect(at("#relayCount")).to_have_text("1")
+        at("#relayList button").first.click()
+        expect(at("#relayPaste")).to_be_visible()
+        assert page.evaluate("deliveryStats('read','simple').then(x=>x.count)") == 0
+        assert page.evaluate("deliveryStats().then(x=>x.count)") == 0
+        assert page.evaluate("testState.sends") == 2
+        page.evaluate("testState.deny = false; testState.sends = 0; testState.clip = ''")
+        page.emulate_media(color_scheme="light")
+        page.set_viewport_size({"width": 390, "height": 844})
+        at("#directMode > summary").click()
         expect(at("#enable")).to_be_visible()
         snapshot(page, "enable")
         at("#enable").click()
@@ -131,7 +193,6 @@ def check(browser, engine, base, out, fixture):
         page.set_viewport_size({"width": 320, "height": 670})
         snapshot(page, "received")
         at("#tools > summary").click()
-        page.on("dialog", lambda dialog: dialog.accept())
         at("#remove").click()
         expect(at("#enable")).to_be_visible()
         assert page.evaluate("deliveryStats().then(x=>x.count)") == 0
@@ -145,6 +206,7 @@ def check(browser, engine, base, out, fixture):
         page.wait_for_function("navigator.serviceWorker.controller !== null")
         page.context.set_offline(True)
         page.reload(wait_until="load")
+        at("#directMode > summary").click()
         expect(at("#enable")).to_be_visible()
     except Exception:
         snapshot(page, "failed")
@@ -152,7 +214,7 @@ def check(browser, engine, base, out, fixture):
         raise
     finally:
         page.context.close()
-    assert all(url.startswith(base) and "?" not in url and "#" not in url and "EXW1." not in url and "EXR1." not in url for url in requests)
+    assert all(url.startswith(base) and "?" not in url and "#" not in url and all(k not in url for k in ("EXW1.", "EXR1.", "EXS2.", "EXN2.")) for url in requests)
     assert not errors, errors[:5]
     print(engine, "OK • install, permission, binding, clipboard fallback, local test, stats, revocation, offline launch", flush=True)
 

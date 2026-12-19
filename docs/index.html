@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="./app.css">
   <script src="./stats.js"></script>
   <script type="module" src="./app.js"></script>
+  <script type="module" src="./simple.js"></script>
 </head>
 <body>
   <main>
@@ -40,13 +41,62 @@
         <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M7.5 12h9M12 7.5v9"/></svg>
           <div>Выберите «На экран Домой»<span>Если есть пункт «Открывать как веб-приложение», оставьте его включённым.</span></div></li>
         <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0c0 3 1 5 2 6.5H3C4 15 5 13 5 10ZM9.5 20a3 3 0 0 0 5 0"/></svg>
-          <div>Запустите exteraPush<span>Откройте новую иконку на экране «Домой» и разрешите уведомления.</span></div></li>
+          <div>Подключите Simple Push<span>В exteraGram выберите «Основные → Web Push → Создать канал». Откройте новую иконку exteraPush и вставьте код.</span></div></li>
       </ol>
       <p class="note">Нужны iOS или iPadOS 16.4 и новее и сборка exteraGram с разделом Web Push.</p>
       <noscript>Для подключения включите JavaScript в настройках Safari.</noscript>
     </section>
     <section id="standalone" hidden>
       <h1>Уведомления</h1>
+      <section id="simple" class="card">
+        <div class="line"><i id="relayDot"></i><h2>Simple Push</h2><span class="badge">ntfy.sh</span></div>
+        <p id="relayState" role="status">Проверяем приёмник…</p>
+        <section id="relayStats" hidden>
+          <dl>
+            <div><dt>Сигналы</dt><dd id="relayCount">0</dd></div>
+            <div><dt>Последний сигнал</dt><dd id="relayLast">Пока нет</dd></div>
+            <div><dt>Последний тест</dt><dd id="relayTest">Пока нет</dd></div>
+          </dl>
+          <a class="button" id="relayOpen" href="exteragram-push://open">Открыть exteraGram</a>
+        </section>
+        <div id="relaySetup" hidden>
+          <p>В exteraGram откройте «Настройки exteraGram → Основные → Web Push» и скопируйте код канала.</p>
+          <button id="relayPaste">Вставить код</button>
+          <details id="relayManual">
+            <summary>Вставить вручную</summary>
+            <label for="relayCode">Код Simple Push из exteraGram</label>
+            <input id="relayCode" type="text" maxlength="64" placeholder="EXS2.…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+            <button id="relayRead" class="secondary">Проверить код</button>
+          </details>
+        </div>
+        <section id="relayConfirm" hidden>
+          <p>Сверьте номер канала с exteraGram</p>
+          <output id="relayFingerprint"></output>
+          <p>Разрешите уведомления iOS. После подтверждения в exteraGram сервис ntfy.sh будет доставлять сигналы без имени и текста сообщений. Не делитесь кодом.</p>
+          <button id="relayConnect">Подключить</button>
+          <button id="relayCancel" class="secondary">Отмена</button>
+        </section>
+        <section id="relayGenerated" hidden>
+          <p>Сверьте эти символы при подключении в exteraGram.</p>
+          <output id="relayCheck"></output>
+          <button id="relayCopy">Скопировать ответ</button>
+          <textarea id="relayAnswer" hidden readonly aria-label="Зашифрованный ответ Simple Push" spellcheck="false"></textarea>
+          <p id="relayBack" hidden>Вернитесь в exteraGram → Web Push. Нажмите «Вставить ответ» и подтвердите привязку.</p>
+          <a class="button secondary" href="exteragram-push://open">Открыть exteraGram</a>
+          <button id="relayReset" class="secondary">Завершить</button>
+        </section>
+        <p id="relayError" role="alert" hidden></p>
+        <button id="relayRetry" hidden class="secondary">Проверить ещё раз</button>
+        <details id="relayTools" hidden>
+          <summary>Управление каналами</summary>
+          <p>Перед удалением отключите Simple Push для этого аккаунта в exteraGram. Счётчик общий для всех каналов Simple Push на этом устройстве.</p>
+          <div id="relayList"></div>
+          <button id="relayAdd" class="secondary">Добавить аккаунт</button>
+        </details>
+      </section>
+      <details class="card" id="directMode">
+      <summary>Напрямую через Telegram</summary>
+      <p>Этот способ требует серверного ключа Web Push. Для Simple Push используйте раздел выше.</p>
       <div class="status card">
         <div class="line"><i id="dot"></i><strong id="state" role="status">Проверяем подписку…</strong></div>
         <p id="detail">Подождите несколько секунд.</p>
@@ -92,8 +142,9 @@
           <button class="secondary" id="remove">Удалить подписку</button>
         </details>
       </div>
+      </details>
     </section>
-    <footer>Без входа на сайте. Текст сообщений и имена отправителей в баннере скрыты. Никому не передавайте код и ответ.</footer>
+    <footer>Без входа на сайте. Имена и текст скрыты. Не передавайте код другим людям.</footer>
   </main>
 </body>
 </html>

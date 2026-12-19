@@ -1,6 +1,6 @@
-// The only application-managed persistent state is a count and a timestamp.
-// A read/write transaction serializes simultaneous deliveries across worker restarts.
-function deliveryStats(operation = 'read') {
+// Independent counters for direct and relay delivery. A probe never adds to
+// the incoming-message count. No payloads or channel names in this database.
+function deliveryStats(operation = 'read', bucket = 'delivery') {
   return new Promise((resolve, reject) => {
     const opening = indexedDB.open('exteraGram-WebPush-delivery-v1', 1);
     opening.onupgradeneeded = () => opening.result.createObjectStore('local');
@@ -12,15 +12,18 @@ function deliveryStats(operation = 'read') {
       let result;
       tx.oncomplete = () => { db.close(); resolve(result); };
       tx.onabort = () => { db.close(); reject(new Error('storage')); };
-      const request = store.get('delivery');
+      const request = store.get(bucket);
       request.onsuccess = () => {
         result = request.result || { count: 0, last: 0 };
         if (operation === 'record') {
-          result = { count: result.count + 1, last: Date.now() };
-          store.put(result, 'delivery');
+          result = { ...result, count: result.count + 1, last: Date.now() };
+          store.put(result, bucket);
+        } else if (operation === 'probe') {
+          result = { ...result, test: Date.now() };
+          store.put(result, bucket);
         } else if (operation === 'clear') {
           result = { count: 0, last: 0 };
-          store.delete('delivery');
+          store.delete(bucket);
         }
       };
     };
