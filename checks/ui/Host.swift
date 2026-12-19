@@ -185,18 +185,68 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
             }
         }
 
+        let showcase = UIView(frame: window.bounds)
+        showcase.backgroundColor = .systemGroupedBackground
+        window.addSubview(showcase)
+        let samples = UIStackView()
+        samples.axis = .vertical
+        samples.spacing = 16
+        samples.frame = CGRect(x: 18, y: window.safeAreaInsets.top + 24, width: window.bounds.width - 36, height: 390)
+        showcase.addSubview(samples)
+        let heading = UILabel()
+        heading.font = .systemFont(ofSize: 24, weight: .bold)
+        heading.text = "Pill Stack"
+        samples.addArrangedSubview(heading)
+        let field = UIView()
+        field.backgroundColor = .secondarySystemGroupedBackground
+        field.layer.cornerRadius = 22
+        field.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        samples.addArrangedSubview(field)
+        let hint = UILabel(frame: CGRect(x: 16, y: 0, width: 120, height: 44))
+        hint.text = "Поиск"
+        hint.textColor = .secondaryLabel
+        field.addSubview(hint)
+        for demo in [["BTC", "BTC 78 400 $", "USD", "USD 82.40 ₽"], ["GRAM", "GRAM 2.500 $", "Время", "19:42"]] {
+            let row = UIStackView()
+            row.axis = .horizontal
+            row.alignment = .center
+            row.spacing = 12
+            for index in [0, 2] {
+                let face = ChatModsPillFace(frame: .zero)
+                face.display(demo[index], text: demo[index + 1])
+                face.setContentHuggingPriority(.required, for: .horizontal)
+                row.addArrangedSubview(face)
+            }
+            row.addArrangedSubview(UIView())
+            samples.addArrangedSubview(row)
+        }
+        for sticker in [false, true] {
+            let card = ChatModsRowLayout.stack(.vertical, 8)
+            ChatModsRowLayout.inset(card, 14)
+            card.backgroundColor = .secondarySystemGroupedBackground
+            card.layer.cornerRadius = 14
+            let badge = UILabel()
+            badge.text = sticker ? "150" : "Круг"
+            card.addArrangedSubview(ChatModsRowLayout.sliderHeader(sticker ? "Размер стикеров" : "Закругление аватарок", page: sticker ? .chats : .appearance, badge: badge, reset: sticker ? UIButton(type: .system) : nil))
+            let slider = UISlider()
+            slider.value = sticker ? 0.64 : 1
+            card.addArrangedSubview(slider)
+            samples.addArrangedSubview(card)
+        }
+        samples.addArrangedSubview(UIView())
+        samples.layoutIfNeeded()
         let stackKeys = ["Время", "Дата", "Использование памяти"]
         ChatModsPills.update(stackKeys)
         ChatModsPills.select("Время")
-        let pills = ChatModsPillStackView(frame: CGRect(x: 24, y: 120, width: 184, height: 44))
+        let pills = ChatModsPillStackView(frame: CGRect(x: field.bounds.width - 192, y: 0, width: 184, height: 44))
         pills.reload(stackKeys)
-        window.addSubview(pills)
+        field.addSubview(pills)
         pills.layoutIfNeeded()
         try self.assertUI(pills.point(inside: CGPoint(x: 176, y: 22), with: nil) && !pills.point(inside: CGPoint(x: 8, y: 22), with: nil), "Only the visible widget takes touches")
         pills.advance()
         try await Task.sleep(nanoseconds: 650_000_000)
         try self.assertUI(pills.selected == "Дата" && ChatModsPills.selection(in: stackKeys) == "Дата", "Pill Stack advances and remembers selection")
-        pills.removeFromSuperview()
+        try await self.capture("09-pills")
         let snow = ChatModsSnowView.updateList(in: window, size: window.bounds.size, existing: nil, enabled: true)
         snow?.layoutIfNeeded()
         try self.assertUI(snow?.bounds == window.bounds && snow?.isUserInteractionEnabled == false, "Snow covers the list and passes touches through")
@@ -204,9 +254,11 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
             let flakes = snow?.layer.sublayers ?? []
             try self.assertUI(flakes.count >= 18 && flakes.allSatisfy { $0.animation(forKey: "snowfall") != nil }, "All snow particles have a full-height animation")
         }
+        try await self.capture("09-snow")
         let removed = ChatModsSnowView.updateList(in: window, size: window.bounds.size, existing: snow, enabled: false)
         try self.assertUI(removed == nil && snow?.superview == nil, "Disabling snow removes the layer")
 
+        showcase.removeFromSuperview()
         let menu = ChatModsDrawerEditor(onSave: {})
         nav.setViewControllers([menu], animated: false)
         try await self.capture("10-menu")
@@ -256,7 +308,7 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
             try self.assertUI(header.bounds.height == 160 && picker.accessibilityLabel == "Алексей, @alex", "Current account and username")
             if !immersive {
                 picker.sendActions(for: .touchUpInside)
-                try await self.capture("12b-accounts")
+                try await self.capture("12-accounts")
                 try self.assertUI(header.bounds.height == 308, "Accounts expand inside the menu")
                 picker.sendActions(for: .touchUpInside)
                 try await Task.sleep(nanoseconds: 350_000_000)
@@ -314,7 +366,15 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
             }
             CATransaction.commit()
             try await self.capture(open ? "16-slidein" : "17-slideout")
-            try self.assertUI(layer.animationKeys()?.isEmpty != false, open ? "Enter settled" : "Exit settled")
+            // The simulator can defer the Core Animation completion by several
+            // frames during video capture. Wait for the actual animation keys.
+            for _ in 0..<50 {
+                if layer.animation(forKey: "position.x") == nil && layer.animation(forKey: "opacity") == nil { break }
+                try await Task.sleep(nanoseconds: 50_000_000)
+            }
+            let settled = layer.animation(forKey: "position.x") == nil && layer.animation(forKey: "opacity") == nil
+            let finalX = host.bounds.midX + (open ? 0 : ChatModsWindowMotion.distance)
+            try self.assertUI(settled && abs(layer.position.x - finalX) < 0.5 && layer.opacity == (open ? 1 : 0), open ? "Enter settled" : "Exit settled")
         }
         foreground.willMove(toParent: nil)
         foreground.view.removeFromSuperview()

@@ -66,3 +66,34 @@ for bits in 0..<64 {
     precondition(preset == decoded)
 }
 print("Ghost migration, action boundaries, playback exceptions and account presets passed")
+
+var extra = old
+precondition(!extra.schedule && !extra.restoresOffline && !extra.sendsSilently && !extra.promptsForStories)
+extra.set(.readOnAction, true)
+extra.set(.schedule, true)
+precondition(!extra.readOnAction && extra.schedule)
+for secret in [true, false] {
+    for scheduled in [true, false] {
+        for template in [true, false] {
+            let delay = extra.schedulingDelay(isSecretChat: secret, alreadyScheduled: scheduled, isTemplate: template)
+            precondition(delay == (secret || scheduled || template ? nil : 12))
+        }
+    }
+}
+extra.set(.readOnAction, true)
+precondition(!extra.schedule && extra.readsOnAction(isSecretChat: false))
+extra.set(.offlineAfterAction, true)
+precondition(!extra.restoresOffline)
+extra.set(.online, true)
+precondition(extra.restoresOffline)
+extra.set(.askBeforeStories, true)
+precondition(!extra.promptsForStories)
+extra.silence = .whileHidden
+precondition(extra.sendsSilently)
+extra.set(.enabled, false)
+precondition(extra.promptsForStories && !extra.restoresOffline && !extra.sendsSilently)
+extra.silence = .always
+precondition(extra.sendsSilently)
+let roundTrip = try decoder.decode(ChatModsGhostSettings.self, from: encoder.encode(extra))
+precondition(roundTrip == extra)
+print("Ayu silent modes, offline, schedule exclusions and story prompt passed")
