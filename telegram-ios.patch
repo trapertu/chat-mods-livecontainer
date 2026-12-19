@@ -5068,10 +5068,10 @@ index 026ef03b..9b410a9e 100644
          "//submodules/TelegramPresentationData:TelegramPresentationData",
 diff --git a/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift
 new file mode 100644
-index 00000000..dcc4c5a6
+index 00000000..4d5d42b1
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift
-@@ -0,0 +1,288 @@
+@@ -0,0 +1,292 @@
 +import Foundation
 +import AccountContext
 +import Display
@@ -5080,6 +5080,10 @@ index 00000000..dcc4c5a6
 +import SwiftSignalKit
 +import TelegramCore
 +import TelegramPresentationData
++
++private func chatModsIsRussian(_ languageCode: String) -> Bool {
++    return languageCode == "ru" || languageCode.hasPrefix("ru-") || languageCode.hasPrefix("ru_")
++}
 +
 +private struct ChatModsAyuActions {
 +    let chooseSilence: () -> Void
@@ -5191,7 +5195,7 @@ index 00000000..dcc4c5a6
 +private func chatModsGhostPinsController(context: AccountContext) -> ViewController {
 +    let signal = combineLatest(context.sharedContext.presentationData, context.engine.messages.chatModsGhostSettings())
 +    |> map { presentationData, ghost -> (ItemListControllerState, (ItemListNodeState, Any)) in
-+        let ru = presentationData.strings.baseLanguageCode == "ru"
++        let ru = chatModsIsRussian(presentationData.strings.baseLanguageCode)
 +        let title = ru ? "Закреплённые настройки" : "Pinned Settings"
 +        var entries: [ChatModsAyuEntry] = [.ghostTitle(ru ? "Всегда включены" : "Always On")]
 +        for option in ChatModsGhostSettings.pinnable {
@@ -5235,7 +5239,7 @@ index 00000000..dcc4c5a6
 +
 +    let signal = combineLatest(context.sharedContext.presentationData, context.engine.messages.chatModsHistorySettings(), context.engine.messages.chatModsGhostSettings())
 +    |> map { presentationData, settings, ghost -> (ItemListControllerState, (ItemListNodeState, Any)) in
-+        let isRussian = presentationData.strings.baseLanguageCode == "ru"
++        let isRussian = chatModsIsRussian(presentationData.strings.baseLanguageCode)
 +        var entries: [ChatModsAyuEntry] = [
 +            .ghostTitle(isRussian ? "Приватность этого аккаунта" : "Privacy for this account"),
 +            .ghost(.enabled, isRussian ? "Режим призрака" : "Ghost Mode", ghost.enabled)
@@ -5303,7 +5307,7 @@ index 00000000..dcc4c5a6
 +    }
 +    chooseSilence = { [weak controller] in
 +        let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
-+        let ru = strings.baseLanguageCode == "ru"
++        let ru = chatModsIsRussian(strings.baseLanguageCode)
 +        var options = ChatModsGhostSettings.Silence.allCases.map { mode in
 +            TextAlertAction(type: .genericAction, title: silenceTitle(mode, ru), action: {
 +                let _ = context.engine.messages.updateChatModsGhostSilence(mode).startStandalone()
@@ -5318,7 +5322,7 @@ index 00000000..dcc4c5a6
 +    }
 +    clearArchive = { [weak controller] in
 +        let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
-+        let text = strings.baseLanguageCode == "ru" ? "Удалить сохранённые сообщения и историю правок с этого устройства?" : "Clear saved deletions and edits from this device?"
++        let text = chatModsIsRussian(strings.baseLanguageCode) ? "Удалить сохранённые сообщения и историю правок с этого устройства?" : "Clear saved deletions and edits from this device?"
 +        controller?.present(textAlertController(context: context, title: nil, text: text, actions: [
 +            TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {}),
 +            TextAlertAction(type: .destructiveAction, title: strings.Common_Delete, action: {
@@ -5337,7 +5341,7 @@ index 00000000..dcc4c5a6
 +    let signal = combineLatest(context.sharedContext.presentationData, records)
 +    |> map { presentationData, records -> (ItemListControllerState, (ItemListNodeState, Any)) in
 +        let strings = presentationData.strings
-+        let isRussian = strings.baseLanguageCode == "ru"
++        let isRussian = chatModsIsRussian(strings.baseLanguageCode)
 +        let title = isEditHistory ? (isRussian ? "История правок" : "Edit History") : (isRussian ? "Удалённые сообщения" : "Deleted Messages")
 +        let formatter = DateFormatter()
 +        formatter.locale = Locale(identifier: strings.baseLanguageCode)
@@ -11693,10 +11697,10 @@ index 950db811..5f36e449 100644
          "//submodules/TelegramUI/Components/TabBarComponent",
 diff --git a/submodules/TabBarUI/Sources/ChatModsDrawer.swift b/submodules/TabBarUI/Sources/ChatModsDrawer.swift
 new file mode 100644
-index 00000000..b9772b1d
+index 00000000..e7195a29
 --- /dev/null
 +++ b/submodules/TabBarUI/Sources/ChatModsDrawer.swift
-@@ -0,0 +1,510 @@
+@@ -0,0 +1,512 @@
 +import UIKit
 +import Display
 +import TelegramUIPreferences
@@ -12073,10 +12077,12 @@ index 00000000..b9772b1d
 +        self.backdrop.frame = self.bounds
 +        self.width = ChatModsDrawerPlan.width(available: self.bounds.width)
 +        let x = self.safeAreaInsets.left
-+        let y = self.safeAreaInsets.top
++        let topOffset: CGFloat = 8.0
++        let y = self.safeAreaInsets.top + topOffset
 +        let available = max(0, self.width - x)
-+        self.surface.bounds = CGRect(x: 0, y: 0, width: self.width, height: self.bounds.height)
-+        self.surface.center = CGPoint(x: self.width / 2, y: self.bounds.midY)
++        let surfaceHeight = max(0, self.bounds.height - topOffset)
++        self.surface.bounds = CGRect(x: 0, y: 0, width: self.width, height: surfaceHeight)
++        self.surface.center = CGPoint(x: self.width / 2, y: topOffset + surfaceHeight / 2)
 +        self.table.frame = CGRect(x: x, y: y, width: available, height: max(0, self.bounds.height - y))
 +        self.updateHeader()
 +        self.table.contentInset.bottom = self.safeAreaInsets.bottom + 12
@@ -13731,10 +13737,10 @@ index 968c665a..787f3e5e 100644
          }
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsGhostSettings.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsGhostSettings.swift
 new file mode 100644
-index 00000000..87c63f5b
+index 00000000..97ce2ab6
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsGhostSettings.swift
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,134 @@
 +// Each account keeps its own preset. Pausing Ghost Mode never clears it.
 +public struct ChatModsGhostSettings: Codable, Equatable {
 +    public enum Option: Int32 {
@@ -13758,7 +13764,8 @@ index 00000000..87c63f5b
 +    public internal(set) var silence: Silence = .never
 +    // A pin keeps one privacy setting active when the main switch is off.
 +    // Use stable raw values so an unknown pin cannot break preference decoding.
-+    private var pins = Set<Int32>()
++    // Postbox supports primitive arrays in all production builds.
++    private var pins = [Int32]()
 +    public static let pinnable: [Option] = [.online, .offlineAfterAction, .reads, .typing, .stories, .playback]
 +    public var pinnedCount: Int { self.pins.count }
 +
@@ -13771,10 +13778,12 @@ index 00000000..87c63f5b
 +        if value {
 +            if option == .offlineAfterAction { self.setPinned(.online, true) }
 +            self.set(option, true)
-+            self.pins.insert(option.rawValue)
++            if !self.pins.contains(option.rawValue) {
++                self.pins.append(option.rawValue)
++            }
 +        } else {
-+            self.pins.remove(option.rawValue)
-+            if option == .online { self.pins.remove(Option.offlineAfterAction.rawValue) }
++            self.pins.removeAll(where: { $0 == option.rawValue })
++            if option == .online { self.pins.removeAll(where: { $0 == Option.offlineAfterAction.rawValue }) }
 +        }
 +    }
 +
@@ -13798,7 +13807,7 @@ index 00000000..87c63f5b
 +        self.askBeforeStories = try c.decodeIfPresent(Bool.self, forKey: .askBeforeStories) ?? false
 +        self.silence = try c.decodeIfPresent(Silence.self, forKey: .silence) ?? .never
 +        if self.schedule { self.readOnAction = false }
-+        let stored = try c.decodeIfPresent(Set<Int32>.self, forKey: .pins) ?? []
++        let stored = try c.decodeIfPresent([Int32].self, forKey: .pins) ?? []
 +        for option in Self.pinnable where stored.contains(option.rawValue) {
 +            self.setPinned(option, true)
 +        }
