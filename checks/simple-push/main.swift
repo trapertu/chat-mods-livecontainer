@@ -7,7 +7,7 @@ let decoder = JSONDecoder()
 for channel in random {
     let route = ChatModsPushRoute.simple(channel)
     precondition(route.tokenType == 4 && route.token == "https://ntfy.sh/" + channel.topic)
-    precondition(channel.pairingCode == "EXS1." + channel.topic.dropFirst(2) && channel.pairingCode.count == 53)
+    precondition(channel.topic.hasPrefix("eg") && channel.topic.count == 50)
     let stored = try encoder.encode(channel)
     let saved = try decoder.decode(ChatModsSimplePushChannel.self, from: stored)
     precondition(channel == saved && ChatModsPushRoute.simple(saved).token == route.token)

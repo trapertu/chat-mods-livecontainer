@@ -9549,10 +9549,10 @@ index 00000000..dc75395d
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSimplePushController.swift b/submodules/SettingsUI/Sources/ChatModsSimplePushController.swift
 new file mode 100644
-index 00000000..77645dea
+index 00000000..6a965b12
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSimplePushController.swift
-@@ -0,0 +1,390 @@
+@@ -0,0 +1,534 @@
 +import UIKit
 +import CryptoKit
 +#if canImport(TelegramCore)
@@ -9568,6 +9568,16 @@ index 00000000..77645dea
 +        var accepted: Date?
 +        var failure: String?
 +        var disconnecting = false
++        var receiver: ChatModsWebPushToken?
++        var manual: Bool?
++        var synced: Date?
++        var lastRefreshAttempt: Date?
++        var relayError: String?
++
++        func needsRefresh(at now: Date) -> Bool {
++            guard !self.disconnecting, self.accepted != nil, self.receiver != nil, let synced else { return false }
++            return now.timeIntervalSince(synced) >= 14 * 86400 && now.timeIntervalSince(self.lastRefreshAttempt ?? synced) >= 86400
++        }
 +
 +        var fingerprint: String {
 +            let hash = SHA256.hash(data: Data(self.channel.topic.utf8))
@@ -9585,14 +9595,17 @@ index 00000000..77645dea
 +    func read() throws -> Record? {
 +        do {
 +            let bytes = try Data(contentsOf: self.file)
-+            guard bytes.count < 2048 else { throw ChatModsWebPushToken.Issue.storage }
-+            return try JSONDecoder().decode(Record.self, from: bytes)
++            guard bytes.count < 8192 else { throw ChatModsWebPushToken.Issue.storage }
++            let record = try JSONDecoder().decode(Record.self, from: bytes)
++            try record.receiver?.validate()
++            return record
 +        } catch CocoaError.fileReadNoSuchFile {
 +            return nil
 +        }
 +    }
 +
 +    func save(_ value: Record) throws {
++        try value.receiver?.validate()
 +        var root = self.file.deletingLastPathComponent()
 +        let fm = FileManager.default
 +        guard fm.fileExists(atPath: root.deletingLastPathComponent().path) else { throw ChatModsWebPushToken.Issue.storage }
@@ -9611,13 +9624,6 @@ index 00000000..77645dea
 +    }
 +}
 +
-+private final class ChatModsRelayDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-+        completionHandler(nil)
-+    }
-+}
-+
 +final class ChatModsSimplePushController: UITableViewController {
 +    typealias Transfer = (ChatModsSimplePushChannel, Bool, @escaping (String?) -> Void) -> Void
 +    private typealias Record = ChatModsSimplePushStore.Record
@@ -9626,6 +9632,9 @@ index 00000000..77645dea
 +    private let simple: Transfer
 +    private let direct: ChatModsWebPushController.Transfer
 +    private let copyValue: (String, Date) -> Void
++    private let readValue: () -> String?
++    private let relay: ChatModsSimplePushRelay.Transfer
++    private var pairing: ChatModsWebPushPairing?
 +    private var record: Record?
 +    private var busy = false
 +    private var detail: String?
@@ -9633,7 +9642,7 @@ index 00000000..77645dea
 +    private var lastProbe: Date?
 +
 +    private enum Action: String {
-+        case begin, site, copy, connect, test, remove, fallback, direct, reload
++        case begin, site, copy, paste, connect, refresh, test, remove, fallback, direct, reload
 +    }
 +
 +    private struct Row {
@@ -9658,12 +9667,16 @@ index 00000000..77645dea
 +
 +    init(accountPath: String, copyValue: @escaping (String, Date) -> Void = { text, date in
 +        UIPasteboard.general.setItems([["public.utf8-plain-text": text]], options: [.localOnly: true, .expirationDate: date])
-+    }, simple: @escaping Transfer, direct: @escaping ChatModsWebPushController.Transfer) {
++    }, readValue: @escaping () -> String? = { UIPasteboard.general.string },
++       relay: @escaping ChatModsSimplePushRelay.Transfer = ChatModsSimplePushRelay.update,
++       simple: @escaping Transfer, direct: @escaping ChatModsWebPushController.Transfer) {
 +        self.accountPath = accountPath
 +        self.store = ChatModsSimplePushStore(accountPath: accountPath)
 +        self.simple = simple
 +        self.direct = direct
 +        self.copyValue = copyValue
++        self.readValue = readValue
++        self.relay = relay
 +        super.init(style: .insetGrouped)
 +        self.title = "Web Push"
 +        self.navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(self.closeScreen))
@@ -9685,7 +9698,7 @@ index 00000000..77645dea
 +    }
 +
 +    @objc private func closeScreen() {
-+        if !self.busy { self.dismiss(animated: true) }
++        if !self.busy { self.pairing = nil; self.dismiss(animated: true) }
 +    }
 +
 +    private func reload() {
@@ -9708,25 +9721,44 @@ index 00000000..77645dea
 +            let connected = record.accepted != nil
 +            let status = self.busy ? "Ждём ответ…" : (record.failure != nil ? (record.disconnecting ? "Отключение не подтверждено" : "Нет подтверждения Telegram") : (connected ? "Telegram принял канал" : "Канал создан на iPhone"))
 +            var rows = [Row(status, "Канал " + record.fingerprint + " · ntfy.sh", connected && record.failure == nil ? "checkmark.circle.fill" : "bell")]
++            if let receiver = record.receiver {
++                rows.append(Row(record.synced == nil ? "Ожидает подключения к ntfy" : "Приёмник привязан", "exteraPush · " + receiver.fingerprint, "iphone"))
++            }
++            if let error = record.relayError, !self.busy {
++                rows.append(Row(error, "Сервис ntfy не подтвердил операцию. Проверьте сеть и повторите.", "exclamationmark.triangle"))
++            }
 +            if let error = record.failure, !self.busy {
 +                rows.append(Row(error, Self.reason(error), "exclamationmark.triangle"))
 +            }
 +            result.append(Group(title: "Simple Push", rows: rows, note: self.detail ?? (connected
 +                ? "Проверьте доставку сообщением из другого аккаунта. Счётчик сигналов находится в exteraPush."
-+                : "Откройте иконку exteraPush → Simple Push → «Вставить код». Подтвердите подключение и вернитесь сюда.")))
-+            let copy = Row("Скопировать код", "Код для exteraPush. Буфер обмена очистится через 10 минут.", "doc.on.doc", .copy)
-+            let connect = Row(connected || record.attempted ? "Повторить регистрацию" : "Включить в Telegram", "Сначала подключите этот канал в exteraPush или ntfy.", "paperplane", .connect)
++                : "Для привязки используйте иконку exteraPush на экране «Домой».")))
++            let copy = Row(self.pairing == nil ? "Скопировать код" : "Скопировать новый код", "Код действует 10 минут. Во время привязки не закрывайте этот экран.", "doc.on.doc", .copy)
++            let connect = Row(connected || record.attempted ? "Повторить регистрацию" : "Включить в Telegram", "Регистрация Simple Push для этого аккаунта.", "paperplane", .connect)
 +            let test = Row("Проверить доставку через ntfy", "Отправить один тестовый сигнал на iPhone через интернет.", "bell.badge", .test)
-+            if !connected || record.failure != nil {
-+                result.append(Group(title: "Подключение", rows: [copy, connect, test], note: "Проверка канала не увеличивает счётчик сообщений Telegram."))
++            let fallback = Row("Получать через приложение ntfy", "Запасной вариант без веб-приложения. Нужен ntfy из App Store.", "app.badge", .fallback)
++            if record.receiver != nil {
++                var actions: [Row] = []
++                if record.synced != nil { actions.append(test) }
++                if record.synced == nil || record.relayError != nil || !record.disconnecting {
++                    actions.append(Row("Обновить подписку ntfy", "Повторно привязать сохранённый приёмник.", "arrow.clockwise", .refresh))
++                }
++                if record.synced != nil { actions.append(connect) }
++                if !actions.isEmpty && !record.disconnecting {
++                    result.append(Group(title: "Доставка", rows: actions, note: "Тест проходит через интернет. Сигналы Telegram считаются отдельно."))
++                }
 +            } else {
-+                result.append(Group(title: "Проверка", rows: [test, copy, connect], note: "Для повторной привязки используйте тот же код."))
++                var actions: [Row] = []
++                if record.manual == true { actions += [connect, test] }
++                if self.pairing != nil {
++                    actions.append(Row("Вставить ответ", "В exteraPush нажмите «Скопировать ответ».", "doc.on.clipboard", .paste))
++                }
++                actions.append(copy)
++                result.append(Group(title: "Подключение", rows: actions, note: "Код и ответ не нужно отправлять другим людям."))
++                result.append(Group(title: "Приёмник", rows: [site, fallback], note: "Достаточно одного приёмника."))
 +            }
-+            result.append(Group(title: "Приёмник", rows: [
-+                site, Row("Получать через приложение ntfy", "Запасной вариант без веб-приложения. Нужен ntfy из App Store.", "app.badge", .fallback)
-+            ], note: "Достаточно одного приёмника. Не передавайте код и имя канала другим людям."))
 +            result.append(Group(title: "Управление", rows: [
-+                Row(record.attempted ? "Отключить Simple Push" : "Удалить канал", "Только для этого аккаунта.", "bell.slash", .remove)
++                Row(record.attempted || record.receiver != nil ? "Отключить Simple Push" : "Удалить канал", "Только для этого аккаунта.", "bell.slash", .remove)
 +            ], note: "После отключения удалите подписку на этот канал в приёмнике."))
 +        } else {
 +            result.append(Group(title: "Simple Push", rows: [
@@ -9792,10 +9824,12 @@ index 00000000..77645dea
 +        case .site:
 +            if let url = URL(string: "https://trapertu.github.io/chat-mods-livecontainer/") { UIApplication.shared.open(url) }
 +        case .copy:
-+            if let record { self.copyPairingCode(record.channel.pairingCode) }
++            if let record { self.copyPairingCode(record.fingerprint) }
++        case .paste: self.importReceiver()
++        case .refresh: self.syncReceiver(connect: true)
 +        case .connect:
 +            guard let record else { return }
-+            self.confirm("Включить Simple Push?", "Сверьте номер канала \(record.fingerprint) в exteraPush. Telegram получит адрес этого канала на ntfy.sh.", "Включить") { [weak self] in self?.send(connect: true) }
++            self.confirm("Включить Simple Push?", "Telegram получит адрес канала \(record.fingerprint) на ntfy.sh.", "Включить") { [weak self] in self?.send(connect: true) }
 +        case .test:
 +            self.probe()
 +        case .remove:
@@ -9808,9 +9842,7 @@ index 00000000..77645dea
 +                if let url = URL(string: "https://apps.apple.com/app/id1625396347") { UIApplication.shared.open(url) }
 +            })
 +            alert.addAction(UIAlertAction(title: "Скопировать имя канала", style: .default) { [weak self] _ in
-+                self?.copyValue(record.channel.topic, Date().addingTimeInterval(600))
-+                self?.detail = "Имя канала скопировано. Вставьте его в приложение ntfy."
-+                self?.render()
++                self?.useManualReceiver(record.channel)
 +            })
 +            alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
 +            self.present(alert, animated: true)
@@ -9828,17 +9860,117 @@ index 00000000..77645dea
 +            let fresh = Record(channel: ChatModsSimplePushChannel())
 +            try self.store.save(fresh)
 +            self.record = fresh
-+            self.copyPairingCode(fresh.channel.pairingCode)
++            self.copyPairingCode(fresh.fingerprint)
 +        } catch {
 +            self.detail = "Не удалось записать канал на этом iPhone. Проверьте свободное место."
 +            self.reload()
 +        }
 +    }
 +
-+    private func copyPairingCode(_ code: String) {
++    private func copyPairingCode(_ id: String) {
++        let fresh = ChatModsWebPushPairing(simpleChannel: id)
++        guard let code = fresh.code else { return }
++        self.pairing = fresh
 +        self.copyValue(code, Date().addingTimeInterval(600))
-+        self.detail = "Код скопирован. Откройте иконку exteraPush → Simple Push → «Вставить код». Нажмите «Подключить» и вернитесь сюда."
++        self.detail = "Код скопирован. В иконке exteraPush нажмите «Вставить код» → «Подключить» → «Скопировать ответ». Вернитесь сюда и вставьте ответ."
 +        self.render()
++    }
++
++    private func useManualReceiver(_ channel: ChatModsSimplePushChannel) {
++        guard var value = self.record, value.receiver == nil, value.channel == channel else { return }
++        do {
++            value.manual = true
++            try self.store.save(value)
++            self.pairing = nil
++            self.copyValue(channel.topic, Date().addingTimeInterval(600))
++            self.detail = "Имя канала скопировано. Подпишитесь в приложении ntfy и нажмите «Включить в Telegram»."
++        } catch { self.detail = "Канал не сохранён. Проверьте свободное место." }
++        self.reload()
++    }
++
++    private func importReceiver() {
++        guard let pairing = self.pairing, self.record?.receiver == nil else { return }
++        do {
++            let token = try pairing.open(self.readValue() ?? "")
++            self.pairing = nil
++            self.detail = nil
++            self.render()
++            self.confirm("Приёмник " + token.fingerprint, "Сверьте символы с exteraPush. ntfy.sh получит адрес и ключи веб-подписки, а Telegram — только адрес канала. Пока канал включён, exteraGram будет обновлять подписку.", "Подключить") { [weak self] in
++                self?.attach(token)
++            }
++        } catch {
++            if pairing.code == nil {
++                self.pairing = nil
++                self.detail = "Код истёк или приёмник недоступен. Скопируйте новый код."
++            } else {
++                self.detail = "Ответ не подходит. Вставьте последний код в Simple Push в exteraPush и скопируйте ответ."
++            }
++            self.render()
++        }
++    }
++
++    func attach(_ token: ChatModsWebPushToken) {
++        guard !self.busy, var value = self.record, value.receiver == nil else { return }
++        do {
++            guard try self.store.read() == value else { self.reload(); return }
++            value.receiver = token
++            value.manual = nil
++            value.relayError = "NTFY_INTERRUPTED"
++            try self.store.save(value)
++            self.record = value
++            self.pairing = nil
++            self.syncReceiver(connect: true)
++        } catch {
++            self.detail = "Приёмник не сохранён. Запрос не отправлен."
++            self.reload()
++        }
++    }
++
++    func syncReceiver(connect: Bool) {
++        guard !self.busy, var value = self.record, let receiver = value.receiver else { return }
++        do {
++            guard try self.store.read() == value else { self.reload(); return }
++            value.disconnecting = !connect
++            value.lastRefreshAttempt = Date()
++            value.relayError = "NTFY_INTERRUPTED"
++            try self.store.save(value)
++            self.record = value
++        } catch {
++            self.detail = "Не удалось записать состояние приёмника. Запрос не отправлен."
++            self.reload()
++            return
++        }
++        self.setBusy(true)
++        self.detail = connect ? "Подключаем приёмник к ntfy.sh…" : "Отключаем приёмник…"
++        self.render()
++        self.relay(value.channel, receiver, connect) { [self] failure in
++            self.setBusy(false)
++            self.detail = nil
++            do {
++                guard try self.store.read() == value else { self.reload(); return }
++                if let failure {
++                    value.relayError = failure
++                    try self.store.save(value)
++                    self.detail = connect ? "Обновите подписку или отключите этот канал и выберите приложение ntfy." : "Telegram отключён. Повторите отключение приёмника."
++                } else if connect {
++                    value.relayError = nil
++                    value.synced = Date()
++                    try self.store.save(value)
++                    self.record = value
++                    if value.accepted == nil {
++                        self.send(connect: true)
++                        return
++                    }
++                    self.detail = "Подписка ntfy обновлена."
++                } else {
++                    try self.store.remove()
++                    self.detail = "Доставка отключена. Удалите канал \(value.fingerprint) в exteraPush."
++                }
++            } catch {
++                self.detail = "Не удалось сохранить ответ ntfy. Повторите операцию."
++            }
++            self.reload()
++        }
 +    }
 +
 +    private func setBusy(_ busy: Bool) {
@@ -9849,9 +9981,15 @@ index 00000000..77645dea
 +
 +    func send(connect: Bool) {
 +        guard !self.busy, var pending = self.record else { return }
++        guard !connect || pending.manual == true || pending.synced != nil else { return }
 +        do {
 +            guard try self.store.read() == pending else { self.reload(); return }
 +            if !connect && !pending.attempted {
++                self.pairing = nil
++                if pending.receiver != nil {
++                    self.syncReceiver(connect: false)
++                    return
++                }
 +                try self.store.remove()
 +                self.detail = "Канал удалён. Если успели подключить приёмник, удалите там подписку."
 +                self.reload()
@@ -9872,6 +10010,16 @@ index 00000000..77645dea
 +                    guard try self.store.read() == pending else { self.reload(); return }
 +                    let name = failure?.split(separator: " ").last.map(String.init)
 +                    if !connect && (failure == nil || name == "TOKEN_WAS_INVALIDATED" || name == "TOKEN_INVALID") {
++                        self.pairing = nil
++                        if pending.receiver != nil {
++                            pending.attempted = false
++                            pending.accepted = nil
++                            pending.failure = nil
++                            try self.store.save(pending)
++                            self.record = pending
++                            self.syncReceiver(connect: false)
++                            return
++                        }
 +                        try self.store.remove()
 +                        self.detail = "Канал отключён. Удалите подписку \(pending.fingerprint) в exteraPush или ntfy."
 +                    } else {
@@ -9908,11 +10056,7 @@ index 00000000..77645dea
 +        request.setValue("text/plain", forHTTPHeaderField: "Content-Type")
 +        request.setValue("exteraGram", forHTTPHeaderField: "Title")
 +        request.setValue("no", forHTTPHeaderField: "X-Cache")
-+        let config = URLSessionConfiguration.ephemeral
-+        config.httpShouldSetCookies = false
-+        config.urlCache = nil
-+        config.timeoutIntervalForResource = 20
-+        let session = URLSession(configuration: config, delegate: ChatModsRelayDelegate(), delegateQueue: nil)
++        let session = ChatModsSimplePushRelay.makeSession()
 +        let task = session.dataTask(with: request) { [self] data, response, _ in
 +            let status = (response as? HTTPURLResponse)?.statusCode
 +            let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
@@ -9940,6 +10084,112 @@ index 00000000..77645dea
 +        case "TOKEN_WAS_INVALIDATED": return "Канал больше не действует. Удалите его и создайте новый."
 +        case "APP_PUSH_APIKEY_MISSING": return "Telegram отклонил и Simple Push (тип 4). Тест ntfy проверяет только приёмник."
 +        default: return "Сохранён ответ на запрос Simple Push (тип 4). Канал остался на устройстве."
++        }
++    }
++}
+diff --git a/submodules/SettingsUI/Sources/ChatModsSimplePushRelay.swift b/submodules/SettingsUI/Sources/ChatModsSimplePushRelay.swift
+new file mode 100644
+index 00000000..ab84c573
+--- /dev/null
++++ b/submodules/SettingsUI/Sources/ChatModsSimplePushRelay.swift
+@@ -0,0 +1,100 @@
++import Foundation
++#if canImport(TelegramCore)
++import TelegramCore
++#endif
++
++// The public ntfy service rejects cross-origin writes from other web sites.
++// Register directly from the native client with explicit approval. Never send
++// Telegram session data, API credentials or message contents to this service.
++enum ChatModsSimplePushRelay {
++    typealias Transfer = (ChatModsSimplePushChannel, ChatModsWebPushToken, Bool, @escaping (String?) -> Void) -> Void
++
++    static func request(channel: ChatModsSimplePushChannel, receiver: ChatModsWebPushToken, connect: Bool) throws -> URLRequest {
++        try receiver.validate()
++        guard URLComponents(string: receiver.endpoint)?.host == "web.push.apple.com",
++              let url = URL(string: "https://ntfy.sh/v1/webpush") else { throw ChatModsWebPushToken.Issue.invalid }
++        var body: [String: Any] = ["endpoint": receiver.endpoint, "auth": receiver.keys.auth]
++        if connect {
++            body["p256dh"] = receiver.keys.p256dh
++            body["topics"] = [channel.topic]
++        }
++        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
++        request.httpMethod = connect ? "POST" : "DELETE"
++        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
++        request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
++        return request
++    }
++
++    static func failure(status: Int?, data: Data?) -> String? {
++        guard let status else { return "NTFY_OFFLINE" }
++        guard status == 200 else { return "NTFY_HTTP_" + String(status) }
++        guard let data, data.count <= 8192, let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
++              result["success"] as? Bool == true else { return "NTFY_RESPONSE" }
++        return nil
++    }
++
++    // Serialize subscription changes to ensure a delayed refresh never overtakes
++    // an explicit disconnect. Only tiny, ephemeral requests enter this queue.
++    private static var pending: [() -> Void] = []
++
++    static func update(_ channel: ChatModsSimplePushChannel, _ receiver: ChatModsWebPushToken, _ connect: Bool, _ completion: @escaping (String?) -> Void) {
++        DispatchQueue.main.async {
++            let item = {
++                let finish: (String?) -> Void = { result in
++                    completion(result)
++                    pending.removeFirst()
++                    pending.first?()
++                }
++                guard let request = try? request(channel: channel, receiver: receiver, connect: connect) else {
++                    finish("NTFY_RECEIVER")
++                    return
++                }
++                let session = makeSession()
++                let task = session.dataTask(with: request) { data, response, _ in
++                    let error = failure(status: (response as? HTTPURLResponse)?.statusCode, data: data)
++                    DispatchQueue.main.async { finish(error) }
++                }
++                task.resume()
++                session.finishTasksAndInvalidate()
++            }
++            pending.append(item)
++            if pending.count == 1 { item() }
++        }
++    }
++
++    static func makeSession() -> URLSession {
++        let config = URLSessionConfiguration.ephemeral
++        config.httpShouldSetCookies = false
++        config.httpCookieStorage = nil
++        config.urlCredentialStorage = nil
++        config.urlCache = nil
++        config.timeoutIntervalForResource = 20
++        return URLSession(configuration: config, delegate: ChatModsRelayDelegate(), delegateQueue: nil)
++    }
++}
++
++private final class ChatModsRelayDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
++    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
++                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
++        completionHandler(nil)
++    }
++}
++
++public enum ChatModsSimplePushMaintenance {
++    // ntfy expires Web Push subscriptions after a period of inactivity. Only
++    // refresh enabled, user-approved receivers. Never register or switch a Telegram token here.
++    public static func refreshIfNeeded(accountPath: String) {
++        DispatchQueue.main.async {
++            let store = ChatModsSimplePushStore(accountPath: accountPath)
++            guard var original = try? store.read(), let receiver = original.receiver, original.needsRefresh(at: Date()) else { return }
++            original.lastRefreshAttempt = Date()
++            guard (try? store.save(original)) != nil else { return }
++            ChatModsSimplePushRelay.update(original.channel, receiver, true) { failure in
++                guard var current = try? store.read(), current == original else { return }
++                if failure == nil { current.synced = Date() }
++                current.relayError = failure
++                try? store.save(current)
++            }
 +        }
 +    }
 +}
@@ -10480,10 +10730,10 @@ index 00000000..6b4f1b69
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsWebPushPairing.swift b/submodules/SettingsUI/Sources/ChatModsWebPushPairing.swift
 new file mode 100644
-index 00000000..b5880fbb
+index 00000000..34c6cc9e
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsWebPushPairing.swift
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,164 @@
 +import Foundation
 +import CryptoKit
 +
@@ -10553,16 +10803,19 @@ index 00000000..b5880fbb
 +final class ChatModsWebPushPairing {
 +    private var key: SymmetricKey?
 +    private let start: TimeInterval
++    private let simpleChannel: String?
 +    let expires: Date
 +
-+    init(key: SymmetricKey = SymmetricKey(size: .bits256), now: Date = Date(), uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
++    init(key: SymmetricKey = SymmetricKey(size: .bits256), now: Date = Date(), uptime: TimeInterval = ProcessInfo.processInfo.systemUptime, simpleChannel: String? = nil) {
 +        self.key = key
++        self.simpleChannel = simpleChannel
 +        self.start = uptime
 +        self.expires = now.addingTimeInterval(600)
 +    }
 +
 +    var code: String? {
-+        return key?.withUnsafeBytes { "EXW1." + ChatModsWebPushToken.encode(Data($0)) }
++        let prefix = self.simpleChannel.map { "EXS2." + $0 + "." } ?? "EXW1."
++        return key?.withUnsafeBytes { prefix + ChatModsWebPushToken.encode(Data($0)) }
 +    }
 +
 +    func open(_ input: String, now: Date = Date(), uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) throws -> ChatModsWebPushToken {
@@ -10571,15 +10824,19 @@ index 00000000..b5880fbb
 +            self.key = nil
 +            throw Token.Issue.expired
 +        }
-+        guard input.utf8.count <= 4101, input.hasPrefix("EXR1.") else { throw Token.Issue.wrongCode }
++        let context = self.simpleChannel.map { "exteraGram Simple Push v2\n" + $0 } ?? "exteraGram Web Push v1"
++        guard input.utf8.count <= 4101, input.hasPrefix(self.simpleChannel == nil ? "EXR1." : "EXN2.") else { throw Token.Issue.wrongCode }
 +        let envelope = try Token.decode(String(input.dropFirst(5)))
 +        guard envelope.count > 28, let box = try? AES.GCM.SealedBox(combined: envelope),
-+              let plain = try? AES.GCM.open(box, using: key, authenticating: Data("exteraGram Web Push v1".utf8)) else {
++              let plain = try? AES.GCM.open(box, using: key, authenticating: Data(context.utf8)) else {
 +            throw Token.Issue.wrongCode
 +        }
 +        self.key = nil
 +        let token = try JSONDecoder().decode(Token.self, from: plain)
 +        try token.validate()
++        if self.simpleChannel != nil && URLComponents(string: token.endpoint)?.host != "web.push.apple.com" {
++            throw Token.Issue.invalid
++        }
 +        return token
 +    }
 +}
@@ -12451,10 +12708,10 @@ index 00000000..035b1e7a
 +}
 diff --git a/submodules/TelegramCore/Sources/SyncCore/ChatModsWebPushRPC.swift b/submodules/TelegramCore/Sources/SyncCore/ChatModsWebPushRPC.swift
 new file mode 100644
-index 00000000..bdeb2c75
+index 00000000..584e2db4
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/SyncCore/ChatModsWebPushRPC.swift
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,80 @@
 +import Foundation
 +
 +// Only locally generated 192-bit topic names can be turned into a URL.
@@ -12483,7 +12740,6 @@ index 00000000..bdeb2c75
 +    }
 +
 +    public var endpoint: String { "https://ntfy.sh/" + self.topic }
-+    public var pairingCode: String { "EXS1." + String(self.topic.dropFirst(2)) }
 +}
 +
 +enum ChatModsPushRoute {
@@ -18426,7 +18682,7 @@ index d4effd3c..9471fed2 100644
              environment: {},
              containerSize: size
 diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
-index 6444271d..9d0d73f2 100644
+index 6444271d..8bc1dcd2 100644
 --- a/submodules/TelegramUI/Sources/AppDelegate.swift
 +++ b/submodules/TelegramUI/Sources/AppDelegate.swift
 @@ -298,6 +298,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
@@ -18573,7 +18829,15 @@ index 6444271d..9d0d73f2 100644
          if #available(iOS 12.0, *) {
              UIApplication.shared.registerForRemoteNotifications()
          }
-@@ -2276,16 +2302,34 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -2236,6 +2262,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+              |> take(1)
+              |> deliverOnMainQueue).start(next: { activeAccounts in
+                 for (_, context, _) in activeAccounts.accounts {
++                    ChatModsSimplePushMaintenance.refreshIfNeeded(accountPath: context.account.basePath)
+                     (context.downloadedMediaStoreManager as? DownloadedMediaStoreManagerImpl)?.runTasks()
+                 }
+             })
+@@ -2276,16 +2303,34 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
          Logger.shared.log("App \(self.episodeId)", "terminating")
      }
      
@@ -18610,7 +18874,7 @@ index 6444271d..9d0d73f2 100644
          let _ = (self.sharedContextPromise.get()
          |> take(1)
          |> deliverOnMainQueue).start(next: { sharedApplicationContext in
-@@ -2825,6 +2869,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -2825,6 +2870,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
      #endif
      
      private func openUrl(url: URL) {
@@ -18619,7 +18883,7 @@ index 6444271d..9d0d73f2 100644
          let _ = (self.sharedContextPromise.get()
          |> take(1)
          |> mapToSignal { sharedApplicationContext -> Signal<(SharedAccountContextImpl, AuthorizedApplicationContext?, UnauthorizedApplicationContext?), NoError> in
-@@ -3261,6 +3307,13 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -3261,6 +3308,13 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
      }
      
      func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
@@ -18633,7 +18897,7 @@ index 6444271d..9d0d73f2 100644
          if response.notification.request.content.userInfo[CallUnlockVideoNotificationState.userInfoKey] != nil {
              if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
                  let _ = (self.sharedContextPromise.get()
-@@ -3469,17 +3522,36 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -3469,17 +3523,36 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
      
      @available(iOS 10.0, *)
      func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {

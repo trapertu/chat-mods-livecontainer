@@ -1214,10 +1214,15 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
             revoke.dismiss(animated: true) { done.resume() }
         }
         var channelCalls: [(ChatModsSimplePushChannel, Bool)] = []
+        var receiverCalls: [Bool] = []
+        var receiverError: String? = "NTFY_HTTP_503"
         var relayResult: String? = "TIMEOUT"
         let relayStore = ChatModsSimplePushStore(accountPath: directory.path)
         func makeRelay() -> ChatModsSimplePushController {
-            return ChatModsSimplePushController(accountPath: directory.path, copyValue: { text, _ in copied = text }, simple: { channel, enabled, done in
+            return ChatModsSimplePushController(accountPath: directory.path, copyValue: { text, _ in copied = text }, readValue: { incoming }, relay: { _, _, connect, done in
+                receiverCalls.append(connect)
+                done(receiverError)
+            }, simple: { channel, enabled, done in
                 channelCalls.append((channel, enabled))
                 done(relayResult)
             }, direct: { _, _, _, done in done("REJECTED") })
@@ -1237,8 +1242,31 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         relay.createChannel()
         try await self.capture("55-channel")
         guard let draft = try relayStore.read() else { throw Failure("No Simple Push draft") }
-        try self.assertUI(copied == draft.channel.pairingCode && copied.hasPrefix("EXS1.") && channelCalls.isEmpty, "Simple Push draft copies only the local pairing code")
-        relay.send(connect: true)
+        try self.assertUI(copied.hasPrefix("EXS2." + draft.fingerprint + ".") && copied.count == 57 && !copied.contains(draft.channel.topic) && channelCalls.isEmpty && receiverCalls.isEmpty, "Simple Push draft copies a one-time pairing code without its topic")
+        let relayKey = SymmetricKey(data: try Token.decode(String(copied.suffix(43)), length: 32))
+        let relayAAD = Data(("exteraGram Simple Push v2\n" + draft.fingerprint).utf8)
+        let relayBox = try AES.GCM.seal(Data(json.utf8), using: relayKey, authenticating: relayAAD)
+        guard let relayEnvelope = relayBox.combined else { throw Failure("No Simple Push envelope") }
+        incoming = "EXN2." + Token.encode(relayEnvelope)
+        relay.tableView(relay.tableView, didSelectRowAt: IndexPath(row: 0, section: 1))
+        try await self.capture("57-confirm")
+        guard let verification = relay.presentedViewController as? UIAlertController else { throw Failure("Receiver confirmation missing") }
+        try self.assertUI(verification.title?.contains(token.fingerprint) == true && receiverCalls.isEmpty && channelCalls.isEmpty, "Encrypted receiver requires local confirmation before either request")
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            verification.dismiss(animated: true) { done.resume() }
+        }
+        let request = try ChatModsSimplePushRelay.request(channel: draft.channel, receiver: token, connect: true)
+        let payload = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
+        try self.assertUI(request.httpMethod == "POST" && request.url?.absoluteString == "https://ntfy.sh/v1/webpush" && payload?["topics"] as? [String] == [draft.channel.topic] && payload?["endpoint"] as? String == token.endpoint && payload?.count == 4, "Relay binds a single topic with the validated Apple subscription")
+        let revokeRequest = try ChatModsSimplePushRelay.request(channel: draft.channel, receiver: token, connect: false)
+        let revokePayload = try JSONSerialization.jsonObject(with: revokeRequest.httpBody ?? Data()) as? [String: Any]
+        try self.assertUI(revokeRequest.httpMethod == "DELETE" && revokePayload?["auth"] as? String == token.keys.auth && revokePayload?.count == 2, "Unsubscribe uses only endpoint and auth")
+        try self.assertUI(ChatModsSimplePushRelay.failure(status: 200, data: Data("{\"success\":true}".utf8)) == nil && ChatModsSimplePushRelay.failure(status: 403, data: nil) == "NTFY_HTTP_403" && ChatModsSimplePushRelay.failure(status: 200, data: Data()) != nil, "Only genuine ntfy success is trusted")
+        relay.attach(token)
+        let noReceiver = try relayStore.read()
+        try self.assertUI(channelCalls.isEmpty && receiverCalls == [true] && noReceiver?.relayError == receiverError && noReceiver?.synced == nil, "No Telegram registration while receiver setup fails")
+        receiverError = nil
+        relay.syncReceiver(connect: true)
         let timedOut = try relayStore.read()
         try self.assertUI(timedOut?.channel == draft.channel && timedOut?.failure == "TIMEOUT" && timedOut?.accepted == nil, "Timeout keeps the original revocation handle")
         let restored = makeRelay()
@@ -1248,7 +1276,7 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         restored.send(connect: true)
         try await self.capture("56-connected")
         let registered = try relayStore.read()
-        try self.assertUI(registered?.accepted != nil && registered?.failure == nil, "Simple Push confirmed on retry")
+        try self.assertUI(registered?.accepted != nil && registered?.failure == nil && registered?.needsRefresh(at: Date()) == false && registered?.needsRefresh(at: Date().addingTimeInterval(15 * 86400)) == true, "Simple Push confirmed on retry and renewal is throttled")
         relayResult = "REJECTED"
         restored.send(connect: false)
         let rejectedRemoval = try relayStore.read()
@@ -1257,7 +1285,7 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         restored.send(connect: false)
         let afterRemoval = try relayStore.read()
         let original = try store.read()
-        try self.assertUI(afterRemoval == nil && original == confirmed && channelCalls.allSatisfy({ $0.0 == draft.channel }) && channelCalls.map({ $0.1 }) == [true, true, false, false], "Simple Push revocation leaves the direct subscription intact")
+        try self.assertUI(afterRemoval == nil && original == confirmed && receiverCalls == [true, true, false] && channelCalls.allSatisfy({ $0.0 == draft.channel }) && channelCalls.map({ $0.1 }) == [true, true, false, false], "Simple Push revocation removes the receiver and leaves the direct subscription intact")
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             nav.dismiss(animated: true) { done.resume() }
         }
