@@ -1213,6 +1213,51 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             revoke.dismiss(animated: true) { done.resume() }
         }
+        var channelCalls: [(ChatModsSimplePushChannel, Bool)] = []
+        var relayResult: String? = "TIMEOUT"
+        let relayStore = ChatModsSimplePushStore(accountPath: directory.path)
+        func makeRelay() -> ChatModsSimplePushController {
+            return ChatModsSimplePushController(accountPath: directory.path, copyValue: { text, _ in copied = text }, simple: { channel, enabled, done in
+                channelCalls.append((channel, enabled))
+                done(relayResult)
+            }, direct: { _, _, _, done in done("REJECTED") })
+        }
+        let relay = makeRelay()
+        nav.setViewControllers([relay], animated: false)
+        relay.loadViewIfNeeded()
+        try await self.capture("53-simple")
+        relay.tableView(relay.tableView, didSelectRowAt: IndexPath(row: 0, section: 0))
+        try await self.capture("54-consent")
+        guard let dialog = relay.presentedViewController as? UIAlertController else { throw Failure("Simple Push consent not presented") }
+        let beforeConsent = try relayStore.read()
+        try self.assertUI(dialog.message?.contains("ntfy.sh") == true && beforeConsent == nil && channelCalls.isEmpty, "No relay activation before consent")
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            dialog.dismiss(animated: true) { done.resume() }
+        }
+        relay.createChannel()
+        try await self.capture("55-channel")
+        guard let draft = try relayStore.read() else { throw Failure("No Simple Push draft") }
+        try self.assertUI(copied == draft.channel.pairingCode && copied.hasPrefix("EXS1.") && channelCalls.isEmpty, "Simple Push draft copies only the local pairing code")
+        relay.send(connect: true)
+        let timedOut = try relayStore.read()
+        try self.assertUI(timedOut?.channel == draft.channel && timedOut?.failure == "TIMEOUT" && timedOut?.accepted == nil, "Timeout keeps the original revocation handle")
+        let restored = makeRelay()
+        nav.setViewControllers([restored], animated: false)
+        restored.loadViewIfNeeded()
+        relayResult = nil
+        restored.send(connect: true)
+        try await self.capture("56-connected")
+        let registered = try relayStore.read()
+        try self.assertUI(registered?.accepted != nil && registered?.failure == nil, "Simple Push confirmed on retry")
+        relayResult = "REJECTED"
+        restored.send(connect: false)
+        let rejectedRemoval = try relayStore.read()
+        try self.assertUI(rejectedRemoval?.disconnecting == true && rejectedRemoval?.accepted != nil, "Rejected removal can be retried")
+        relayResult = nil
+        restored.send(connect: false)
+        let afterRemoval = try relayStore.read()
+        let original = try store.read()
+        try self.assertUI(afterRemoval == nil && original == confirmed && channelCalls.allSatisfy({ $0.0 == draft.channel }) && channelCalls.map({ $0.1 }) == [true, true, false, false], "Simple Push revocation leaves the direct subscription intact")
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             nav.dismiss(animated: true) { done.resume() }
         }

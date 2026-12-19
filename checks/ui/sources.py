@@ -7,6 +7,7 @@ FILES = (
     "TelegramCore/Sources/SyncCore/ChatModsWebPushRPC.swift",
     "SettingsUI/Sources/ChatModsWebPushPairing.swift",
     "SettingsUI/Sources/ChatModsWebPushController.swift",
+    "SettingsUI/Sources/ChatModsSimplePushController.swift",
     "SettingsUI/Sources/ChatModsSettingRows.swift",
     "SettingsUI/Sources/ChatModsSettingsLinkUI.swift",
     "TelegramUIPreferences/Sources/ChatModsSettingsLinks.swift",

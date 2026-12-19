@@ -14,6 +14,10 @@ on:
         description: Run ID of an existing IPA to compress without rebuilding
         type: string
         required: false
+      ipa_recipient:
+        description: Optional public X.509 certificate (base64 DER) for an encrypted IPA artifact
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -74,6 +78,8 @@ jobs:
           swiftc -warnings-as-errors "$preferences/ChatModsRegistrationDate.swift" checks/registration/main.swift -o "$RUNNER_TEMP/chat-mods-registration"
           "$RUNNER_TEMP/chat-mods-registration" "$GITHUB_WORKSPACE/branding/ExteraRegistrationDates.bin"
           core=Telegram-iOS/submodules/TelegramCore/Sources
+          swiftc -warnings-as-errors "$core/SyncCore/ChatModsWebPushRPC.swift" checks/simple-push/main.swift -o "$RUNNER_TEMP/chat-mods-simple-push"
+          "$RUNNER_TEMP/chat-mods-simple-push"
           sed '/^import Postbox$/d' "$core/SyncCore/SyncCore_ProxySettings.swift" > "$RUNNER_TEMP/ProxyFixture.swift"
           swiftc "$core/SyncCore/ChatModsProxyRules.swift" "$core/SyncCore/ChatModsProxyBookmarks.swift" "$core/TelegramEngine/Utils/StringCodingKey.swift" "$RUNNER_TEMP/ProxyFixture.swift" checks/proxy/main.swift -o "$RUNNER_TEMP/chat-mods-proxy"
           "$RUNNER_TEMP/chat-mods-proxy"
@@ -112,9 +118,32 @@ jobs:
             checks/motion/main.swift -o "$RUNNER_TEMP/chat-mods-motion"
           "$RUNNER_TEMP/chat-mods-motion"
 
+      - name: Restore encrypted registered-app cache
+        id: registered_cache
+        if: inputs.login_mode == 'registered-app'
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/chat-mods-registered.gpg
+          key: chat-mods-registered-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('upstream-revision.txt') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            chat-mods-registered-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('upstream-revision.txt') }}-
+
+      - name: Verify and unpack registered-app cache
+        id: unpack_registered
+        if: inputs.login_mode == 'registered-app' && steps.registered_cache.outputs.cache-matched-key != ''
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          CHAT_MODS_REGISTERED_CACHE_KEY: ${{ secrets.CHAT_MODS_REGISTERED_CACHE_KEY }}
+        run: bash scripts/registered-cache.sh restore
+
+      # On a cold registered build, reuse credential-free actions from test-login.
+      # Bazel rechecks action/input hashes, including the BuildConfig compiler flags.
       - name: Restore Bazel build cache
         id: bazel_cache
-        if: inputs.login_mode == 'test-login'
+        if: inputs.login_mode == 'test-login' || steps.unpack_registered.outcome != 'success'
         continue-on-error: true
         timeout-minutes: 10
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -129,18 +158,15 @@ jobs:
         shell: bash
         env:
           CHAT_MODS_LOGIN_MODE: ${{ inputs.login_mode }}
-          CHAT_MODS_BAZEL_CACHE_DIR: ${{ inputs.login_mode == 'test-login' && format('{0}/chat-mods-bazel', runner.temp) || '' }}
+          CHAT_MODS_BAZEL_CACHE_DIR: ${{ runner.temp }}/chat-mods-bazel
           TELEGRAM_API_ID: ${{ inputs.login_mode == 'registered-app' && secrets.TELEGRAM_API_ID || '' }}
           TELEGRAM_API_HASH: ${{ inputs.login_mode == 'registered-app' && secrets.TELEGRAM_API_HASH || '' }}
         run: |
-          if [[ -z "$CHAT_MODS_BAZEL_CACHE_DIR" ]]; then
-            exec bash scripts/build-ipa.sh Telegram-iOS "exteraGram-LiveContainer.ipa"
-          fi
           # Keep the existing restore prefix. Bazel limits uncompressed data,
           # while GitHub stores a compressed archive.
           printf '\n%s\n' 'build --experimental_disk_cache_gc_max_size=14G --experimental_disk_cache_gc_idle_delay=0s' >> Telegram-iOS/.bazelrc
           {
-            echo '### Bazel disk cache'
+            echo "### Bazel disk cache ($CHAT_MODS_LOGIN_MODE)"
             if [[ -d "$CHAT_MODS_BAZEL_CACHE_DIR/ac" ]]; then
               echo "Restored $(du -sh "$CHAT_MODS_BAZEL_CACHE_DIR" | cut -f1) with $(find "$CHAT_MODS_BAZEL_CACHE_DIR/ac" -type f | wc -l) action records."
             else
@@ -150,17 +176,23 @@ jobs:
           set -o pipefail
           bash scripts/build-ipa.sh Telegram-iOS "exteraGram-LiveContainer.ipa" 2>&1 | tee "$RUNNER_TEMP/ipa-build.log"
 
+      - name: Encrypt IPA when requested
+        if: inputs.ipa_recipient != ''
+        env:
+          IPA_RECIPIENT: ${{ inputs.ipa_recipient }}
+        run: bash scripts/protect-ipa.sh exteraGram-LiveContainer.ipa
+
       - name: Upload the iPhone IPA
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: exteraGram-LiveContainer
-          path: exteraGram-LiveContainer.ipa
+          path: ${{ inputs.ipa_recipient != '' && 'exteraGram-LiveContainer.ipa.cms' || 'exteraGram-LiveContainer.ipa' }}
           if-no-files-found: error
           compression-level: 0
 
       - name: Check Bazel cache size before upload
         id: bazel_cache_size
-        if: ${{ !cancelled() && inputs.login_mode == 'test-login' && (steps.build_ipa.outcome == 'success' || steps.build_ipa.outcome == 'failure') }}
+        if: ${{ !cancelled() && (steps.build_ipa.outcome == 'success' || steps.build_ipa.outcome == 'failure') }}
         continue-on-error: true
         run: |
           cache_dir="$RUNNER_TEMP/chat-mods-bazel"
@@ -181,8 +213,26 @@ jobs:
           done
           echo "Skipping Bazel cache upload, $size_kib KiB exceeds the 15 GiB budget." | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Encrypt registered-app cache
+        id: seal_registered
+        if: ${{ !cancelled() && inputs.login_mode == 'registered-app' && steps.bazel_cache_size.outputs.upload == 'true' }}
+        timeout-minutes: 10
+        continue-on-error: true
+        env:
+          CHAT_MODS_REGISTERED_CACHE_KEY: ${{ secrets.CHAT_MODS_REGISTERED_CACHE_KEY }}
+        run: bash scripts/registered-cache.sh save
+
+      - name: Save encrypted registered-app cache
+        if: ${{ !cancelled() && inputs.login_mode == 'registered-app' && steps.seal_registered.outcome == 'success' && steps.registered_cache.outputs.cache-primary-key != '' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/chat-mods-registered.gpg
+          key: ${{ steps.registered_cache.outputs.cache-primary-key }}
+
       - name: Save Bazel build cache
-        if: ${{ !cancelled() && steps.bazel_cache_size.outputs.upload == 'true' && steps.bazel_cache.outputs.cache-primary-key != '' }}
+        if: ${{ !cancelled() && inputs.login_mode == 'test-login' && steps.bazel_cache_size.outputs.upload == 'true' && steps.bazel_cache.outputs.cache-primary-key != '' }}
         continue-on-error: true
         timeout-minutes: 10
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
