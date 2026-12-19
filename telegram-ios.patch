@@ -6734,10 +6734,10 @@ index 00000000..562de444
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..fa00f7cc
+index 00000000..dcbf7495
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2802 @@
+@@ -0,0 +1,2841 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import AVFoundation
@@ -7129,7 +7129,7 @@ index 00000000..fa00f7cc
 +            }))
 +        }
 +        if page == .push {
-+            for event in [ChatModsPushProfile.changed, ChatModsPushRegistration.changed, UIApplication.didBecomeActiveNotification] {
++            for event in [ChatModsPushProfile.changed, ChatModsPushRegistration.changed, ChatModsBackgroundRefresh.changed, UIApplication.didBecomeActiveNotification, UIApplication.backgroundRefreshStatusDidChangeNotification] {
 +                NotificationCenter.default.addObserver(self, selector: #selector(self.reloadPushStatus), name: event, object: nil)
 +            }
 +            reloadPushStatus()
@@ -7690,7 +7690,45 @@ index 00000000..fa00f7cc
 +        }
 +    }
 +
++    private func chatRefreshDiagnostics() -> [String] {
++        let system: String
++        switch UIApplication.shared.backgroundRefreshStatus {
++        case .available: system = "Разрешено"
++        case .denied: system = ProcessInfo.processInfo.isLowPowerModeEnabled ? "Энергосбережение" : "Выключено в iOS"
++        case .restricted: system = "Ограничено в iOS"
++        @unknown default: system = "Нет данных"
++        }
++        let status: String
++        switch ChatModsBackgroundRefresh.result {
++        case .none: status = "Запусков пока нет"
++        case .running: status = "Обновление…"
++        case .completed: status = "Завершено"
++        case .timedOut: status = "Не хватило времени"
++        case .interrupted: status = "Прервано"
++        case .failed: status = "Нет подтверждения"
++        case .unavailable: status = "Задача недоступна"
++        }
++        func dateText(_ date: Date?) -> String {
++            return date.map { DateFormatter.localizedString(from: $0, dateStyle: .short, timeStyle: .medium) } ?? "Нет данных"
++        }
++        let queued = !ChatModsBackgroundRefresh.enabled ? "Выключено" : (ChatModsBackgroundRefresh.scheduled ? "Запланировано" : "Нет запроса")
++        let start = dateText(ChatModsBackgroundRefresh.lastStarted)
++        let success = dateText(ChatModsBackgroundRefresh.lastCompleted)
++        section("Фоновое обновление чатов", [
++            toggle("Обновлять в фоне", ChatModsBackgroundRefresh.enabled, note: "Для всех активных аккаунтов") { screen, value in
++                ChatModsBackgroundRefresh.enabled = value
++                screen.rebuild()
++            },
++            row("Доступ iOS", system),
++            row("Следующий запуск", queued),
++            row("Последняя попытка", status, note: start),
++            row("Последнее обновление", note: success)
++        ], "iOS выбирает время запуска. Сверните приложение и оставьте его в переключателе приложений. Уведомления exteraPush и ntfy приходят отдельно.")
++        return ["Фоновое обновление — \(system)", "Запрос — \(queued)", "Попытка — \(start) · \(status)", "Завершено в фоне — \(success)"]
++    }
++
 +    private func pushDiagnostics() {
++        let refreshDiagnostics = self.chatRefreshDiagnostics()
 +        section("Альтернативная доставка", [self.webPushRow()], "Последний Web Push отображается отдельно в exteraPush.")
 +        guard let settings = self.pushSettings else {
 +            section("", [row("Проверка разрешений…")])
@@ -7818,7 +7856,8 @@ index 00000000..fa00f7cc
 +            "Среда регистрации — \(route)",
 +            "Apple APNs — \(apple)",
 +            "Telegram — \(ChatModsPushProfile.registered ? telegram : "—")",
-+            "Последний push — \(observed)"
++            "Последний push — \(observed)",
++            refreshDiagnostics.joined(separator: "\n")
 +        ].joined(separator: "\n")
 +        section("Доставка", [
 +            row("Последний push", observed),
@@ -8101,7 +8140,7 @@ index 00000000..fa00f7cc
 +        (.swipe, []),
 +        (.folderRoles, ["Я владелец", "Я администратор", "Группы и каналы"]),
 +        (.notificationAccounts, ["Показывать уведомления", "Другие аккаунты", "Текущий аккаунт"]),
-+        (.push, [])
++        (.push, ["Фоновое обновление чатов", "Обновлять в фоне", "Последнее обновление"])
 +    ]
 +
 +    private var usesModernRoundCamera: Bool {
@@ -8321,7 +8360,7 @@ index 00000000..fa00f7cc
 +                screen.show(notificationsAndSoundsController(context: screen.context, exceptionsList: nil))
 +            },
 +            link(.notificationAccounts, "person.2", "Выберите, от каких аккаунтов получать сообщения"),
-+            link(.push, "bell.badge", "Разрешения iOS, APNs и регистрация в Telegram"),
++            link(.push, "bell.badge", "Фоновое обновление чатов, APNs и регистрация в Telegram"),
 +            self.webPushRow()
 +        ], "Для отдельной установки проверьте профиль подписи и регистрацию. LiveContainer не поддерживает удалённые push-уведомления гостевых приложений.")
 +        section("Прокси", [
@@ -12780,7 +12819,7 @@ index 1245976b..d3b9f258 100644
      var isWebProxy: Bool {
          if case .web = self.connection {
 diff --git a/submodules/TelegramCore/Sources/State/AccountStateManager.swift b/submodules/TelegramCore/Sources/State/AccountStateManager.swift
-index c4567281..dd64e5f9 100644
+index c4567281..1bc9ec10 100644
 --- a/submodules/TelegramCore/Sources/State/AccountStateManager.swift
 +++ b/submodules/TelegramCore/Sources/State/AccountStateManager.swift
 @@ -1192,6 +1192,7 @@ public final class AccountStateManager {
@@ -12791,7 +12830,7 @@ index c4567281..dd64e5f9 100644
      let auxiliaryMethods: AccountAuxiliaryMethods
      
      public var isUpdating: Signal<Bool, NoError> {
-@@ -1556,10 +1557,32 @@ public final class AccountStateManager {
+@@ -1556,10 +1557,78 @@ public final class AccountStateManager {
      }
  
      deinit {
@@ -12800,6 +12839,52 @@ index c4567281..dd64e5f9 100644
          self.launchTimelineDisposables.dispose()
      }
      
++    /// A scheduled wake has no encrypted Telegram push to identify a missing
++    /// update. Compare the server checkpoint with committed Postbox state.
++    /// Always let the existing account state machine apply the difference.
++    /// An extension-only second sync core would race the main app on resume.
++    public func chatModsRefreshFromServer() -> Signal<Bool, NoError> {
++        let postbox = self.postbox
++        let network = self.network
++        return self.hasLaunched
++        |> filter { $0 }
++        |> take(1)
++        |> mapToSignal { _ -> Signal<Api.updates.State?, NoError> in
++            return network.request(Api.functions.updates.getState())
++            |> map { Optional($0) }
++            |> `catch` { _ -> Signal<Api.updates.State?, NoError> in .single(nil) }
++        }
++        |> mapToSignal { [weak self] result -> Signal<Bool, NoError> in
++            guard let self, let result else { return .single(false) }
++            switch result {
++            case let .state(remote):
++                // Wait for pending live updates before requesting a missed
++                // difference. Do not copy the remote pts directly into storage.
++                let current = postbox.stateView()
++                |> map { view -> Bool in
++                    guard let local = (view.state as? AuthorizedAccountState)?.state else { return false }
++                    return local.pts >= remote.pts && local.qts >= remote.qts && local.seq >= remote.seq
++                }
++                return self.pollStateUpdateCompletion()
++                |> take(1)
++                |> mapToSignal { _ in current |> take(1) }
++                |> mapToSignal { [weak self] caughtUp -> Signal<Bool, NoError> in
++                    guard let self else { return .single(false) }
++                    if caughtUp { return .single(true) }
++                    // Same recovery event as Telegram's updatesTooLong.
++                    self.addUpdateGroups([.reset(.none)])
++                    return current
++                    |> filter { $0 }
++                    |> take(1)
++                    |> mapToSignal { [weak self] _ -> Signal<Bool, NoError> in
++                        guard let self else { return .single(false) }
++                        return self.pollStateUpdateCompletion() |> take(1) |> map { _ in true }
++                    }
++                }
++            }
++        }
++    }
++
 +    // Ayu uses a three-second interval. Coalesce bursts and re-check the
 +    // account's current preset so turning it off cancels an outstanding request.
 +    func chatModsDidInteract(transaction: Transaction) {
@@ -14221,7 +14306,7 @@ index 44fa8160..5a3f73d5 100644
                          case let .botCallbackAnswer(botCallbackAnswerData):
                              let (flags, message, url) = (botCallbackAnswerData.flags, botCallbackAnswerData.message, botCallbackAnswerData.url)
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/RequestStartBot.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/RequestStartBot.swift
-index 999c8b06..799ad600 100644
+index 999c8b06..e77a9b4e 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/RequestStartBot.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/RequestStartBot.swift
 @@ -7,11 +7,12 @@ import MtProtoKit
@@ -14235,7 +14320,7 @@ index 999c8b06..799ad600 100644
              if let inputUser = apiInputUser(botPeer) {
                  return account.network.request(Api.functions.messages.startBot(bot: inputUser, peer: .inputPeerEmpty, randomId: Int64.random(in: Int64.min ... Int64.max), startParam: payload))
                  |> mapToSignal { result -> Signal<Void, MTRpcError> in
-+                    actionRead?.commit(postbox: account.postbox, stateManager: account.stateManager).startStandalone()
++                    let _ = actionRead?.commit(postbox: account.postbox, stateManager: account.stateManager).startStandalone()
                      account.stateManager.addUpdates(result)
                      return .complete()
                  }
@@ -19930,10 +20015,22 @@ index d4effd3c..9471fed2 100644
              environment: {},
              containerSize: size
 diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
-index 6444271d..f4634423 100644
+index 6444271d..ecd93cf4 100644
 --- a/submodules/TelegramUI/Sources/AppDelegate.swift
 +++ b/submodules/TelegramUI/Sources/AppDelegate.swift
-@@ -298,6 +298,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -248,6 +248,11 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+     let hasActiveAudioSession = Promise<Bool>(false)
+     
+     private let sharedContextPromise = Promise<SharedApplicationContext>()
++    private var chatModsRefreshId: String?
++    private var chatModsRefreshToken: UUID?
++    private var chatModsRefreshWork: MetaDisposable?
++    private weak var chatModsRefreshWakeup: SharedWakeupManager?
++    private var chatModsRefreshFinish: ((ChatModsBackgroundRefresh.Result) -> Void)?
+ 
+     private var accountManager: AccountManager<TelegramAccountManagerTypes>?
+     private var accountManagerState: AccountManagerState?
+@@ -298,6 +303,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
      }
      private let firebaseRequestVerificationSecretStream = Promise<[String: String]>([:])
      
@@ -19941,7 +20038,7 @@ index 6444271d..f4634423 100644
      private var urlSessions: [URLSession] = []
      private func urlSession(identifier: String) -> URLSession {
          if let existingSession = self.urlSessions.first(where: { $0.configuration.identifier == identifier }) {
-@@ -308,7 +309,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -308,7 +314,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
          let appGroupName = "group.\(baseAppBundleId)"
  
          let configuration = URLSessionConfiguration.background(withIdentifier: identifier)
@@ -19952,7 +20049,17 @@ index 6444271d..f4634423 100644
          configuration.isDiscretionary = false
          let session = URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
          self.urlSessions.append(session)
-@@ -564,7 +567,17 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -342,6 +350,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+         precondition(!testIsLaunched)
+         testIsLaunched = true
++        if #available(iOS 13.0, *) {
++            self.chatModsRegisterRefresh()
++        }
+         CrashReportCollector.shared.start()
+         // Before any account asks for the speech model list: the library's version and this build.
+         ChatInputDictationModels.registerClient()
+@@ -564,7 +575,17 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
          try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .mainApp, biometricKeychainService: walletBiometricKeychainService), privateAccessGroup: {
              BuildConfig.keychainAccessGroup(baseAppBundleId: baseAppBundleId)
          })
@@ -19971,7 +20078,7 @@ index 6444271d..f4634423 100644
          
          let buildConfig = BuildConfig(baseAppBundleId: baseAppBundleId)
          self.buildConfig = buildConfig
-@@ -597,12 +610,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -597,12 +618,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                  CallSessionManagerImplementationVersion(version: version, supportsVideo: supportsVideo)
              },
              appData: self.regularDeviceToken.get() |> map { token in
@@ -19985,7 +20092,7 @@ index 6444271d..f4634423 100644
                  
                  let data = buildConfig.bundleData(withAppToken: token, tokenType: "apns", tokenEnvironment: tokenEnvironment, signatureDict: signatureDict)
                  if let data = data, let _ = String(data: data, encoding: .utf8) {
-@@ -687,8 +695,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -687,8 +703,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
              networkEngineFactory: RustNetworkEngineFactory()
          )
          
@@ -19996,7 +20103,7 @@ index 6444271d..f4634423 100644
              return true
          }
          
-@@ -711,14 +719,25 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -711,14 +727,25 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
  
          let rootPath: String
          if isUITest {
@@ -20027,7 +20134,7 @@ index 6444271d..f4634423 100644
          }
          
          let deviceSpecificEncryptionParameters = BuildConfig.deviceSpecificEncryptionParameters(rootPath, baseAppBundleId: baseAppBundleId)
-@@ -841,7 +860,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -841,7 +868,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
              |> distinctUntilChanged
          )
          
@@ -20036,7 +20143,7 @@ index 6444271d..f4634423 100644
              var parsedUrl = URL(string: url)
              if let parsed = parsedUrl {
                  if parsed.scheme == nil || parsed.scheme!.isEmpty {
-@@ -995,8 +1014,11 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -995,8 +1022,11 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
              self.window?.rootViewController?.dismiss(animated: true, completion: nil)
          }, getAvailableAlternateIcons: {
              if #available(iOS 10.3, *) {
@@ -20050,7 +20157,7 @@ index 6444271d..f4634423 100644
                      PresentationAppIcon(name: "New2", imageName: "New2"),
                      PresentationAppIcon(name: "New1", imageName: "New1"),
                      PresentationAppIcon(name: "BlackIcon", imageName: "BlackIcon"),
-@@ -1028,6 +1050,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -1028,6 +1058,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                  if let error = error {
                     Logger.shared.log("App \(self.episodeId)", "failed to set alternate icon with error \(error.localizedDescription)")
                  }
@@ -20060,7 +20167,7 @@ index 6444271d..f4634423 100644
                  completion(error == nil)
              })
          }, forceOrientation: { orientation in
-@@ -1127,7 +1152,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -1127,7 +1160,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
          |> mapToSignal { [self] accountManager, initialPresentationDataAndSettings -> Signal<(SharedApplicationContext, LoggingSettings), NoError> in
              self.mainWindow?.hostView.containerView.backgroundColor =  initialPresentationDataAndSettings.presentationData.theme.chatList.backgroundColor
              
@@ -20069,7 +20176,7 @@ index 6444271d..f4634423 100644
              
              let presentationDataPromise = Promise<PresentationData>()
              let appLockContext = AppLockContextImpl(rootPath: rootPath, window: self.mainWindow!, rootController: self.window?.rootViewController, applicationBindings: applicationBindings, accountManager: accountManager, presentationDataSignal: presentationDataPromise.get(), lockIconInitialFrame: {
-@@ -1776,6 +1801,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -1776,6 +1809,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
              })
          }
          
@@ -20077,7 +20184,148 @@ index 6444271d..f4634423 100644
          if #available(iOS 12.0, *) {
              UIApplication.shared.registerForRemoteNotifications()
          }
-@@ -2236,6 +2262,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -2160,7 +2194,132 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+         })
+     }
+ 
++    @available(iOS 13.0, *)
++    private func chatModsRegisterRefresh() {
++        let bundle = Bundle.main
++        guard let id = ChatModsBackgroundRefresh.identifier(bundle: bundle.bundleIdentifier ?? "",
++            allowed: bundle.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] ?? [],
++            modes: bundle.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String] ?? []) else {
++            ChatModsBackgroundRefresh.markScheduled(false)
++            ChatModsBackgroundRefresh.record(.unavailable)
++            return
++        }
++        let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: DispatchQueue.main) { [weak self] task in
++            guard let self, let refresh = task as? BGAppRefreshTask else {
++                task.setTaskCompleted(success: false)
++                return
++            }
++            self.chatModsRunRefresh(refresh)
++        }
++        guard registered else {
++            ChatModsBackgroundRefresh.markScheduled(false)
++            ChatModsBackgroundRefresh.record(.unavailable)
++            return
++        }
++        self.chatModsRefreshId = id
++        if ChatModsBackgroundRefresh.result == .running {
++            ChatModsBackgroundRefresh.record(.interrupted)
++        }
++        for event in [ChatModsBackgroundRefresh.preferenceChanged, UIApplication.backgroundRefreshStatusDidChangeNotification] {
++            NotificationCenter.default.addObserver(self, selector: #selector(self.chatModsScheduleRefresh), name: event, object: nil)
++        }
++        self.chatModsScheduleRefresh()
++    }
++
++    @available(iOS 13.0, *)
++    @objc private func chatModsScheduleRefresh() {
++        guard Thread.isMainThread else {
++            DispatchQueue.main.async { [weak self] in self?.chatModsScheduleRefresh() }
++            return
++        }
++        guard let id = self.chatModsRefreshId else { return }
++        guard ChatModsBackgroundRefresh.enabled else {
++            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id)
++            ChatModsBackgroundRefresh.markScheduled(false)
++            self.chatModsRefreshFinish?(.interrupted)
++            return
++        }
++        // Keep the original earliest date across repeated short app visits.
++        BGTaskScheduler.shared.getPendingTaskRequests { [weak self] requests in
++            let pending = requests.contains(where: { $0.identifier == id })
++            DispatchQueue.main.async {
++                guard let self, self.chatModsRefreshId == id, ChatModsBackgroundRefresh.enabled else { return }
++                if pending {
++                    ChatModsBackgroundRefresh.markScheduled(true)
++                    return
++                }
++                let request = BGAppRefreshTaskRequest(identifier: id)
++                request.earliestBeginDate = Date(timeIntervalSinceNow: ChatModsBackgroundRefresh.interval)
++                do {
++                    try BGTaskScheduler.shared.submit(request)
++                    ChatModsBackgroundRefresh.markScheduled(true)
++                } catch {
++                    ChatModsBackgroundRefresh.markScheduled(false)
++                }
++            }
++        }
++    }
++
++    @available(iOS 13.0, *)
++    private func chatModsRunRefresh(_ task: BGAppRefreshTask) {
++        ChatModsBackgroundRefresh.markScheduled(false)
++        self.chatModsScheduleRefresh()
++        guard self.chatModsRefreshToken == nil, ChatModsBackgroundRefresh.enabled,
++              UIApplication.shared.backgroundRefreshStatus == .available,
++              UIApplication.shared.applicationState == .background else {
++            task.setTaskCompleted(success: true)
++            return
++        }
++        let token = UUID()
++        let work = MetaDisposable()
++        self.chatModsRefreshToken = token
++        self.chatModsRefreshWork = work
++        ChatModsBackgroundRefresh.record(.running)
++        // Every completion path is serialized on the main queue. A late
++        // expiration or network callback cannot end a subsequent refresh.
++        let finish: (ChatModsBackgroundRefresh.Result) -> Void = { [weak self] result in
++            guard let self, self.chatModsRefreshToken == token else { return }
++            self.chatModsRefreshToken = nil
++            self.chatModsRefreshFinish = nil
++            self.chatModsRefreshWork?.dispose()
++            self.chatModsRefreshWork = nil
++            self.chatModsRefreshWakeup?.chatModsSetRefreshAccounts([])
++            self.chatModsRefreshWakeup = nil
++            task.expirationHandler = nil
++            ChatModsBackgroundRefresh.record(result)
++            task.setTaskCompleted(success: result == .completed || result == .interrupted)
++        }
++        self.chatModsRefreshFinish = finish
++        task.expirationHandler = {
++            DispatchQueue.main.async { finish(.timedOut) }
++        }
++        DispatchQueue.main.asyncAfter(deadline: .now() + ChatModsBackgroundRefresh.budget) { [weak self] in
++            if self?.chatModsRefreshToken == token { self?.chatModsRefreshFinish?(.timedOut) }
++        }
++        let accounts = self.sharedContextPromise.get()
++        |> take(1)
++        |> mapToSignal { shared -> Signal<(SharedWakeupManager, [Account]), NoError> in
++            return shared.sharedContext.activeAccountContexts
++            |> take(1)
++            |> map { active in (shared.wakeupManager, active.accounts.map { $0.1.account }) }
++        }
++        |> deliverOnMainQueue
++        work.set((accounts
++        |> mapToSignal { [weak self] wakeup, active -> Signal<Bool, NoError> in
++            guard let self, self.chatModsRefreshToken == token, !active.isEmpty else { return .single(false) }
++            self.chatModsRefreshWakeup = wakeup
++            wakeup.chatModsSetRefreshAccounts(Set(active.map { $0.id }))
++            let polls = active.map { $0.stateManager.chatModsRefreshFromServer() }
++            return combineLatest(polls) |> map { results in results.allSatisfy { $0 } }
++        }
++        |> take(1)
++        |> deliverOnMainQueue).start(next: { ok in
++            finish(ok ? .completed : .failed)
++        }))
++    }
++
+     func handleDidEnterBackground() {
++        if #available(iOS 13.0, *) { self.chatModsScheduleRefresh() }
+         let _ = (self.sharedContextPromise.get()
+         |> take(1)
+         |> deliverOnMainQueue).start(next: { sharedApplicationContext in
+@@ -2209,6 +2368,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+     }
+ 
+     func handleWillEnterForeground() {
++        self.chatModsRefreshFinish?(.interrupted)
+         self.chatReadHold.willEnterForeground()
+         
+         if self.isActiveValue {
+@@ -2236,6 +2396,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
               |> take(1)
               |> deliverOnMainQueue).start(next: { activeAccounts in
                  for (_, context, _) in activeAccounts.accounts {
@@ -20085,7 +20333,7 @@ index 6444271d..f4634423 100644
                      (context.downloadedMediaStoreManager as? DownloadedMediaStoreManagerImpl)?.runTasks()
                  }
              })
-@@ -2276,16 +2303,34 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -2276,16 +2437,34 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
          Logger.shared.log("App \(self.episodeId)", "terminating")
      }
      
@@ -20122,7 +20370,7 @@ index 6444271d..f4634423 100644
          let _ = (self.sharedContextPromise.get()
          |> take(1)
          |> deliverOnMainQueue).start(next: { sharedApplicationContext in
-@@ -2825,6 +2870,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -2825,6 +3004,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
      #endif
      
      private func openUrl(url: URL) {
@@ -20131,7 +20379,7 @@ index 6444271d..f4634423 100644
          let _ = (self.sharedContextPromise.get()
          |> take(1)
          |> mapToSignal { sharedApplicationContext -> Signal<(SharedAccountContextImpl, AuthorizedApplicationContext?, UnauthorizedApplicationContext?), NoError> in
-@@ -3261,6 +3308,13 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -3261,6 +3442,13 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
      }
      
      func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
@@ -20145,7 +20393,7 @@ index 6444271d..f4634423 100644
          if response.notification.request.content.userInfo[CallUnlockVideoNotificationState.userInfoKey] != nil {
              if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
                  let _ = (self.sharedContextPromise.get()
-@@ -3325,13 +3379,20 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -3325,13 +3513,20 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                      |> deliverOnMainQueue
                      |> mapToSignal { account -> Signal<Void, NoError> in
                          if let messageId = messageIdFromNotification(peerId: peerId, notification: response.notification) {
@@ -20168,7 +20416,7 @@ index 6444271d..f4634423 100644
                          |> map { messageIds -> MessageId? in
                              if messageIds.isEmpty {
                                  return nil
-@@ -3469,17 +3530,36 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -3469,17 +3664,36 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
      
      @available(iOS 10.0, *)
      func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
@@ -24910,6 +25158,45 @@ index fcfa7ce1..5e6179ef 100644
      }
      
      deinit {
+diff --git a/submodules/TelegramUI/Sources/SharedWakeupManager.swift b/submodules/TelegramUI/Sources/SharedWakeupManager.swift
+index 0e41f694..462b29fd 100644
+--- a/submodules/TelegramUI/Sources/SharedWakeupManager.swift
++++ b/submodules/TelegramUI/Sources/SharedWakeupManager.swift
+@@ -72,6 +72,18 @@ public final class SharedWakeupManager {
+     
+     private var inForeground: Bool = false
+     private var hasActiveAudioSession: Bool = false
++    // A scheduled refresh already owns its iOS time. It must not replace the
++    // completion handler of an overlapping remote notification or start a
++    // second UIApplication background extension. Only active accounts connect.
++    private var chatModsRefreshAccounts = Set<AccountRecordId>()
++
++    func chatModsSetRefreshAccounts(_ ids: Set<AccountRecordId>) {
++        assert(Queue.mainQueue().isCurrent())
++        if self.chatModsRefreshAccounts == ids { return }
++        self.chatModsRefreshAccounts = ids
++        self.checkTasks()
++    }
++
+     private var activeExplicitExtensionTimer: SwiftSignalKit.Timer?
+     private var activeExplicitExtensionTask: UIBackgroundTaskIdentifier?
+     private var allowBackgroundTimeExtensionDeadline: Double?
+@@ -1152,13 +1164,13 @@ public final class SharedWakeupManager {
+     private func updateAccounts(hasTasks: Bool, endTaskAfterTransactionsComplete: UIBackgroundTaskIdentifier?) {
+         let hasBackgroundLocationTask = self.accountsAndTasks.contains(where: { $0.2.backgroundLocation })
+         
+-        if self.inForeground || self.hasActiveAudioSession || self.isInBackgroundExtension || self.backgroundProcessingTaskId != nil || self.backgroundStoryProcessingTaskId != nil || hasBackgroundLocationTask || (hasTasks && self.currentExternalCompletion != nil) || self.activeExplicitExtensionTimer != nil || self.silenceAudioRenderer != nil {
++        if !self.chatModsRefreshAccounts.isEmpty || self.inForeground || self.hasActiveAudioSession || self.isInBackgroundExtension || self.backgroundProcessingTaskId != nil || self.backgroundStoryProcessingTaskId != nil || hasBackgroundLocationTask || (hasTasks && self.currentExternalCompletion != nil) || self.activeExplicitExtensionTimer != nil || self.silenceAudioRenderer != nil {
+             Logger.shared.log("Wakeup", "enableBeginTransactions: true (active)")
+             
+             for (account, primary, tasks) in self.accountsAndTasks {
+                 account.postbox.setCanBeginTransactions(true)
+                 
+-                if (self.inForeground && primary) || !tasks.isEmpty || (self.activeExplicitExtensionTimer != nil && primary) {
++                if self.chatModsRefreshAccounts.contains(account.id) || (self.inForeground && primary) || !tasks.isEmpty || (self.activeExplicitExtensionTimer != nil && primary) {
+                     account.shouldBeServiceTaskMaster.set(.single(.always))
+                 } else {
+                     account.shouldBeServiceTaskMaster.set(.single(.never))
 diff --git a/submodules/TelegramUI/Sources/StoreDownloadedMedia.swift b/submodules/TelegramUI/Sources/StoreDownloadedMedia.swift
 index 4c17d35e..ee8349c5 100644
 --- a/submodules/TelegramUI/Sources/StoreDownloadedMedia.swift
@@ -29394,10 +29681,10 @@ index 00000000..b2db05e1
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsPushProfile.swift b/submodules/TelegramUIPreferences/Sources/ChatModsPushProfile.swift
 new file mode 100644
-index 00000000..c892b8e4
+index 00000000..adcbdc3d
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsPushProfile.swift
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,221 @@
 +import Foundation
 +
 +// A provisioning profile describes capabilities allowed by the signer. Only
@@ -29566,6 +29853,56 @@ index 00000000..c892b8e4
 +    public static func update(registered: Bool, error: Int? = nil) {
 +        self.registered = registered
 +        self.errorCode = error
++        NotificationCenter.default.post(name: changed, object: nil)
++    }
++}
++
++// APNs, Simple Push and iOS app refresh have separate lifecycles. Keep only
++// scheduling diagnostics here, with no account, message or server identifiers.
++public enum ChatModsBackgroundRefresh {
++    public static let preferenceChanged = Notification.Name("ChatMods.chatRefresh.preference")
++    public static let changed = Notification.Name("ChatMods.chatRefresh.updated")
++    public static let interval: TimeInterval = 15 * 60
++    public static let budget: TimeInterval = 24
++    private static let key = "ChatMods.chatRefresh.v1."
++    public enum Result: String {
++        case none, running, completed, timedOut, interrupted, failed, unavailable
++    }
++
++    public static var enabled: Bool {
++        get { (UserDefaults.standard.object(forKey: key + "enabled") as? Bool) ?? true }
++        set {
++            UserDefaults.standard.set(newValue, forKey: key + "enabled")
++            NotificationCenter.default.post(name: preferenceChanged, object: nil)
++        }
++    }
++
++    // Some signing tools change CFBundleIdentifier but keep the list of
++    // permitted task identifiers. Always register the exact declared string.
++    public static func identifier(bundle: String, allowed: [String], modes: [String]) -> String? {
++        guard modes.contains("fetch") else { return nil }
++        let expected = bundle + ".refresh"
++        if allowed.contains(expected) { return expected }
++        let candidates = allowed.filter { $0.hasSuffix(".refresh") && !$0.contains("*") }
++        return candidates.count == 1 ? candidates.first : nil
++    }
++
++    public static var result: Result {
++        return UserDefaults.standard.string(forKey: key + "result").flatMap(Result.init(rawValue:)) ?? .none
++    }
++    public static var lastStarted: Date? { UserDefaults.standard.object(forKey: key + "started") as? Date }
++    public static var lastCompleted: Date? { UserDefaults.standard.object(forKey: key + "completed") as? Date }
++    public static var scheduled: Bool { UserDefaults.standard.bool(forKey: key + "pending") }
++
++    public static func markScheduled(_ value: Bool) {
++        UserDefaults.standard.set(value, forKey: key + "pending")
++        NotificationCenter.default.post(name: changed, object: nil)
++    }
++
++    public static func record(_ result: Result, now: Date = Date()) {
++        if result == .running { UserDefaults.standard.set(now, forKey: key + "started") }
++        if result == .completed { UserDefaults.standard.set(now, forKey: key + "completed") }
++        UserDefaults.standard.set(result.rawValue, forKey: key + "result")
 +        NotificationCenter.default.post(name: changed, object: nil)
 +    }
 +}
