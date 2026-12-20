@@ -5068,10 +5068,10 @@ index 026ef03b..9b410a9e 100644
          "//submodules/TelegramPresentationData:TelegramPresentationData",
 diff --git a/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift
 new file mode 100644
-index 00000000..242f33bc
+index 00000000..8b4d5c4c
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift
-@@ -0,0 +1,304 @@
+@@ -0,0 +1,331 @@
 +import Foundation
 +import AccountContext
 +import Display
@@ -5229,6 +5229,32 @@ index 00000000..242f33bc
 +    return "Отметка о прочтении · \(source) · \(clock.string(from: report.date))\n\(status)"
 +}
 +
++private func chatModsOfflineReportText(_ report: ChatModsOfflineReport) -> String {
++    let source: String
++    switch report.source {
++    case .session: source = "включение"
++    case .action: source = "действие"
++    case .read: source = "прочтение"
++    case .online: source = "снова в сети"
++    }
++    let status: String
++    switch report.phase {
++    case .idle: return "Офлайн после действий · Ожидаю действие."
++    case .waiting: status = report.retried ? "Готовлю повторный запрос…" : "Жду отправки…"
++    case .sending: status = "Запрашиваю офлайн и проверяю статус…"
++    case .accepted: status = "Запрос принят. Статус проверить не удалось."
++    case .offline: status = "Telegram вернул статус «не в сети»."
++    case .online: status = "Telegram по-прежнему показывает «в сети». Проверь другие активные сеансы."
++    case .unconfirmed: status = "Telegram не подтвердил переход в офлайн."
++    case .limited: status = "Telegram ограничил частоту запросов. Следующая попытка возможна после паузы."
++    }
++    let clock = DateFormatter()
++    clock.locale = Locale(identifier: "ru_RU")
++    clock.dateFormat = "HH:mm:ss"
++    let retry = report.retried ? " · повтор" : ""
++    return "Офлайн после действий · \(source)\(retry) · \(clock.string(from: report.date))\n\(status)"
++}
++
 +public func chatModsAyuSettingsController(context: AccountContext) -> ViewController {
 +    var editPins: (() -> Void)?
 +    var openArchive: ((Bool) -> Void)?
@@ -5253,8 +5279,8 @@ index 00000000..242f33bc
 +        clearArchive?()
 +    })
 +
-+    let signal = combineLatest(context.sharedContext.presentationData, context.engine.messages.chatModsHistorySettings(), context.engine.messages.chatModsGhostSettings(), context.engine.messages.chatModsReadReport())
-+    |> map { presentationData, settings, ghost, report -> (ItemListControllerState, (ItemListNodeState, Any)) in
++    let signal = combineLatest(context.sharedContext.presentationData, context.engine.messages.chatModsHistorySettings(), context.engine.messages.chatModsGhostSettings(), context.engine.messages.chatModsReadReport(), context.engine.messages.chatModsOfflineReport())
++    |> map { presentationData, settings, ghost, report, offline -> (ItemListControllerState, (ItemListNodeState, Any)) in
 +        var entries: [ChatModsAyuEntry] = [
 +            .ghostTitle("Приватность этого аккаунта"),
 +            .ghost(.enabled, "Режим призрака", ghost.enabled)
@@ -5299,8 +5325,9 @@ index 00000000..242f33bc
 +        if ghost.enabled && (ghost.schedule || ghost.reads) {
 +            help += "\n\nПланировщик откладывает обычные сообщения примерно на 12 секунд. Включение планировщика отключает «Читать при действиях» и наоборот."
 +        }
-+        if ghost.hidesOnline && ghost.offlineAfterAction {
-+            help += "\n\nЧерез 3 секунды после отправки, реакции или голосования клиент запрашивает статус «не в сети»."
++        if ghost.restoresOffline {
++            help = chatModsOfflineReportText(offline) + "\n\n" + help
++            help += "\n\nПосле действия и подтверждения прочтения клиент запрашивает офлайн. Собеседник может видеть активность ещё около 30 секунд."
 +        }
 +        entries.append(.ghostHelp(help))
 +        entries += [
@@ -12713,7 +12740,7 @@ index 78871f5e..9ea07774 100644
          
          self.callSettingsDisposable = (accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.voiceCallSettings])
 diff --git a/submodules/TelegramCore/Sources/Account/Account.swift b/submodules/TelegramCore/Sources/Account/Account.swift
-index c3f81b5f..5c5f6c8e 100644
+index c3f81b5f..68b150bd 100644
 --- a/submodules/TelegramCore/Sources/Account/Account.swift
 +++ b/submodules/TelegramCore/Sources/Account/Account.swift
 @@ -240,10 +240,8 @@ public class UnauthorizedAccount {
@@ -12729,7 +12756,7 @@ index c3f81b5f..5c5f6c8e 100644
          |> distinctUntilChanged).start(next: { [weak network] activeServer in
              network?.updateProxySettings(activeServer)
          }))
-@@ -1409,7 +1407,11 @@ public class Account {
+@@ -1409,7 +1407,14 @@ public class Account {
          
          self.contactSyncManager = ContactSyncManager(postbox: postbox, network: network, accountPeerId: peerId, stateManager: self.stateManager)
          self.localInputActivityManager = PeerInputActivityManager()
@@ -12739,10 +12766,26 @@ index c3f81b5f..5c5f6c8e 100644
 +        let visiblePresence = combineLatest(self.shouldKeepOnlinePresence.get(), ChatModsGhostSettings.observe(postbox))
 +        |> map { active, ghost in active && !ghost.hidesOnline }
 +        self.accountPresenceManager = AccountPresenceManager(shouldKeepOnlinePresence: visiblePresence, network: network)
++        if !supplementary {
++            self.stateManager.chatModsOffline.observe(active: self.shouldKeepOnlinePresence.get())
++        }
          #if os(iOS)
          // iOS only for now: the Rust engine is the macOS default, and its online keepalive cadence
          // (pings every 1-2 s while the account is in front) has not been measured there.
-@@ -1640,14 +1642,8 @@ public class Account {
+@@ -1616,9 +1621,10 @@ public class Account {
+                     pendingStoryCount: 0
+                 )
+             },
+-            self.accountPresenceManager.isPerformingUpdate() |> map { presenceUpdate in
++            combineLatest(self.accountPresenceManager.isPerformingUpdate(), self.stateManager.chatModsOffline.performing.get())
++            |> map { presenceUpdate, offlineUpdate in
+                 return AccountRunningImportantTasks(
+-                    taskTypes: presenceUpdate ? .other : [],
++                    taskTypes: (presenceUpdate || offlineUpdate) ? .other : [],
+                     pendingMessageCount: 0,
+                     pendingStoryCount: 0
+                 )
+@@ -1640,14 +1646,8 @@ public class Account {
                  strongSelf._importantTasksRunning.set(value)
              }
          }))
@@ -12975,24 +13018,68 @@ index 1245976b..d3b9f258 100644
      var isWebProxy: Bool {
          if case .web = self.connection {
 diff --git a/submodules/TelegramCore/Sources/State/AccountStateManager.swift b/submodules/TelegramCore/Sources/State/AccountStateManager.swift
-index c4567281..ebd8df99 100644
+index c4567281..f07a2e3c 100644
 --- a/submodules/TelegramCore/Sources/State/AccountStateManager.swift
 +++ b/submodules/TelegramCore/Sources/State/AccountStateManager.swift
-@@ -1192,6 +1192,8 @@ public final class AccountStateManager {
+@@ -136,6 +136,7 @@ public final class AccountStateManager {
+         public let network: Network
+         private let callSessionManager: CallSessionManager?
+         let shouldKeepOnlinePresence: Signal<Bool, NoError>
++        private let chatModsOffline: ChatModsOfflineController
+         /// The app in the foreground, for every account it runs (`shouldKeepOnlinePresence` is the primary account's
+         /// only).
+         let applicationInForeground: Signal<Bool, NoError>
+@@ -431,6 +432,7 @@ public final class AccountStateManager {
+             network: Network,
+             callSessionManager: CallSessionManager?,
+             shouldKeepOnlinePresence: Signal<Bool, NoError>,
++            chatModsOffline: ChatModsOfflineController,
+             applicationInForeground: Signal<Bool, NoError>,
+             peerInputActivityManager: PeerInputActivityManager?,
+             auxiliaryMethods: AccountAuxiliaryMethods,
+@@ -453,6 +455,7 @@ public final class AccountStateManager {
+             self.network = network
+             self.callSessionManager = callSessionManager
+             self.shouldKeepOnlinePresence = shouldKeepOnlinePresence
++            self.chatModsOffline = chatModsOffline
+             self.applicationInForeground = applicationInForeground
+             self.auxiliaryMethods = auxiliaryMethods
+             self.ignoresShortSentMessages = ignoresShortSentMessages
+@@ -573,6 +576,7 @@ public final class AccountStateManager {
+         
+         func addUpdateGroups(_ groups: [UpdateGroup]) {
+             self.queue.async {
++                self.chatModsOffline.observeUpdates(groups)
+                 #if os(macOS)
+                 for result in audioFileTranscriptionsFromUpdates(groups.flatMap { $0.updates }) {
+                     self.audioFileTranscriptionUpdatesPipe.putNext(result)
+@@ -1192,6 +1196,8 @@ public final class AccountStateManager {
      public let usesLeanSyncCore: Bool
      public let postbox: Postbox
      public let network: Network
-+    private let chatModsOfflineRequest = MetaDisposable()
++    let chatModsOffline: ChatModsOfflineController
 +    let chatModsReadReceipts = ChatModsReadReceipts()
      let auxiliaryMethods: AccountAuxiliaryMethods
      
      public var isUpdating: Signal<Bool, NoError> {
-@@ -1556,10 +1558,78 @@ public final class AccountStateManager {
-     }
- 
-     deinit {
-+        self.chatModsOfflineRequest.dispose()
-         self.storedMessageConfirmationDeletionsRegistration?.dispose()
+@@ -1491,6 +1497,8 @@ public final class AccountStateManager {
+         self.network = network
+         self.auxiliaryMethods = auxiliaryMethods
+         
++        let chatModsOffline = ChatModsOfflineController(postbox: postbox, network: network, userId: accountPeerId.id._internalGetInt64Value())
++        self.chatModsOffline = chatModsOffline
+         let messagesRemovedContext = self.messagesRemovedContext
+         let refsSkeletons = self.refsSkeletons
+         let storyReactionContext = self.storyReactionContext
+@@ -1510,6 +1518,7 @@ public final class AccountStateManager {
+                 network: network,
+                 callSessionManager: callSessionManager,
+                 shouldKeepOnlinePresence: shouldKeepOnlinePresence,
++                chatModsOffline: chatModsOffline,
+                 applicationInForeground: applicationInForeground ?? shouldKeepOnlinePresence,
+                 peerInputActivityManager: peerInputActivityManager,
+                 auxiliaryMethods: auxiliaryMethods,
+@@ -1560,6 +1569,60 @@ public final class AccountStateManager {
          self.launchTimelineDisposables.dispose()
      }
      
@@ -13042,25 +13129,12 @@ index c4567281..ebd8df99 100644
 +        }
 +    }
 +
-+    // Ayu uses a three-second interval. Coalesce bursts and re-check the
-+    // account's current preset so turning it off cancels an outstanding request.
 +    func chatModsDidInteract(transaction: Transaction) {
-+        guard ChatModsGhostSettings.read(transaction: transaction).restoresOffline else { return }
-+        let network = self.network
-+        let postbox = self.postbox
-+        let signal = (Signal<Void, NoError>.single(()) |> delay(3.0, queue: Queue.concurrentDefaultQueue()))
-+        |> mapToSignal { _ -> Signal<Bool, NoError> in
-+            return postbox.transaction { transaction in
-+                ChatModsGhostSettings.read(transaction: transaction).restoresOffline
-+            }
-+        }
-+        |> mapToSignal { enabled -> Signal<Never, NoError> in
-+            guard enabled else { return .complete() }
-+            return network.request(Api.functions.account.updateStatus(offline: .boolTrue))
-+            |> `catch` { _ -> Signal<Api.Bool, NoError> in .complete() }
-+            |> ignoreValues
-+        }
-+        self.chatModsOfflineRequest.set(signal.start())
++        self.chatModsOffline.didInteract(transaction: transaction)
++    }
++
++    func chatModsDidConfirmRead(transaction: Transaction) {
++        self.chatModsOffline.didInteract(transaction: transaction, confirmedRead: true)
 +    }
 +
      func reset() {
@@ -13848,7 +13922,7 @@ index 968c665a..787f3e5e 100644
          }
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsGhostSettings.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsGhostSettings.swift
 new file mode 100644
-index 00000000..cbd064cf
+index 00000000..c0e1e29b
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsGhostSettings.swift
 @@ -0,0 +1,155 @@
@@ -13950,7 +14024,7 @@ index 00000000..cbd064cf
 +    public var hidesStoryViews: Bool { self.applies(.stories) && self.stories }
 +
 +    public var promptsForStories: Bool { self.askBeforeStories && !self.enabled && !self.hidesStoryViews }
-+    var restoresOffline: Bool { self.hidesOnline && self.applies(.offlineAfterAction) && self.offlineAfterAction }
++    public var restoresOffline: Bool { self.hidesOnline && self.applies(.offlineAfterAction) && self.offlineAfterAction }
 +    var sendsSilently: Bool { self.silence == .always || (self.silence == .whileHidden && self.enabled) }
 +
 +    func schedulingDelay(isSecretChat: Bool, alreadyScheduled: Bool, isTemplate: Bool) -> Int32? {
@@ -14009,10 +14083,10 @@ index 00000000..cbd064cf
 +}
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsHistory.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsHistory.swift
 new file mode 100644
-index 00000000..32103c0a
+index 00000000..e64c05f9
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsHistory.swift
-@@ -0,0 +1,347 @@
+@@ -0,0 +1,351 @@
 +import Foundation
 +import Postbox
 +import SwiftSignalKit
@@ -14255,6 +14329,10 @@ index 00000000..32103c0a
 +}
 +
 +public extension TelegramEngine.Messages {
++    func chatModsOfflineReport() -> Signal<ChatModsOfflineReport, NoError> {
++        return self.account.stateManager.chatModsOffline.report.get()
++    }
++
 +    func chatModsReadReport() -> Signal<ChatModsReadReport, NoError> {
 +        return self.account.stateManager.chatModsReadReceipts.report.get()
 +    }
@@ -14360,12 +14438,287 @@ index 00000000..32103c0a
 +        }
 +    }
 +}
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsOfflineController.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsOfflineController.swift
+new file mode 100644
+index 00000000..89494377
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsOfflineController.swift
+@@ -0,0 +1,269 @@
++import Foundation
++import Postbox
++import MtProtoKit
++import SwiftSignalKit
++internal import TelegramApi
++
++/// Last attempt in this account's live session. No user identifiers, chat
++/// names, message contents or raw server errors are exposed to Settings.
++public struct ChatModsOfflineReport: Equatable {
++    public enum Source: Equatable { case session, action, read, online }
++    public enum Phase: Equatable {
++        case idle, waiting, sending, accepted, offline, online, unconfirmed, limited
++    }
++    public let source: Source
++    public let phase: Phase
++    public let retried: Bool
++    public let date: Date
++
++    init(_ source: Source, _ phase: Phase, retried: Bool = false) {
++        self.source = source
++        self.phase = phase
++        self.retried = retried
++        self.date = Date()
++    }
++}
++
++/// One controller per main-app account. All mutable state belongs to the main
++/// queue. Like AyuGram's worker, react both to local completions and to a live
++/// updateUserStatus for ourselves. Never trust Postbox's synthetic self status
++/// (the iOS client initializes it to "present until Int32.max - 1").
++final class ChatModsOfflineController {
++    private typealias Source = ChatModsOfflineReport.Source
++    private typealias Phase = ChatModsOfflineReport.Phase
++    private struct Work {
++        let source: Source
++        let retried: Bool
++    }
++    private enum Result {
++        case disabled, accepted, offline, online, transient, refused, limited(Double), verificationLimited(Double)
++    }
++
++    let report = ValuePromise(ChatModsOfflineReport(.session, .idle), ignoreRepeated: true)
++    let performing = ValuePromise(false, ignoreRepeated: true)
++    private let postbox: Postbox
++    private let network: Network
++    private let userId: Int64
++    private let now: () -> Double
++    private let observation = MetaDisposable()
++    private let operation = MetaDisposable()
++    private var enabled = false
++    private var active = false
++    private var pending: Work?
++    private var running = false
++    private var generation: UInt64 = 0
++    private var nextSend: Double = 0
++    private var limitedUntil: Double = 0
++    private var lastOnlineExpiry: Int32?
++    private var lastAttempt: Double?
++    private var nextVerification: Double = 0
++
++    init(postbox: Postbox, network: Network, userId: Int64, now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) {
++        self.postbox = postbox
++        self.network = network
++        self.userId = userId
++        self.now = now
++    }
++
++    deinit {
++        self.observation.dispose()
++        self.operation.dispose()
++    }
++
++    func observe(active: Signal<Bool, NoError>) {
++        self.observation.set((combineLatest(active, ChatModsGhostSettings.observe(self.postbox))
++        |> deliverOnMainQueue).start(next: { [weak self] active, settings in
++            self?.configure(active: active, enabled: settings.restoresOffline)
++        }))
++    }
++
++    private func configure(active: Bool, enabled: Bool) {
++        let entered = active && (!self.active || !self.enabled)
++        self.active = active
++        self.enabled = enabled
++        if !enabled {
++            self.generation &+= 1
++            self.pending = nil
++            self.running = false
++            self.lastOnlineExpiry = nil
++            self.lastAttempt = nil
++            self.operation.set(nil)
++            self.performing.set(false)
++            self.report.set(ChatModsOfflineReport(.session, .idle))
++        } else if entered && !self.running && (self.lastAttempt.map { self.now() - $0 >= 30.0 } ?? true) {
++            // Covers a cold launch with a saved preset. A quick switch back
++            // from another account must retain the last action's diagnostic.
++            self.enqueue(.session)
++        }
++    }
++
++    func didInteract(transaction: Transaction, confirmedRead: Bool = false) {
++        guard ChatModsGhostSettings.read(transaction: transaction).restoresOffline else { return }
++        transaction.afterCommit { [weak self] in
++            Queue.mainQueue().async {
++                self?.enqueue(confirmedRead ? .read : .action)
++            }
++        }
++    }
++
++    /// Called on the account state queue before either sync implementation
++    /// consumes the groups. Only the last explicit status for this account wins.
++    func observeUpdates(_ groups: [UpdateGroup]) {
++        var expiry: Int32?
++        for group in groups {
++            for update in group.updates {
++                guard case let .updateUserStatus(change) = update, change.userId == self.userId else { continue }
++                switch change.status {
++                case let .userStatusOnline(value): expiry = value.expires
++                case .userStatusOffline(_), .userStatusEmpty: expiry = 0
++                default: break
++                }
++            }
++        }
++        guard let expiry else { return }
++        Queue.mainQueue().async { [weak self] in
++            guard let self, self.enabled, self.active else { return }
++            if expiry == 0 {
++                self.lastOnlineExpiry = nil
++            } else if expiry > self.network.getApproximateRemoteTimestamp(), expiry != self.lastOnlineExpiry {
++                self.lastOnlineExpiry = expiry
++                self.enqueue(.online)
++            }
++        }
++    }
++
++    private func enqueue(_ source: Source, retried: Bool = false) {
++        guard self.enabled else { return }
++        if self.now() < self.limitedUntil {
++            self.report.set(ChatModsOfflineReport(source, .limited))
++            return
++        }
++        // Coalesce bursts without resetting a timer on every message. A read
++        // acknowledged during an earlier send needs a fresh trailing request.
++        if self.pending == nil || (!retried && (source == .action || source == .read)) {
++            self.pending = Work(source: source, retried: retried)
++        }
++        self.schedule()
++    }
++
++    private func schedule() {
++        guard !self.running, let pending = self.pending else { return }
++        self.running = true
++        self.generation &+= 1
++        let ticket = self.generation
++        self.report.set(ChatModsOfflineReport(pending.source, .waiting, retried: pending.retried))
++        // Let very fast action + receipt pairs share one request. A continuous
++        // burst can neither postpone it indefinitely nor send more than one
++        // update every three seconds. No periodic task runs while idle.
++        let delay = max(0.25, self.nextSend - self.now())
++        self.performing.set(true)
++        Queue.mainQueue().after(delay) { [weak self] in
++            guard let self, self.generation == ticket, self.enabled, let work = self.pending else { return }
++            self.pending = nil
++            self.send(work, ticket: ticket)
++        }
++    }
++
++    private static func waitSeconds(code: Int32, description: String) -> Double? {
++        guard code == 420 || description.hasPrefix("FLOOD_WAIT_") || description.hasPrefix("FLOOD_PREMIUM_WAIT_") else { return nil }
++        let seconds = description.split(separator: "_").last.flatMap { Double($0) } ?? 60
++        return max(1, seconds)
++    }
++
++    private func send(_ work: Work, ticket: UInt64) {
++        let network = self.network
++        let userId = self.userId
++        let verify = self.active && self.now() >= self.nextVerification
++        self.lastAttempt = self.now()
++        self.nextSend = self.now() + 3.0
++        self.report.set(ChatModsOfflineReport(work.source, .sending, retried: work.retried))
++        let allowed = self.postbox.transaction { transaction -> Bool in
++            ChatModsGhostSettings.read(transaction: transaction).restoresOffline
++        }
++        let result = allowed
++        |> mapToSignal { allowed -> Signal<Result, NoError> in
++            guard allowed else { return .single(.disabled) }
++            return network.request(Api.functions.account.updateStatus(offline: .boolTrue), automaticFloodWait: false)
++            |> map { response -> Result in
++                if case .boolTrue = response { return .accepted }
++                return .transient
++            }
++            |> `catch` { error -> Signal<Result, NoError> in
++                if let seconds = ChatModsOfflineController.waitSeconds(code: error.errorCode, description: error.errorDescription ?? "") {
++                    return .single(.limited(seconds))
++                }
++                return .single((400 ..< 500).contains(error.errorCode) ? .refused : .transient)
++            }
++            |> timeout(8.0, queue: Queue.concurrentDefaultQueue(), alternate: .single(.transient))
++        }
++        |> mapToSignal { result -> Signal<Result, NoError> in
++            guard case .accepted = result, verify else { return .single(result) }
++            // An RPC acknowledgement is not proof of the visible status. Read
++            // back only this account, without updating peers or local presence.
++            return (Signal<Void, NoError>.single(()) |> delay(0.75, queue: Queue.concurrentDefaultQueue()))
++            |> mapToSignal { _ -> Signal<Result, NoError> in
++                return network.request(Api.functions.users.getUsers(id: [.inputUserSelf]), automaticFloodWait: false)
++                |> map { users -> Result in
++                    guard let user = users.first, case let .user(data) = user, data.id == userId, let status = data.status else { return .accepted }
++                    switch status {
++                    case .userStatusOffline(_): return .offline
++                    case let .userStatusOnline(value):
++                        return value.expires > network.getApproximateRemoteTimestamp() ? .online : .accepted
++                    default: return .accepted
++                    }
++                }
++                |> `catch` { error -> Signal<Result, NoError> in
++                    if let seconds = ChatModsOfflineController.waitSeconds(code: error.errorCode, description: error.errorDescription ?? "") {
++                        return .single(.verificationLimited(seconds))
++                    }
++                    return .single(.accepted)
++                }
++                |> timeout(4.0, queue: Queue.concurrentDefaultQueue(), alternate: .single(.accepted))
++            }
++        }
++        self.operation.set((result |> deliverOnMainQueue).start(next: { [weak self] result in
++            guard let self, self.generation == ticket, self.running else { return }
++            self.finished(work, result: result)
++        }, completed: { [weak self] in
++            // A transport that completes without a value must not leave the
++            // background task pinned. A normal next has already closed it.
++            guard let self, self.generation == ticket, self.running else { return }
++            self.finished(work, result: .transient)
++        }))
++    }
++
++    private func finished(_ work: Work, result: Result) {
++        self.running = false
++        let phase: Phase
++        var retry = false
++        switch result {
++        case .disabled:
++            self.configure(active: self.active, enabled: false)
++            return
++        case .accepted: phase = .accepted
++        case .offline: phase = .offline
++        case .online:
++            phase = .online
++            retry = true
++        case .transient:
++            phase = .unconfirmed
++            retry = true
++        case .refused: phase = .unconfirmed
++        case let .verificationLimited(seconds):
++            // A limit on users.getUsers must not suppress account.updateStatus.
++            self.nextVerification = self.now() + seconds
++            phase = .accepted
++        case let .limited(seconds):
++            self.limitedUntil = self.now() + seconds
++            self.pending = nil
++            phase = .limited
++        }
++        self.report.set(ChatModsOfflineReport(work.source, phase, retried: work.retried))
++        if retry && !work.retried && self.pending == nil {
++            self.enqueue(work.source, retried: true)
++        } else {
++            self.schedule()
++        }
++        if !self.running { self.performing.set(false) }
++    }
++}
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsReadReceipts.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsReadReceipts.swift
 new file mode 100644
-index 00000000..9e7e7e5e
+index 00000000..499e4c0b
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsReadReceipts.swift
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,121 @@
 +import Foundation
 +import Postbox
 +import SwiftSignalKit
@@ -14471,6 +14824,9 @@ index 00000000..9e7e7e5e
 +                    // This is a server-confirmed incoming mark. Do not enqueue
 +                    // another push or clear an unrelated pending operation.
 +                    transaction.applyIncomingReadMaxId(id)
++                    // Sending the receipt can itself make this account visible,
++                    // even if the earlier reaction or message already went offline.
++                    stateManager.chatModsDidConfirmRead(transaction: transaction)
 +                } else {
 +                    // Let Telegram's persistent synchronizer retry a failed
 +                    // request only if the protection still allows this action.

@@ -119,6 +119,10 @@ final class AccountStateManager {
     var updates = 0
     init(_ transaction: Transaction) { self.postbox = Postbox(store: transaction) }
     func chatModsDidInteract(transaction: Transaction) {}
+    var confirmedReads = 0
+    func chatModsDidConfirmRead(transaction: Transaction) {
+        transaction.afterCommit { self.confirmedReads += 1 }
+    }
     func addUpdateGroups(_ groups: [UpdateGroup]) {
         for case let .updatePts(pts, count) in groups {
             precondition(pts == 123 && count == 1)
