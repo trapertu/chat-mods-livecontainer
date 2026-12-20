@@ -5068,10 +5068,10 @@ index 026ef03b..9b410a9e 100644
          "//submodules/TelegramPresentationData:TelegramPresentationData",
 diff --git a/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift
 new file mode 100644
-index 00000000..ce70698b
+index 00000000..242f33bc
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,304 @@
 +import Foundation
 +import AccountContext
 +import Display
@@ -5206,6 +5206,29 @@ index 00000000..ce70698b
 +    return ItemListController(context: context, state: signal)
 +}
 +
++private func chatModsReadReportText(_ report: ChatModsReadReport) -> String {
++    let source: String
++    switch report.source {
++    case .message: source = "сообщение"
++    case .reaction: source = "реакция"
++    case .manual: source = "вручную"
++    case .interaction: source = "действие"
++    }
++    let status: String
++    switch report.phase {
++    case .idle: return "Отметка о прочтении · В этом сеансе действий ещё не было."
++    case .sending: status = "Отправляю отметку…"
++    case .confirmed: status = "Telegram подтвердил запрос."
++    case .unconfirmed: status = "Нет подтверждения Telegram."
++    case .topicQueued: status = "Отметка передана в очередь темы."
++    case .noTarget: status = "Нет сообщения для отметки."
++    }
++    let clock = DateFormatter()
++    clock.locale = Locale(identifier: "ru_RU")
++    clock.dateFormat = "HH:mm:ss"
++    return "Отметка о прочтении · \(source) · \(clock.string(from: report.date))\n\(status)"
++}
++
 +public func chatModsAyuSettingsController(context: AccountContext) -> ViewController {
 +    var editPins: (() -> Void)?
 +    var openArchive: ((Bool) -> Void)?
@@ -5230,8 +5253,8 @@ index 00000000..ce70698b
 +        clearArchive?()
 +    })
 +
-+    let signal = combineLatest(context.sharedContext.presentationData, context.engine.messages.chatModsHistorySettings(), context.engine.messages.chatModsGhostSettings())
-+    |> map { presentationData, settings, ghost -> (ItemListControllerState, (ItemListNodeState, Any)) in
++    let signal = combineLatest(context.sharedContext.presentationData, context.engine.messages.chatModsHistorySettings(), context.engine.messages.chatModsGhostSettings(), context.engine.messages.chatModsReadReport())
++    |> map { presentationData, settings, ghost, report -> (ItemListControllerState, (ItemListNodeState, Any)) in
 +        var entries: [ChatModsAyuEntry] = [
 +            .ghostTitle("Приватность этого аккаунта"),
 +            .ghost(.enabled, "Режим призрака", ghost.enabled)
@@ -5261,7 +5284,14 @@ index 00000000..ce70698b
 +            help += "\n\nЗакреплённые настройки действуют и при выключенном режиме."
 +        }
 +        if ghost.hidesReads(isSecretChat: false) {
-+            help += "\n\n«Читать при действиях» отправляет отметку после успешной отправки сообщения. Реакция, голосование и кнопка бота отмечают чат до сообщения, с которым вы взаимодействовали. Обычный просмотр не отправляет отметку."
++            if ghost.readOnAction || report.source == .manual {
++                help = chatModsReadReportText(report) + "\n\n" + help
++            }
++            if ghost.readOnAction {
++                help += "\n\nПосле успешной отправки сообщения прочитанными отмечаются сообщения, которые уже были в чате к моменту отправки. Реакция, голосование и кнопка бота отмечают чат до выбранного сообщения включительно. Обычный просмотр не отправляет отметку."
++            } else {
++                help += "\n\n«Читать при действиях» выключено. Ответы и реакции не отправляют отметку о прочтении."
++            }
 +        }
 +        if ghost.enabled {
 +            help += "\n\nСкрытие набора включает запись и загрузку файлов. Прослушивание относится к голосовым и кружкам. Секретные чаты и медиа с таймером сохраняют обычные отметки воспроизведения."
@@ -12945,18 +12975,19 @@ index 1245976b..d3b9f258 100644
      var isWebProxy: Bool {
          if case .web = self.connection {
 diff --git a/submodules/TelegramCore/Sources/State/AccountStateManager.swift b/submodules/TelegramCore/Sources/State/AccountStateManager.swift
-index c4567281..1bc9ec10 100644
+index c4567281..ebd8df99 100644
 --- a/submodules/TelegramCore/Sources/State/AccountStateManager.swift
 +++ b/submodules/TelegramCore/Sources/State/AccountStateManager.swift
-@@ -1192,6 +1192,7 @@ public final class AccountStateManager {
+@@ -1192,6 +1192,8 @@ public final class AccountStateManager {
      public let usesLeanSyncCore: Bool
      public let postbox: Postbox
      public let network: Network
 +    private let chatModsOfflineRequest = MetaDisposable()
++    let chatModsReadReceipts = ChatModsReadReceipts()
      let auxiliaryMethods: AccountAuxiliaryMethods
      
      public var isUpdating: Signal<Bool, NoError> {
-@@ -1556,10 +1557,78 @@ public final class AccountStateManager {
+@@ -1556,10 +1558,78 @@ public final class AccountStateManager {
      }
  
      deinit {
@@ -13036,7 +13067,7 @@ index c4567281..1bc9ec10 100644
          self.impl.with { impl in
              impl.reset()
 diff --git a/submodules/TelegramCore/Sources/State/ApplyUpdateMessage.swift b/submodules/TelegramCore/Sources/State/ApplyUpdateMessage.swift
-index f99d09bd..849b41e1 100644
+index f99d09bd..2c52effb 100644
 --- a/submodules/TelegramCore/Sources/State/ApplyUpdateMessage.swift
 +++ b/submodules/TelegramCore/Sources/State/ApplyUpdateMessage.swift
 @@ -480,7 +480,7 @@ func applyUpdateMessage(postbox: Postbox, stateManager: AccountStateManager, mes
@@ -13056,7 +13087,28 @@ index f99d09bd..849b41e1 100644
              pendingMessageEvent(PeerPendingMessageDelivered(
                  id: id,
                  isSilent: updatedMessage.attributes.contains(where: { attribute in
-@@ -698,7 +699,7 @@ func applyUpdateGroupMessages(postbox: Postbox, stateManager: AccountStateManage
+@@ -509,6 +510,20 @@ func applyUpdateMessage(postbox: Postbox, stateManager: AccountStateManager, mes
+                 }),
+                 isPendingProcessing: updatedMessage.attributes.contains(where: { $0 is PendingProcessingMessageAttribute })
+             ))
++        } else if message.id.namespace == Namespaces.Message.Local && message.scheduleTime == nil {
++            // The state replay can replace a local row before this transaction
++            // gets to update it. Require a matching random id or the dedicated
++            // short-sent reply. Do not pick a different update's first raw id.
++            let confirmedId: Int32?
++            if case let .updateShortSentMessage(short) = result {
++                confirmedId = short.id
++            } else {
++                confirmedId = correspondingMessageId
++            }
++            if let confirmedId, confirmedId > 0 {
++                let id = MessageId(peerId: message.id.peerId, namespace: Namespaces.Message.Cloud, id: confirmedId)
++                ChatModsActionRead.delivered(transaction: transaction, stateManager: stateManager, message: message, id: id)
++            }
+         }
+     }
+ }
+@@ -698,7 +713,7 @@ func applyUpdateGroupMessages(postbox: Postbox, stateManager: AccountStateManage
          
          for file in sentStickers {
              if let entry = CodableEntry(RecentMediaItem(file)) {
@@ -13065,7 +13117,7 @@ index f99d09bd..849b41e1 100644
              }
          }
          for file in sentGifs {
-@@ -714,6 +715,9 @@ func applyUpdateGroupMessages(postbox: Postbox, stateManager: AccountStateManage
+@@ -714,6 +729,9 @@ func applyUpdateGroupMessages(postbox: Postbox, stateManager: AccountStateManage
          stateManager.addUpdates(result)
          stateManager.addUpdateGroups([.ensurePeerHasLocalState(id: messages[0].id.peerId)])
          
@@ -13097,7 +13149,7 @@ index e8e08874..bea1c3ea 100644
              if peerId == accountPeerId {
                  return .complete()
 diff --git a/submodules/TelegramCore/Sources/State/MessageReactions.swift b/submodules/TelegramCore/Sources/State/MessageReactions.swift
-index b1a5ae4e..d624f0c8 100644
+index b1a5ae4e..37b7a1e6 100644
 --- a/submodules/TelegramCore/Sources/State/MessageReactions.swift
 +++ b/submodules/TelegramCore/Sources/State/MessageReactions.swift
 @@ -325,7 +325,7 @@ private enum RequestUpdateMessageReactionError {
@@ -13128,7 +13180,7 @@ index b1a5ae4e..d624f0c8 100644
          |> mapToSignal { result -> Signal<Never, RequestUpdateMessageReactionError> in
              return postbox.transaction { transaction -> Void in
 +                stateManager.chatModsDidInteract(transaction: transaction)
-+                actionRead?.apply(transaction: transaction, stateManager: stateManager)
++                actionRead?.apply(transaction: transaction, stateManager: stateManager, source: .reaction)
                  transaction.setPendingMessageAction(type: .updateReaction, id: messageId, action: UpdateMessageReactionsAction())
                  transaction.updateMessage(messageId, update: { currentMessage in
                      var storeForwardInfo: StoreMessageForwardInfo?
@@ -13160,7 +13212,7 @@ index b1a5ae4e..d624f0c8 100644
                  
                  return postbox.transaction { transaction -> Void in
 +                    stateManager.chatModsDidInteract(transaction: transaction)
-+                    actionRead?.apply(transaction: transaction, stateManager: stateManager)
++                    actionRead?.apply(transaction: transaction, stateManager: stateManager, source: .reaction)
                      transaction.setPendingMessageAction(type: .sendStarsReaction, id: messageId, action: UpdateMessageReactionsAction())
                      transaction.updateMessage(messageId, update: { currentMessage in
                          var storeForwardInfo: StoreMessageForwardInfo?
@@ -13957,10 +14009,10 @@ index 00000000..cbd064cf
 +}
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsHistory.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsHistory.swift
 new file mode 100644
-index 00000000..e91486c1
+index 00000000..32103c0a
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsHistory.swift
-@@ -0,0 +1,328 @@
+@@ -0,0 +1,347 @@
 +import Foundation
 +import Postbox
 +import SwiftSignalKit
@@ -14086,7 +14138,10 @@ index 00000000..e91486c1
 +        guard settings.hidesReads(isSecretChat: peerId.namespace == Namespaces.Peer.SecretChat),
 +              manual || settings.readOnAction, let peer = transaction.getPeer(peerId) else { return nil }
 +
-+        var topic = threadId
++        // A non-forum direct message never uses the discussion endpoint,
++        // even if the UI supplied a synthetic reply/thread identifier.
++        let direct = peerId.namespace == Namespaces.Peer.CloudUser && !peer.isForumOrMonoForum
++        var topic = direct ? nil : threadId
 +        var target: MessageIndex?
 +        if let messageId {
 +            guard messageId.peerId == peerId, messageId.namespace == Namespaces.Message.Cloud,
@@ -14095,7 +14150,7 @@ index 00000000..e91486c1
 +            if peer.isForumOrMonoForum {
 +                if let threadId, threadId != message.threadId { return nil }
 +                topic = message.threadId
-+            } else if let id = message.threadId,
++            } else if !direct, let id = message.threadId,
 +                      let root = transaction.getMessage(MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: Int32(clamping: id))),
 +                      root.attributes.contains(where: { $0 is SourceReferenceMessageAttribute }) {
 +                // A channel discussion, as opposed to an ordinary group reply.
@@ -14124,20 +14179,31 @@ index 00000000..e91486c1
 +    static func delivered(transaction: Transaction, stateManager: AccountStateManager, message: Message, id: MessageId) {
 +        if id.namespace == Namespaces.Message.Cloud { stateManager.chatModsDidInteract(transaction: transaction) }
 +        guard message.id.namespace == Namespaces.Message.Local, message.id.peerId == id.peerId,
-+              id.namespace == Namespaces.Message.Cloud, id.id > 0,
-+              let info = message.attributes.first(where: { $0 is OutgoingMessageInfoAttribute }) as? OutgoingMessageInfoAttribute,
-+              let maxId = ChatModsGhostSettings.read(transaction: transaction).receiptId(
-+                  captured: info.chatModsReadId, isSecretChat: id.peerId.namespace == Namespaces.Peer.SecretChat,
-+                  delivered: id.id > 0, scheduled: message.scheduleTime != nil
-+              ), maxId < id.id else { return }
-+        Self(peerId: id.peerId, threadId: info.chatModsReadThread, maxId: maxId).apply(transaction: transaction, stateManager: stateManager)
++              id.namespace == Namespaces.Message.Cloud, id.id > 0, id.peerId != stateManager.accountPeerId,
++              message.scheduleTime == nil else { return }
++        let settings = ChatModsGhostSettings.read(transaction: transaction)
++        let secret = id.peerId.namespace == Namespaces.Peer.SecretChat
++        guard settings.readsOnAction(isSecretChat: secret) else { return }
++        guard let info = message.attributes.first(where: { $0 is OutgoingMessageInfoAttribute }) as? OutgoingMessageInfoAttribute,
++              let maxId = settings.receiptId(captured: info.chatModsReadId, isSecretChat: secret, delivered: true, scheduled: false),
++              maxId < id.id else {
++            // Never replace a missing snapshot with today's top message:
++            // something else may have arrived while this message uploaded.
++            stateManager.chatModsReadReceipts.noteAfterCommit(transaction, .message, .noTarget)
++            return
++        }
++        Self(peerId: id.peerId, threadId: info.chatModsReadThread, maxId: maxId).apply(transaction: transaction, stateManager: stateManager, source: .message)
 +    }
 +
-+    func apply(transaction: Transaction, stateManager: AccountStateManager, manual: Bool = false) {
++    func apply(transaction: Transaction, stateManager: AccountStateManager, manual: Bool = false, source: ChatModsReadReport.Source = .interaction) {
 +        let settings = ChatModsGhostSettings.read(transaction: transaction)
 +        guard settings.hidesReads(isSecretChat: self.peerId.namespace == Namespaces.Peer.SecretChat), manual || settings.readOnAction,
-+              let peer = transaction.getPeer(self.peerId), self.peerId != stateManager.accountPeerId,
-+              let message = transaction.getMessage(MessageId(peerId: self.peerId, namespace: Namespaces.Message.Cloud, id: self.maxId)) else { return }
++              let peer = transaction.getPeer(self.peerId), self.peerId != stateManager.accountPeerId, self.maxId > 0 else { return }
++        let origin: ChatModsReadReport.Source = manual ? .manual : source
++        guard let message = transaction.getMessage(MessageId(peerId: self.peerId, namespace: Namespaces.Message.Cloud, id: self.maxId)) else {
++            stateManager.chatModsReadReceipts.noteAfterCommit(transaction, origin, .noTarget)
++            return
++        }
 +        if manual { stateManager.chatModsDidInteract(transaction: transaction) }
 +        if let threadId = self.threadId {
 +            guard message.threadId == threadId || Int64(message.id.id) == threadId else { return }
@@ -14157,8 +14223,9 @@ index 00000000..e91486c1
 +                }
 +            }
 +            addPendingThreadRead(transaction: transaction, peerId: self.peerId, threadId: threadId, maxId: self.maxId)
++            stateManager.chatModsReadReceipts.noteAfterCommit(transaction, origin, .topicQueued)
 +        } else if !peer.isForumOrMonoForum {
-+            _internal_applyMaxReadIndexInteractively(transaction: transaction, stateManager: stateManager, index: message.index)
++            stateManager.chatModsReadReceipts.submit(transaction: transaction, stateManager: stateManager, peer: peer, index: message.index, source: origin)
 +        }
 +    }
 +
@@ -14188,6 +14255,10 @@ index 00000000..e91486c1
 +}
 +
 +public extension TelegramEngine.Messages {
++    func chatModsReadReport() -> Signal<ChatModsReadReport, NoError> {
++        return self.account.stateManager.chatModsReadReceipts.report.get()
++    }
++
 +    func chatModsGhostSettings() -> Signal<ChatModsGhostSettings, NoError> {
 +        return ChatModsGhostSettings.observe(self.account.postbox)
 +    }
@@ -14287,6 +14358,130 @@ index 00000000..e91486c1
 +        return self.account.postbox.transaction { transaction in
 +            transaction.setPreferencesEntry(key: ChatModsHistoryArchive.key, value: nil)
 +        }
++    }
++}
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsReadReceipts.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsReadReceipts.swift
+new file mode 100644
+index 00000000..9e7e7e5e
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsReadReceipts.swift
+@@ -0,0 +1,118 @@
++import Foundation
++import Postbox
++import SwiftSignalKit
++internal import TelegramApi
++
++/// Kept only in this account's live session. No message, peer or text is
++/// exposed to Settings, written to preferences or sent to diagnostics.
++public struct ChatModsReadReport: Equatable {
++    public enum Source: Equatable {
++        case message, reaction, manual, interaction
++    }
++
++    public enum Phase: Equatable {
++        case idle, sending, confirmed, unconfirmed, topicQueued, noTarget
++    }
++
++    public let source: Source
++    public let phase: Phase
++    public let date: Date
++
++    init(_ source: Source, _ phase: Phase) {
++        self.source = source
++        self.phase = phase
++        self.date = Date()
++    }
++}
++
++/// A normal interactive read can be a no-op when the local read marker is
++/// already ahead. An explicit Ayu action must reach Telegram even in this
++/// case. Keep the precise, pre-action bound instead of re-reading the top.
++final class ChatModsReadReceipts {
++    let report = ValuePromise(ChatModsReadReport(.interaction, .idle), ignoreRepeated: true)
++    private var inFlight = Set<MessageId>()
++    private var generation: UInt64 = 0
++
++    func noteAfterCommit(_ transaction: Transaction, _ source: ChatModsReadReport.Source, _ phase: ChatModsReadReport.Phase) {
++        transaction.afterCommit { [weak self] in
++            Queue.mainQueue().async {
++                guard let self else { return }
++                self.generation &+= 1
++                self.report.set(ChatModsReadReport(source, phase))
++            }
++        }
++    }
++
++    func submit(transaction: Transaction, stateManager: AccountStateManager, peer: Peer, index: MessageIndex, source: ChatModsReadReport.Source) {
++        let id = index.id
++        guard id.peerId == peer.id, id.peerId != stateManager.accountPeerId,
++              id.peerId.namespace != Namespaces.Peer.SecretChat, id.namespace == Namespaces.Message.Cloud,
++              id.id > 0, !peer.isForumOrMonoForum, peerKeepsReadState(peer) else { return }
++        guard let input = apiInputPeer(peer) else {
++            _internal_applyMaxReadIndexInteractively(transaction: transaction, stateManager: stateManager, index: index)
++            self.noteAfterCommit(transaction, source, .unconfirmed)
++            return
++        }
++        // Do not start a network operation inside the delivery transaction.
++        // Bursts with the same destination/maximum need only one request.
++        transaction.afterCommit { [weak self, weak stateManager] in
++            Queue.mainQueue().async {
++                guard let self, let stateManager else { return }
++                self.send(id: id, input: input, stateManager: stateManager, source: source)
++            }
++        }
++    }
++
++    private func send(id: MessageId, input: Api.InputPeer, stateManager: AccountStateManager, source: ChatModsReadReport.Source) {
++        guard self.inFlight.insert(id).inserted else { return }
++        self.generation &+= 1
++        let ticket = self.generation
++        self.report.set(ChatModsReadReport(source, .sending))
++        let request: Signal<Bool, NoError>
++        switch input {
++        case let .inputPeerChannel(channel):
++            let target = Api.InputChannel.inputChannel(.init(channelId: channel.channelId, accessHash: channel.accessHash))
++            request = stateManager.network.request(Api.functions.channels.readHistory(channel: target, maxId: id.id), automaticFloodWait: false)
++            |> map { result -> Bool in
++                if case .boolTrue = result { return true }
++                return false
++            }
++            |> `catch` { _ -> Signal<Bool, NoError> in .single(false) }
++        default:
++            request = stateManager.network.request(Api.functions.messages.readHistory(peer: input, maxId: id.id), automaticFloodWait: false)
++            |> map { [weak stateManager] result -> Bool in
++                switch result {
++                case let .affectedMessages(data):
++                    stateManager?.addUpdateGroups([.updatePts(pts: data.pts, ptsCount: data.ptsCount)])
++                }
++                return true
++            }
++            |> `catch` { _ -> Signal<Bool, NoError> in .single(false) }
++        }
++        let _ = (request
++        |> timeout(15.0, queue: Queue.concurrentDefaultQueue(), alternate: .single(false))
++        |> deliverOnMainQueue).startStandalone(next: { [weak self, weak stateManager] accepted in
++            guard let self else { return }
++            self.inFlight.remove(id)
++            guard let stateManager else { return }
++            if self.generation == ticket {
++                self.report.set(ChatModsReadReport(source, accepted ? .confirmed : .unconfirmed))
++            }
++            let _ = stateManager.postbox.transaction { transaction -> Void in
++                if accepted {
++                    // This is a server-confirmed incoming mark. Do not enqueue
++                    // another push or clear an unrelated pending operation.
++                    transaction.applyIncomingReadMaxId(id)
++                } else {
++                    // Let Telegram's persistent synchronizer retry a failed
++                    // request only if the protection still allows this action.
++                    let settings = ChatModsGhostSettings.read(transaction: transaction)
++                    guard settings.hidesReads(isSecretChat: false), source == .manual || settings.readOnAction,
++                          let current = transaction.getPeer(id.peerId), !current.isForumOrMonoForum,
++                          peerKeepsReadState(current), let message = transaction.getMessage(id) else { return }
++                    _internal_applyMaxReadIndexInteractively(transaction: transaction, stateManager: stateManager, index: message.index)
++                }
++            }.startStandalone()
++        })
 +    }
 +}
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsSearchKind.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsSearchKind.swift
