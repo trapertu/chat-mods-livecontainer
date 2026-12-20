@@ -135,7 +135,7 @@ extension ChatModsGhostSettings {
 enum Api {
     enum Bool { case boolTrue, boolFalse }
     struct Online { let expires: Int32 }
-    enum Status { case userStatusOnline(Online), userStatusOffline, userStatusEmpty, userStatusRecently }
+    enum Status { case userStatusOnline(Online), userStatusOffline(Int32), userStatusEmpty, userStatusRecently }
     struct UserData { let id: Int64; let status: Status? }
     enum User { case user(UserData), userEmpty }
     enum InputUser { case inputUserSelf }
