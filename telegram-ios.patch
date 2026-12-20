@@ -6777,10 +6777,10 @@ index 00000000..562de444
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..dcbf7495
+index 00000000..29daa8c1
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2841 @@
+@@ -0,0 +1,2858 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import AVFoundation
@@ -6792,6 +6792,7 @@ index 00000000..dcbf7495
 +import AccountContext
 +import Display
 +import ItemListUI
++import LegacyMediaPickerUI
 +import PresentationDataUtils
 +import SwiftSignalKit
 +import TelegramPresentationData
@@ -9418,12 +9419,31 @@ index 00000000..dcbf7495
 +        }
 +    }
 +
++    private func pickWidgetFile() {
++        let theme = self.context.sharedContext.currentPresentationData.with { $0.theme }
++        // Use the same Telegram-owned picker as plugin import. Its import
++        // mode gives us an app-local copy and handles either delegate method.
++        let picker = legacyICloudFilePicker(theme: theme, mode: .import, completion: { [weak self] urls in
++            guard let url = urls.first else { return }
++            let data = try? ChatModsPills.readWidgetFile(url)
++            // A navigation push while Files is dismissing can be discarded.
++            // Keep the bytes, never the temporary provider URL, across dismissal.
++            Queue.mainQueue().after(0.35) { [weak self] in
++                guard let self else { return }
++                guard let data else {
++                    self.choose("Не удалось открыть файл виджета. Выберите .pill или .json размером до 64 КБ.", [])
++                    return
++                }
++                self.importWidgetData(data)
++            }
++        })
++        self.present(picker, in: .window(.root))
++    }
++
 +    private func importWidget() {
 +        choose("Импорт виджета", [
 +            TextAlertAction(type: .genericAction, title: "Выбрать файл .pill", action: { [weak self] in
-+                let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: false)
-+                picker.delegate = self
-+                self?.widgetPresenter?.present(picker, animated: true)
++                self?.pickWidgetFile()
 +            }),
 +            TextAlertAction(type: .genericAction, title: "Из буфера обмена", action: { [weak self] in
 +                guard let text = UIPasteboard.general.string, text.utf8.count <= ChatModsPills.fileLimit else {
@@ -9440,16 +9460,13 @@ index 00000000..dcbf7495
 +            if let url = urls.first { self.previewIconPack(url) }
 +            return
 +        }
-+        let isBackup = page == .backup
-+        let limit = isBackup ? ChatModsSettingsArchive.maxBytes : ChatModsPills.fileLimit
-+        if isBackup && urls.first?.pathExtension.lowercased() != "json" {
++        // Pills use the dedicated copy picker above. Only the settings
++        // backup (and the icon pack above) still opens a document in place.
++        guard page == .backup, let url = urls.first, url.isFileURL, url.pathExtension.lowercased() == "json" else {
 +            choose("Выберите JSON-файл настроек exteraGram для iOS.", [])
 +            return
 +        }
-+        guard let url = urls.first, url.isFileURL, ["pill", "json"].contains(url.pathExtension.lowercased()) else {
-+            choose("Выберите файл .pill или .json.", [])
-+            return
-+        }
++        let limit = ChatModsSettingsArchive.maxBytes
 +        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
 +            let scoped = url.startAccessingSecurityScopedResource()
 +            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -9463,7 +9480,7 @@ index 00000000..dcbf7495
 +            }
 +            let data = error == nil ? content : Data()
 +            DispatchQueue.main.async { [weak self] in
-+                if isBackup { self?.previewBackup(data) } else { self?.importWidgetData(data) }
++                self?.previewBackup(data)
 +            }
 +        }
 +    }
@@ -11679,10 +11696,10 @@ index 950db811..5f36e449 100644
          "//submodules/TelegramUI/Components/TabBarComponent",
 diff --git a/submodules/TabBarUI/Sources/ChatModsDrawer.swift b/submodules/TabBarUI/Sources/ChatModsDrawer.swift
 new file mode 100644
-index 00000000..c1f62c23
+index 00000000..61c335dd
 --- /dev/null
 +++ b/submodules/TabBarUI/Sources/ChatModsDrawer.swift
-@@ -0,0 +1,512 @@
+@@ -0,0 +1,555 @@
 +import UIKit
 +import Display
 +import TelegramUIPreferences
@@ -11915,6 +11932,7 @@ index 00000000..c1f62c23
 +    private let model: () -> ChatModsDrawerContent?
 +    private let perform: (ChatModsDrawerPlan.Item) -> Void
 +    private var panel: ChatModsDrawerPanel?
++    private var layoutInsets = UIEdgeInsets.zero
 +    private let edge = UIPanGestureRecognizer()
 +
 +    init(host: UIView, canOpen: @escaping () -> Bool, content: @escaping () -> UIView?, style: @escaping () -> UIUserInterfaceStyle, model: @escaping () -> ChatModsDrawerContent?, perform: @escaping (ChatModsDrawerPlan.Item) -> Void) {
@@ -11934,11 +11952,44 @@ index 00000000..c1f62c23
 +
 +    var isVisible: Bool { return self.panel != nil }
 +
++    func updateLayoutInsets(_ insets: UIEdgeInsets) {
++        guard self.layoutInsets != insets else { return }
++        self.layoutInsets = insets
++        self.panel?.layoutInsets = insets
++    }
++
++    static func combinedInsets(view: UIEdgeInsets, window: UIEdgeInsets, layout: UIEdgeInsets) -> UIEdgeInsets {
++        // The three sources describe the same obstruction. Never add them.
++        return UIEdgeInsets(top: max(view.top, window.top, layout.top),
++                            left: max(view.left, window.left, layout.left),
++                            bottom: max(view.bottom, window.bottom, layout.bottom),
++                            right: max(view.right, window.right, layout.right))
++    }
++
++    static func resolvedInsets(for view: UIView, layout: UIEdgeInsets) -> UIEdgeInsets {
++        var local = UIEdgeInsets.zero
++        if let window = view.window {
++            var insets = window.safeAreaInsets
++            if let bar = window.windowScene?.statusBarManager, !bar.isStatusBarHidden {
++                insets.top = max(insets.top, bar.statusBarFrame.height)
++            }
++            // Only account for the part of the window's unsafe area that
++            // overlaps this particular host, including on rotation.
++            let safe = view.convert(window.bounds.inset(by: insets), from: window)
++            local = UIEdgeInsets(top: max(0, safe.minY - view.bounds.minY),
++                                 left: max(0, safe.minX - view.bounds.minX),
++                                 bottom: max(0, view.bounds.maxY - safe.maxY),
++                                 right: max(0, view.bounds.maxX - safe.maxX))
++        }
++        return self.combinedInsets(view: view.safeAreaInsets, window: local, layout: layout)
++    }
++
 +    func wantsEdge(_ point: CGPoint) -> Bool {
 +        guard let host = self.host, self.panel == nil, host.window != nil,
-+              point.x <= host.safeAreaInsets.left + 22, point.y > host.safeAreaInsets.top,
-+              point.y < host.bounds.height - host.safeAreaInsets.bottom - 58,
 +              UserDefaults.standard.bool(forKey: ChatModsDrawerPlan.enabledKey) else { return false }
++        let insets = Self.resolvedInsets(for: host, layout: self.layoutInsets)
++        guard point.x <= insets.left + 22, point.y > insets.top,
++              point.y < host.bounds.height - insets.bottom - 58 else { return false }
 +        return self.canOpen()
 +    }
 +
@@ -11975,6 +12026,7 @@ index 00000000..c1f62c23
 +            self.panel = nil
 +            if let action { self.perform(action) }
 +        }
++        panel.layoutInsets = self.layoutInsets
 +        panel.overrideUserInterfaceStyle = self.style()
 +        panel.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 +        self.panel = panel
@@ -12004,6 +12056,14 @@ index 00000000..c1f62c23
 +    private var progress: CGFloat = 0
 +    private var animating = false
 +    private var ended = false
++    var layoutInsets: UIEdgeInsets = .zero {
++        didSet { if self.layoutInsets != oldValue { self.setNeedsLayout() } }
++    }
++
++    override func safeAreaInsetsDidChange() {
++        super.safeAreaInsetsDidChange()
++        self.setNeedsLayout()
++    }
 +
 +    init(frame: CGRect, content: UIView?, model: ChatModsDrawerContent, dark: Bool, finished: @escaping (Item?) -> Void) {
 +        self.model = model
@@ -12058,16 +12118,16 @@ index 00000000..c1f62c23
 +        super.layoutSubviews()
 +        self.backdrop.frame = self.bounds
 +        self.width = ChatModsDrawerPlan.width(available: self.bounds.width)
-+        let x = self.safeAreaInsets.left
-+        // Inset the menu once. The background still covers the status bar,
-+        // and the last row stays above the bottom safe area.
-+        let y = self.safeAreaInsets.top + 8.0
++        let insets = ChatModsDrawer.resolvedInsets(for: self, layout: self.layoutInsets)
++        let x = insets.left
++        // Only lower the scrollable content. The panel covers the whole screen.
++        let y = insets.top + 16.0
 +        let available = max(0, self.width - x)
 +        self.surface.bounds = CGRect(x: 0, y: 0, width: self.width, height: self.bounds.height)
 +        self.surface.center = CGPoint(x: self.width / 2, y: self.bounds.midY)
 +        self.table.frame = CGRect(x: x, y: y, width: available, height: max(0, self.surface.bounds.height - y))
 +        self.updateHeader()
-+        self.table.contentInset.bottom = self.safeAreaInsets.bottom + 12
++        self.table.contentInset.bottom = insets.bottom + 12
 +        self.apply(self.progress)
 +    }
 +
@@ -12398,7 +12458,7 @@ index 128c538e..5333c8eb 100644
              return false
          }
 diff --git a/submodules/TabBarUI/Sources/TabBarController.swift b/submodules/TabBarUI/Sources/TabBarController.swift
-index ff6ddbf6..548ab3a7 100644
+index ff6ddbf6..e872bd31 100644
 --- a/submodules/TabBarUI/Sources/TabBarController.swift
 +++ b/submodules/TabBarUI/Sources/TabBarController.swift
 @@ -4,6 +4,7 @@ import AsyncDisplayKit
@@ -12417,7 +12477,7 @@ index ff6ddbf6..548ab3a7 100644
                  self._selectedIndex = index
                  
                  self.updateSelectedIndex(animated: true)
-@@ -204,6 +206,10 @@ open class TabBarControllerImpl: ViewController, TabBarController {
+@@ -204,6 +206,18 @@ open class TabBarControllerImpl: ViewController, TabBarController {
      /// (`takesSwipesBetweenTabs` is false, so the chat lists' folder pagers keep their outward swipes and the story
      /// camera's, as before the swipe) and loads no tab ahead of time beside the selected one.
      public var swipesBetweenTabsDisabled: () -> Bool = { false }
@@ -12425,10 +12485,18 @@ index ff6ddbf6..548ab3a7 100644
 +    public var modsDrawerContent: (() -> ChatModsDrawerContent?)?
 +    public var modsDrawerAction: ((ChatModsDrawerPlan.Item) -> Void)?
 +    private var modsDrawer: ChatModsDrawer?
++
++    private func updateModsDrawerInsets(_ layout: ContainerViewLayout) {
++        // Telegram manages the status bar itself. The tab node's UIKit safe
++        // area can be zero even under a notch, a live activity or a return link.
++        var insets = layout.safeInsets
++        insets.top = max(insets.top, layout.insets(options: [.statusBar]).top)
++        self.modsDrawer?.updateLayoutInsets(insets)
++    }
      
      private var theme: PresentationTheme
      private var strings: PresentationStrings
-@@ -397,6 +403,23 @@ open class TabBarControllerImpl: ViewController, TabBarController {
+@@ -397,6 +411,24 @@ open class TabBarControllerImpl: ViewController, TabBarController {
          tabSwipeRecognizer.cancelsTouchesInView = true
          self.tabSwipeRecognizer = tabSwipeRecognizer
          self.displayNode.view.addGestureRecognizer(tabSwipeRecognizer)
@@ -12446,13 +12514,14 @@ index ff6ddbf6..548ab3a7 100644
 +        }, perform: { [weak self] item in
 +            self?.modsDrawerAction?(item)
 +        })
++        if let layout = self.validLayout { self.updateModsDrawerInsets(layout) }
 +        self.tabBarControllerNode.modsOpenDrawer = { [weak self] in
 +            self?.modsDrawer?.present()
 +        }
          
          self.updateSelectedIndex()
          self.displayNodeDidLoad()
-@@ -534,6 +557,7 @@ open class TabBarControllerImpl: ViewController, TabBarController {
+@@ -534,6 +566,7 @@ open class TabBarControllerImpl: ViewController, TabBarController {
          if let tabSwipe = self.tabSwipe, !tabSwipe.isSettling {
              return tabSwipe.directions
          }
@@ -12460,7 +12529,15 @@ index ff6ddbf6..548ab3a7 100644
          guard self.takesSwipesBetweenTabs else {
              return []
          }
-@@ -1039,6 +1063,7 @@ open class TabBarControllerImpl: ViewController, TabBarController {
+@@ -979,6 +1012,7 @@ open class TabBarControllerImpl: ViewController, TabBarController {
+         super.containerLayoutUpdated(layout, transition: transition)
+         
+         self.validLayout = layout
++        self.updateModsDrawerInsets(layout)
+         
+         let bottomInset = self.tabBarControllerNode.containerLayoutUpdated(layout, toolbar: self.currentController?.toolbar, transition: transition)
+         
+@@ -1039,6 +1073,7 @@ open class TabBarControllerImpl: ViewController, TabBarController {
      }
      
      override open func viewWillDisappear(_ animated: Bool) {
@@ -28991,10 +29068,10 @@ index 00000000..366d1f89
 +}
 diff --git a/submodules/TelegramUIPreferences/Sources/ChatModsPills.swift b/submodules/TelegramUIPreferences/Sources/ChatModsPills.swift
 new file mode 100644
-index 00000000..582bf9d5
+index 00000000..ae7e3202
 --- /dev/null
 +++ b/submodules/TelegramUIPreferences/Sources/ChatModsPills.swift
-@@ -0,0 +1,813 @@
+@@ -0,0 +1,834 @@
 +import Foundation
 +
 +// Stable keys keep the previous active list intact across upgrades.
@@ -29325,6 +29402,27 @@ index 00000000..582bf9d5
 +            }
 +        }
 +        return try? JSONSerialization.data(withJSONObject: spec, options: [.sortedKeys, .prettyPrinted])
++    }
++
++    /// The file picker hands us a temporary *copy*. Consume it during the
++    /// delegate callback, before the provider or the picker releases its URL.
++    public static func readWidgetFile(_ url: URL) throws -> Data {
++        guard url.isFileURL, ["pill", "json"].contains(url.pathExtension.lowercased()) else {
++            throw ImportIssue.invalid
++        }
++        let info = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
++        guard info.isRegularFile != false, (info.fileSize ?? 0) <= fileLimit else {
++            throw ImportIssue.invalid
++        }
++        let file = try FileHandle(forReadingFrom: url)
++        defer { try? file.close() }
++        var result = Data()
++        while result.count <= fileLimit {
++            guard let part = try file.read(upToCount: fileLimit + 1 - result.count), !part.isEmpty else { break }
++            result.append(part)
++        }
++        guard !result.isEmpty, result.count <= fileLimit else { throw ImportIssue.invalid }
++        return result
 +    }
 +
 +    public static func importWidget(_ data: Data) throws -> Draft {

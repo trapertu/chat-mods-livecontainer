@@ -235,6 +235,17 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         }
         samples.addArrangedSubview(UIView())
         samples.layoutIfNeeded()
+        // A copy in the app container may disappear after Files dismisses.
+        // The editor must only use data captured in the picker callback.
+        guard let clock = Bundle.main.url(forResource: "chatmods-test", withExtension: "pill") else {
+            throw Failure("No pill import fixture")
+        }
+        let temporaryClock = self.documents.appendingPathComponent("Часы (1).PILL")
+        try FileManager.default.copyItem(at: clock, to: temporaryClock)
+        let pickedData = try ChatModsPills.readWidgetFile(temporaryClock)
+        try FileManager.default.removeItem(at: temporaryClock)
+        let imported = try ChatModsPills.importWidget(pickedData)
+        try self.assertUI(imported.name == "Часы · тест" && imported.tap == .copy && imported.style.emoji == "🌙", "Files copy opens the clock after the temporary URL disappears")
         let stackKeys = ["Время", "Дата", "Использование памяти"]
         ChatModsPills.update(stackKeys)
         ChatModsPills.select("Время")
@@ -293,6 +304,13 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
         try self.assertUI(!drawer.wantsEdge(edge), "Inactive drawer leaves gestures alone")
         UserDefaults.standard.set(true, forKey: ChatModsDrawerPlan.enabledKey)
         try self.assertUI(drawer.wantsEdge(edge), "Active left edge")
+        let simulated = UIEdgeInsets(top: 54, left: 0, bottom: 34, right: 0)
+        try self.assertUI(ChatModsDrawer.combinedInsets(view: .zero, window: .zero, layout: simulated) == simulated, "Zero UIKit insets use Telegram's status bar")
+        try self.assertUI(ChatModsDrawer.combinedInsets(view: .zero, window: simulated, layout: .zero) == simulated, "Window insets protect a zero-inset tab node")
+        try self.assertUI(ChatModsDrawer.combinedInsets(view: simulated, window: simulated, layout: simulated) == simulated, "Overlapping status bar insets counted once")
+        drawer.updateLayoutInsets(simulated)
+        try self.assertUI(!drawer.wantsEdge(CGPoint(x: 8, y: 30)), "No drawer gesture under the status bar")
+        drawer.updateLayoutInsets(.zero)
         try self.assertUI(!drawer.wantsEdge(CGPoint(x: host.safeAreaInsets.left + 64, y: edge.y)), "Interior swipe remains available")
         try await self.capture("11-ready")
         for (index, immersive) in [false, true].enumerated() {
@@ -305,7 +323,16 @@ final class PreviewScene: UIResponder, UIWindowSceneDelegate {
             try self.assertUI(UIAccessibility.isReduceMotionEnabled || abs(nav.view.transform.tx - expected) < 0.5, "Content offset \(expected)")
             try self.assertUI(table.numberOfSections == 2, "Menu divider")
             let tableRect = table.convert(table.bounds, to: panel)
-            try self.assertUI(abs(tableRect.minY - panel.safeAreaInsets.top - 8.0) < 0.5, "Drawer content starts eight points below the safe area")
+            let statusBottom = max(panel.safeAreaInsets.top, window.safeAreaInsets.top, window.windowScene?.statusBarManager?.statusBarFrame.height ?? 0)
+            try self.assertUI(abs(tableRect.minY - statusBottom - 16.0) < 0.5, "Drawer content starts sixteen points below the status area")
+            let raisedBar = UIEdgeInsets(top: statusBottom + 18, left: 0, bottom: 34, right: 0)
+            drawer.updateLayoutInsets(raisedBar)
+            panel.layoutIfNeeded()
+            let withCall = table.convert(table.bounds, to: panel)
+            try self.assertUI(abs(withCall.minY - raisedBar.top - 16.0) < 0.5 && abs(withCall.maxY - panel.bounds.maxY) < 0.5, "Open drawer follows a taller Telegram status area")
+            drawer.updateLayoutInsets(.zero)
+            panel.layoutIfNeeded()
+            try self.assertUI(abs(table.convert(table.bounds, to: panel).minY - tableRect.minY) < 0.5, "Drawer returns to its normal inset")
             try self.assertUI(abs(tableRect.maxY - panel.bounds.maxY) < 0.5, "Drawer fits above the bottom edge")
             guard let header = table.tableHeaderView, let picker = header.subviews.compactMap({ $0 as? UIButton }).first(where: { $0.accessibilityIdentifier == "exteraDrawer.accounts" }) else { throw Failure("Drawer identity missing") }
             let appearance = header.subviews.compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == "exteraDrawer.theme" }
