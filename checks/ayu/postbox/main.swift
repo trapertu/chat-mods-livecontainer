@@ -27,6 +27,7 @@ private func persisted(_ value: ChatModsGhostSettings) -> ChatModsGhostSettings 
 }
 
 let legacy = PreferencesEntry(BeforeInteractionSettings())!.get(ChatModsGhostSettings.self)!
+precondition(!legacy.autoReadChannels)
 precondition(legacy.enabled && legacy.reads && !legacy.online && !legacy.typing)
 precondition(!legacy.readOnAction && !legacy.offlineAfterAction && !legacy.stories && !legacy.playback)
 precondition(legacy.silence == .never && legacy.pinnedCount == 0)
@@ -34,7 +35,7 @@ let future = PreferencesEntry(FutureSettings())!.get(ChatModsGhostSettings.self)
 precondition(future.silence == .never && future.isPinned(.reads) && future.pinnedCount == 1)
 let allOptions: [ChatModsGhostSettings.Option] = [
     .enabled, .online, .offlineAfterAction, .reads, .readOnAction,
-    .typing, .stories, .playback, .schedule, .askBeforeStories
+    .typing, .stories, .playback, .schedule, .askBeforeStories, .autoReadChannels
 ]
 var writes = 0
 for mode in ChatModsGhostSettings.Silence.allCases {

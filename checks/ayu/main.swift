@@ -123,3 +123,23 @@ for mask in 0..<64 {
     precondition(privacy.pinnedCount == 0 && !privacy.enabled && !privacy.schedule && !privacy.hidesTyping)
 }
 print("All 64 per-account pin combinations, primary switch, persistence and dependency checks passed")
+
+do {
+    precondition(!fresh.autoReadChannels && !old.autoReadChannels)
+    var channels = fresh
+    channels.set(.autoReadChannels, true)
+    precondition(channels.canAutoReadChannels && !channels.enabled)
+    let restored = try decoder.decode(ChatModsGhostSettings.self, from: encoder.encode(channels))
+    precondition(restored == channels && restored.canAutoReadChannels)
+    channels.set(.enabled, true)
+    channels.set(.readOnAction, true)
+    precondition(!channels.canAutoReadChannels)
+    channels.setPinned(.reads, true)
+    channels.set(.enabled, false)
+    precondition(!channels.canAutoReadChannels)
+    channels.setPinned(.reads, false)
+    precondition(channels.canAutoReadChannels)
+    channels.set(.autoReadChannels, false)
+    precondition(!channels.canAutoReadChannels)
+}
+print("Ayu channel auto-read defaults, account persistence and read protection passed")
