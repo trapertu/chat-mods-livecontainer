@@ -4470,7 +4470,7 @@ index 9e230a90..879ad75d 100644
              return ""
          }
 diff --git a/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift b/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
-index 9b8d11dc..5de6094c 100644
+index 9b8d11dc..c2dd3396 100644
 --- a/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
 +++ b/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
 @@ -39,6 +39,19 @@ import MultilineTextComponent
@@ -4574,7 +4574,8 @@ index 9b8d11dc..5de6094c 100644
              controller.dismissAllTooltips()
              
              var parameters = parameters
-@@ -1993,6 +2059,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+@@ -1992,7 +2058,8 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+                 }
              }
              
 -            let proceed: (Bool) -> Void = { [weak self] convertToJpeg in
@@ -5174,6 +5175,94 @@ index 00000000..e525412e
 +        }))
 +    }
 +}
+diff --git a/submodules/Postbox/Sources/Postbox.swift b/submodules/Postbox/Sources/Postbox.swift
+index f16f0092..9f5a9564 100644
+--- a/submodules/Postbox/Sources/Postbox.swift
++++ b/submodules/Postbox/Sources/Postbox.swift
+@@ -4145,12 +4145,33 @@ final class PostboxImpl {
+     
+     let isInTransaction: Atomic<Bool>
+     
+-    private func internalTransaction<T>(_ f: (Transaction) -> T, file: String = #file, line: Int = #line) -> (result: T, updatedTransactionStateVersion: Int64?, updatedMasterClientId: Int64?) {
++    // Queue-confined. Keep only source locations and durations, never user data.
++    private var recentSlowTransactions: [(end: TimeInterval, detail: String)] = []
++
++    fileprivate func reportBusyTransactions(since: TimeInterval, trace: (String) -> Void) {
++        for entry in self.recentSlowTransactions where entry.end >= since {
++            trace(entry.detail)
++        }
++    }
++
++    private func internalTransaction<T>(_ f: (Transaction) -> T, trace: ((String) -> Void)? = nil, file: String = #file, line: Int = #line) -> (result: T, updatedTransactionStateVersion: Int64?, updatedMasterClientId: Int64?) {
+         let _ = self.isInTransaction.swap(true)
+         
+         let startTime = CFAbsoluteTimeGetCurrent()
+         
++        let began = ProcessInfo.processInfo.systemUptime
++        defer {
++            let end = ProcessInfo.processInfo.systemUptime
++            if end - began >= 0.05 {
++                let source = (file as NSString).lastPathComponent
++                let detail = "busy \(source):\(line) \(Int((end - began) * 1000)) ms"
++                if self.recentSlowTransactions.count >= 5 { self.recentSlowTransactions.removeFirst() }
++                self.recentSlowTransactions.append((end, detail))
++            }
++        }
++        trace?("SQLite begin")
+         self.valueBox.begin()
++        trace?("SQLite ready")
+         let transaction = Transaction(queue: self.queue, postbox: self)
+         self.afterBegin(transaction: transaction)
+         let result = f(transaction)
+@@ -4217,13 +4238,14 @@ final class PostboxImpl {
+     }
+     
+ 
+-    public func transaction<T>(userInteractive: Bool = false, ignoreDisabled: Bool = false, _ f: @escaping(Transaction) -> T, file: String = #file, line: Int = #line) -> Signal<T, NoError> {
++    public func transaction<T>(userInteractive: Bool = false, ignoreDisabled: Bool = false, trace: ((String) -> Void)? = nil, _ f: @escaping(Transaction) -> T, file: String = #file, line: Int = #line) -> Signal<T, NoError> {
+         return Signal { subscriber in
+             let f: () -> Void = {
++                trace?("transaction dequeued")
+                 self.beginInternalTransaction(ignoreDisabled: ignoreDisabled, {
+                     let (result, updatedTransactionState, updatedMasterClientId) = self.internalTransaction({ transaction in
+                         return f(transaction)
+-                    }, file: file, line: line)
++                    }, trace: trace, file: file, line: line)
+                     
+                     if updatedTransactionState != nil || updatedMasterClientId != nil {
+                         //self.pipeNotifier.notify()
+@@ -5676,6 +5698,31 @@ public class Postbox {
+         }
+     }
+ 
++    // Apply the same QoS to both dispatches without bypassing pending writes,
++    // the suspension gate, or the normal transaction/commit machinery.
++    public func interactiveSendTransaction<T>(trace: @escaping (String) -> Void, file: String = #file, line: Int = #line, _ body: @escaping (Transaction) -> T) -> Signal<T, NoError> {
++        return Signal<T, NoError> { subscriber in
++            let disposable = MetaDisposable()
++            let submitted = ProcessInfo.processInfo.systemUptime
++            let submit: () -> Void = {
++                self.impl.with { impl in
++                    trace("Postbox queue entered")
++                    let signal = impl.transaction(userInteractive: true, trace: trace, { transaction -> T in
++                        impl.reportBusyTransactions(since: submitted, trace: trace)
++                        return body(transaction)
++                    }, file: file, line: line)
++                    disposable.set(signal.start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion))
++                }
++            }
++            if self.queue.isCurrent() {
++                submit()
++            } else {
++                self.queue.justDispatchWithQoS(qos: .userInteractive, submit)
++            }
++            return disposable
++        }
++    }
++
+     public func transaction<T>(userInteractive: Bool = false, ignoreDisabled: Bool = false, _ f: @escaping(Transaction) -> T, file: String = #file, line: Int = #line) -> Signal<T, NoError> {
+         return Signal<T, NoError> { subscriber in
+             let disposable = MetaDisposable()
 diff --git a/submodules/SettingsUI/BUILD b/submodules/SettingsUI/BUILD
 index 026ef03b..9b410a9e 100644
 --- a/submodules/SettingsUI/BUILD
@@ -13007,7 +13096,7 @@ index 1dba02a7..387ada9b 100644
          
          self.forceNoBigParts = forceNoBigParts
 diff --git a/submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift b/submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift
-index 3c5082c5..0d8fa208 100644
+index 3c5082c5..3eac086a 100644
 --- a/submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift
 +++ b/submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift
 @@ -772,6 +772,7 @@ private func opportunisticallyTransformOutgoingMedia(network: Network, postbox:
@@ -13022,8 +13111,9 @@ index 3c5082c5..0d8fa208 100644
      }
      return signal
      |> mapToSignal { messages -> Signal<[MessageId?], NoError> in
+-        return account.postbox.transaction { transaction -> ([MessageId?], [MessageId]) in
 +        ChatModsSendTrace.mark("transform done, queue Postbox")
-         return account.postbox.transaction { transaction -> ([MessageId?], [MessageId]) in
++        return account.postbox.interactiveSendTransaction(trace: ChatModsSendTrace.mark) { transaction -> ([MessageId?], [MessageId]) in
 +            ChatModsSendTrace.mark("Postbox start")
 +            defer { ChatModsSendTrace.mark("Postbox body done") }
              var resultIds = Array<MessageId?>(repeating: nil, count: messages.count)
