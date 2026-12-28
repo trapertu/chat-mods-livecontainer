@@ -129,9 +129,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/chat-mods-registered.gpg
-          key: chat-mods-registered-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('upstream-revision.txt') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: chat-mods-registered-v1-release_arm64-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('upstream-revision.txt') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            chat-mods-registered-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('upstream-revision.txt') }}-
+            chat-mods-registered-v1-release_arm64-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('upstream-revision.txt') }}-
 
       - name: Verify and unpack registered-app cache
         id: unpack_registered
@@ -152,9 +152,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/chat-mods-bazel
-          key: chat-mods-bazel-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('upstream-revision.txt') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: chat-mods-bazel-v1-release_arm64-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('upstream-revision.txt') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            chat-mods-bazel-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('upstream-revision.txt') }}-
+            chat-mods-bazel-v1-release_arm64-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('upstream-revision.txt') }}-
 
       - name: Build the iPhone IPA
         id: build_ipa

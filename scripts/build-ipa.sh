@@ -76,7 +76,7 @@ python3 "${build_command[@]}" build \
     --configurationPath "$temp_dir/telegram-config.json" \
     --xcodeManagedCodesigning \
     --unsignedDeviceIPA \
-    --configuration debug_arm64 \
+    --configuration release_arm64 \
     --buildNumber "${GITHUB_RUN_NUMBER:-1}"
 
 ipa="bazel-bin/Telegram/Telegram.ipa"
