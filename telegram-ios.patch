@@ -13522,7 +13522,7 @@ index e5be697c..7512859d 100644
              }
          }
 diff --git a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
-index 5244f7b5..12439759 100644
+index 5244f7b5..b0a0641d 100644
 --- a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
 +++ b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
 @@ -326,7 +326,8 @@ extension ReplayContext {
@@ -13535,7 +13535,7 @@ index 5244f7b5..12439759 100644
          var resourceIds: [MediaResourceId] = []
          transaction.deleteMessagesWithGlobalIds(ids, forEachMedia: { media in
              addMessageMediaResourceIdsToRemove(media: media, resourceIds: &resourceIds)
-@@ -335,17 +336,34 @@ extension ReplayContext {
+@@ -335,17 +336,32 @@ extension ReplayContext {
              let _ = mediaBox.removeCachedResources(Array(Set(resourceIds)), force: true).start()
          }
          deletedMessageIds.append(contentsOf: ids.map { .global($0) })
@@ -13564,14 +13564,12 @@ index 5244f7b5..12439759 100644
 +        if self.chatModsHistoryArchive == nil {
 +            self.chatModsHistoryArchive = ChatModsHistoryArchive.read(transaction: self.transaction)
 +        }
-+        for record in records {
-+            self.chatModsHistoryArchive?.recordDeletion(record)
-+        }
++        self.chatModsHistoryArchive?.recordDeletions(records)
 +    }
      
      func applyUpdateMinAvailableMessage(_ id: MessageId) {
          if let message = transaction.getMessage(id) {
-@@ -363,6 +381,12 @@ extension ReplayContext {
+@@ -363,6 +379,12 @@ extension ReplayContext {
      func applyEditMessage(_ id: MessageId, _ message: StoreMessage) {
          var generatedEvent: (reactionAuthor: Peer, reaction: MessageReaction.Reaction, message: Message, timestamp: Int32)?
          transaction.updateMessage(id, update: { previousMessage in
@@ -14285,10 +14283,10 @@ index 00000000..c0e1e29b
 +}
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsHistory.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsHistory.swift
 new file mode 100644
-index 00000000..e64c05f9
+index 00000000..b8954fbb
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsHistory.swift
-@@ -0,0 +1,351 @@
+@@ -0,0 +1,362 @@
 +import Foundation
 +import Postbox
 +import SwiftSignalKit
@@ -14343,6 +14341,12 @@ index 00000000..e64c05f9
 +    }
 +}
 +
++private struct ChatModsDeletedSnapshot: Decodable {
++    let deleted: [ChatModsHistoryRecord]
++}
++
++private let chatModsHistoryQueue = Queue(name: "ChatMods.History")
++
 +struct ChatModsHistoryArchive: Codable {
 +    static let key = ValueBoxKey("ChatMods.history.archive.v1")
 +    private static let recordLimit = 1000
@@ -14358,9 +14362,12 @@ index 00000000..e64c05f9
 +        transaction.setPreferencesEntry(key: Self.key, value: PreferencesEntry(self))
 +    }
 +
-+    mutating func recordDeletion(_ record: ChatModsHistoryRecord) {
-+        self.deleted.removeAll(where: { $0.messageId == record.messageId })
-+        self.deleted.append(record)
++    mutating func recordDeletions(_ records: [ChatModsHistoryRecord]) {
++        // Preserve the last occurrence and its position, even across the cap.
++        var seen = Set<MessageId>()
++        let newest = records.reversed().filter { seen.insert($0.messageId).inserted }
++        self.deleted.removeAll(where: { seen.contains($0.messageId) })
++        self.deleted.append(contentsOf: newest.reversed())
 +        if self.deleted.count > Self.recordLimit {
 +            self.deleted.removeFirst(self.deleted.count - Self.recordLimit)
 +        }
@@ -14619,9 +14626,11 @@ index 00000000..e64c05f9
 +        |> distinctUntilChanged
 +        |> mapToSignal { enabled -> Signal<[ChatModsHistoryRecord], NoError> in
 +            guard enabled else { return .single([]) }
-+            return self.chatModsSavedHistory(edits: false)
-+            |> map { records in
-+                records.filter { $0.messageId.peerId == peerId && (threadId == nil || $0.threadId == threadId) }
++            return self.account.postbox.preferencesView(keys: [ChatModsHistoryArchive.key])
++            |> deliverOn(chatModsHistoryQueue)
++            |> map { view -> [ChatModsHistoryRecord] in
++                let records = view.values[ChatModsHistoryArchive.key]?.get(ChatModsDeletedSnapshot.self)?.deleted ?? []
++                return records.filter { $0.messageId.peerId == peerId && (threadId == nil || $0.threadId == threadId) }
 +                    .sorted { $0.originalIndex < $1.originalIndex }
 +            }
 +        }
@@ -15099,10 +15108,10 @@ index 00000000..aab1a906
 +    }
 +}
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/DeleteMessagesInteractively.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/DeleteMessagesInteractively.swift
-index e32a434f..e16d66ba 100644
+index e32a434f..48e017a9 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/DeleteMessagesInteractively.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/DeleteMessagesInteractively.swift
-@@ -37,6 +37,16 @@ func _internal_deleteMessagesInteractively(account: Account, messageIds: [Messag
+@@ -37,6 +37,14 @@ func _internal_deleteMessagesInteractively(account: Account, messageIds: [Messag
              }
          }
  
@@ -15110,9 +15119,7 @@ index e32a434f..e16d66ba 100644
 +            let records = ChatModsHistoryArchive.deletedRecords(transaction: transaction, ids: messageIds)
 +            if !records.isEmpty {
 +                var archive = ChatModsHistoryArchive.read(transaction: transaction)
-+                for record in records {
-+                    archive.recordDeletion(record)
-+                }
++                archive.recordDeletions(records)
 +                archive.write(transaction: transaction)
 +            }
 +        }
@@ -18860,7 +18867,7 @@ index e1e684e3..422c1e5f 100644
              return availableSize
 diff --git a/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatModsSnowView.swift b/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatModsSnowView.swift
 new file mode 100644
-index 00000000..73ed540f
+index 00000000..d72a1abf
 --- /dev/null
 +++ b/submodules/TelegramUI/Components/ChatListHeaderComponent/Sources/ChatModsSnowView.swift
 @@ -0,0 +1,171 @@
@@ -18990,7 +18997,7 @@ index 00000000..73ed540f
 +
 +        let small = self.sprite(false, dark: dark)
 +        let large = self.sprite(true, dark: dark)
-+        let count = max(18, min(100, Int(size.width * size.height / (self.overlay ? 8050 : 6500))))
++        let count = max(18, min(60, Int(size.width * size.height / (self.overlay ? 11000 : 9000))))
 +        let now = self.layer.convertTime(CACurrentMediaTime(), from: nil)
 +        CATransaction.begin()
 +        CATransaction.setDisableActions(true)
@@ -23611,14 +23618,14 @@ index 925b489d..01fb2040 100644
                      }
                  }
 diff --git a/submodules/TelegramUI/Sources/ChatHistoryEntriesForView.swift b/submodules/TelegramUI/Sources/ChatHistoryEntriesForView.swift
-index 0a9ca111..effc12a0 100644
+index 0a9ca111..b9d1e8c8 100644
 --- a/submodules/TelegramUI/Sources/ChatHistoryEntriesForView.swift
 +++ b/submodules/TelegramUI/Sources/ChatHistoryEntriesForView.swift
 @@ -61,7 +61,20 @@ func isUndisplayedForumTopicRoot(_ message: Message, location: ChatLocation, add
      return false
  }
  
-+func chatModsHidesReactions(_ message: Message) -> Bool {
++func chatModsHidesReactions(_ message: Message, flags: [String: Bool] = [:]) -> Bool {
 +    let key: String
 +    if let channel = message.peers[message.id.peerId] as? TelegramChannel, case .broadcast = channel.info {
 +        key = "channels"
@@ -23627,7 +23634,7 @@ index 0a9ca111..effc12a0 100644
 +    } else {
 +        key = "private"
 +    }
-+    return UserDefaults.standard.bool(forKey: "ChatMods.hideReactions." + key)
++    return flags[key] ?? UserDefaults.standard.bool(forKey: "ChatMods.hideReactions." + key)
 +}
 +
  func chatHistoryEntriesForView(
@@ -23635,20 +23642,23 @@ index 0a9ca111..effc12a0 100644
      currentState: ChatHistoryEntriesForViewState,
      context: AccountContext,
      location: ChatLocation,
-@@ -169,8 +182,12 @@ func chatHistoryEntriesForView(
+@@ -169,8 +182,15 @@ func chatHistoryEntriesForView(
      }
      
      var count = 0
++    let reactionFlags = Dictionary(uniqueKeysWithValues: ["channels", "groups", "private"].map {
++        ($0, UserDefaults.standard.bool(forKey: "ChatMods.hideReactions." + $0))
++    })
 +    let useSystemEmoji = UserDefaults.standard.bool(forKey: "ChatMods.systemEmoji")
      loop: for entry in view.entries {
          var message = entry.message.withAppliedEphemeralReplacementMessage()
-+        if chatModsHidesReactions(message) {
++        if chatModsHidesReactions(message, flags: reactionFlags), message.attributes.contains(where: { $0 is ReactionsMessageAttribute || $0 is PendingReactionsMessageAttribute }) {
 +            message = message.withUpdatedAttributes(message.attributes.filter { !($0 is ReactionsMessageAttribute || $0 is PendingReactionsMessageAttribute) })
 +        }
          var isRead = entry.isRead
          
          var pinToTop = false
-@@ -253,6 +270,9 @@ func chatHistoryEntriesForView(
+@@ -253,6 +273,9 @@ func chatHistoryEntriesForView(
          if presentationData.largeEmoji, message.media.isEmpty {
              if messageIsEligibleForLargeCustomEmoji(EngineMessage(message)) {
                  contentTypeHint = .animatedEmoji
@@ -23658,7 +23668,7 @@ index 0a9ca111..effc12a0 100644
              } else if stickersEnabled && message.text.count == 1, let _ = associatedData.animatedEmojiStickers[message.text.basicEmoji.0], (message.textEntitiesAttribute?.entities.isEmpty ?? true) {
                  contentTypeHint = .animatedEmoji
              } else if messageIsEligibleForLargeEmoji(EngineMessage(message)) {
-@@ -509,6 +529,9 @@ func chatHistoryEntriesForView(
+@@ -509,6 +532,9 @@ func chatHistoryEntriesForView(
                      if presentationData.largeEmoji, topMessage.media.isEmpty {
                          if messageIsEligibleForLargeCustomEmoji(EngineMessage(topMessage)) {
                              contentTypeHint = .animatedEmoji
@@ -23668,7 +23678,7 @@ index 0a9ca111..effc12a0 100644
                          } else if stickersEnabled && topMessage.text.count == 1, let _ = associatedData.animatedEmojiStickers[topMessage.text.basicEmoji.0] {
                              contentTypeHint = .animatedEmoji
                          } else if messageIsEligibleForLargeEmoji(EngineMessage(topMessage)) {
-@@ -925,6 +948,27 @@ func chatHistoryEntriesForView(
+@@ -925,6 +951,28 @@ func chatHistoryEntriesForView(
          return ([], currentState)
      }
      
@@ -23679,10 +23689,11 @@ index 0a9ca111..effc12a0 100644
 +        let boundedAbove = view.laterId != nil || view.holeLater
 +        var merged: [ChatHistoryEntry] = []
 +        var cursor = 0
-+        for record in archivedDeletions where !visible.contains(record.messageId) && !pendingRemovedMessages.contains(record.messageId) {
++        for record in archivedDeletions {
 +            let index = record.originalIndex
 +            if boundedBelow && (view.entries.first.map { index < $0.message.index } ?? true) { continue }
-+            if boundedAbove && (view.entries.last.map { $0.message.index < index } ?? true) { continue }
++            if boundedAbove && (view.entries.last.map { $0.message.index < index } ?? true) { break }
++            if visible.contains(record.messageId) || pendingRemovedMessages.contains(record.messageId) { continue }
 +            while cursor < entries.count && entries[cursor].index < index {
 +                merged.append(entries[cursor])
 +                cursor += 1
