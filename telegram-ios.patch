@@ -4577,7 +4577,8 @@ index 9b8d11dc..5de6094c 100644
 @@ -1993,6 +2059,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
              }
              
-             let proceed: (Bool) -> Void = { [weak self] convertToJpeg in
+-            let proceed: (Bool) -> Void = { [weak self] convertToJpeg in
++            let proceed: (Bool) -> Void = { [weak self, controller] convertToJpeg in
 +                ChatModsSendTrace.mark("legacy prepare")
                  let signals: [Any]!
                  switch controller.subject {
