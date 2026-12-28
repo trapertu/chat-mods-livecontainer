@@ -4470,7 +4470,7 @@ index 9e230a90..879ad75d 100644
              return ""
          }
 diff --git a/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift b/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
-index 9b8d11dc..fdf90fb8 100644
+index 9b8d11dc..2ef2de7a 100644
 --- a/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
 +++ b/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
 @@ -39,6 +39,19 @@ import MultilineTextComponent
@@ -4537,7 +4537,56 @@ index 9b8d11dc..fdf90fb8 100644
          private var isCameraPreviewVisible = true
          
          private var validLayout: (ContainerViewLayout, CGFloat)?
-@@ -2453,6 +2496,33 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+@@ -1959,6 +2002,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+             guard let controller = self.controller, !controller.completed else {
+                 return
+             }
++            ChatModsSendTrace.begin()
+             controller.dismissAllTooltips()
+             
+             var parameters = parameters
+@@ -1993,6 +2037,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+             }
+             
+             let proceed: (Bool) -> Void = { [weak self] convertToJpeg in
++                ChatModsSendTrace.mark("legacy prepare")
+                 let signals: [Any]!
+                 switch controller.subject {
+                 case .assets:
+@@ -2004,6 +2049,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+                     return
+                 }
+                 controller.completed = true
++                ChatModsSendTrace.mark("legacy signals")
+                 controller.legacyCompletion(fromGallery, signals, silently, scheduleTime, parameters, { [weak self] identifier in
+                     return !asFile ? self?.getItemSnapshot(identifier) : nil
+                 }, { [weak self] in
+@@ -2112,13 +2158,16 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+             }
+             
+             
++            ChatModsSendTrace.mark(legacyContext.isHighQualityPhoto ? "thumbnails HD" : "thumbnails standard")
+             let messages: Signal<ChatMediaSendEvent, NoError> = combineLatest(mediaPickerChatMediaSendPrepareThumbnails(context: context, legacyContext: legacyContext, store: store), legacyMedia |> take(1))
+             |> take(1)
+             |> deliverOnMainQueue
+             |> mapToSignal { assetThumbnails, legacyMedia -> Signal<ChatMediaSendEvent, NoError> in
++                ChatModsSendTrace.mark("thumbnails + legacy ready")
+                 let items = mediaPickerChatMediaSendItems(selection: legacyContext, editing: legacyContext, store: store, assetFor: { legacyContext.source(for: $0, thumbnail: assetThumbnails[$0]) }, fileNameFor: { uniqueId in
+                     return legacyContext.backingAsset(for: uniqueId).flatMap(mediaPickerAssetOriginalFileName)
+                 }, legacyMedia: legacyMedia)
++                ChatModsSendTrace.mark("render start")
+                 return chatMediaSendMessages(context: context, items: items, global: global, renderer: ChatMediaSendDefaultRenderer(context: context))
+             }
+             
+@@ -2131,6 +2180,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+                     chatMediaSendDiscardCameraRollImages(outcome.cameraRollImagePaths)
+                     return
+                 }
++                ChatModsSendTrace.mark("render done")
+                 isFinished = true
+                 guard let self, let controller = self.controller else {
+                     chatMediaSendDiscardCameraRollImages(outcome.cameraRollImagePaths)
+@@ -2453,6 +2503,33 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                  cameraRect = nil
              }
                          
@@ -4571,7 +4620,7 @@ index 9b8d11dc..fdf90fb8 100644
              let cleanGridInsets = UIEdgeInsets(top: insets.top, left: layout.safeInsets.left, bottom: layout.intrinsicInsets.bottom, right: layout.safeInsets.right)
              let gridInsets = UIEdgeInsets(top: insets.top + manageHeight, left: layout.safeInsets.left, bottom: layout.intrinsicInsets.bottom, right: layout.safeInsets.right)
              transition.updateFrame(node: self.gridContainerNode, frame: innerBounds)
-@@ -3029,7 +3099,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+@@ -3029,7 +3106,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
          }
          self.interaction?.displayLivePhotoIcon = displayLivePhotoIcon
          
@@ -6834,10 +6883,10 @@ index 00000000..562de444
 +}
 diff --git a/submodules/SettingsUI/Sources/ChatModsSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
 new file mode 100644
-index 00000000..29daa8c1
+index 00000000..33de13ac
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsSettingsController.swift
-@@ -0,0 +1,2858 @@
+@@ -0,0 +1,2864 @@
 +import UIKit
 +import UniformTypeIdentifiers
 +import AVFoundation
@@ -7549,6 +7598,12 @@ index 00000000..29daa8c1
 +                option("Отключить свайп по вкладкам", .disableTabSwipe)
 +            ], "Если выбранная вкладка недоступна, откроются чаты. В режиме одной кнопки нажмите на неё слева внизу, чтобы перейти к вкладкам, открыть поиск или вернуть панель. Для боковой панели на планшете сохраняется раскладка Telegram.")
 +        case .other:
++            section("Диагностика", [row("Замеры отправки фото", icon: "clock") { screen in
++                let report = ChatModsSendTrace.report()
++                screen.choose(report, [TextAlertAction(type: .defaultAction, title: "Скопировать на 10 минут", action: {
++                    UIPasteboard.general.setItems([["public.utf8-plain-text": report]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(600)])
++                })])
++            }])
 +            section("Браузер", [
 +                toggle("Блокировщик рекламы", flag("browser.adBlock"), note: "Скрывать рекламные блоки и блокировать сторонние рекламные и отслеживающие запросы.") { screen, value in
 +                    save("browser.adBlock", value)
@@ -12881,10 +12936,37 @@ index 1dba02a7..387ada9b 100644
          
          self.forceNoBigParts = forceNoBigParts
 diff --git a/submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift b/submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift
-index 3c5082c5..b331f507 100644
+index 3c5082c5..0d8fa208 100644
 --- a/submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift
 +++ b/submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift
-@@ -915,11 +915,35 @@ public func resendMessages(account: Account, messageIds: [MessageId]) -> Signal<
+@@ -772,6 +772,7 @@ private func opportunisticallyTransformOutgoingMedia(network: Network, postbox:
+ }
+ 
+ public func enqueueMessages(account: Account, peerId: PeerId, messages: [EnqueueMessage]) -> Signal<[MessageId?], NoError> {
++    ChatModsSendTrace.mark("transform start")
+     let scheduledBatch = messages.allSatisfy { message in
+         message.attributes.contains { attribute in
+             guard let schedule = attribute as? OutgoingScheduleInfoMessageAttribute else { return false }
+@@ -786,7 +787,10 @@ public func enqueueMessages(account: Account, peerId: PeerId, messages: [Enqueue
+     }
+     return signal
+     |> mapToSignal { messages -> Signal<[MessageId?], NoError> in
++        ChatModsSendTrace.mark("transform done, queue Postbox")
+         return account.postbox.transaction { transaction -> ([MessageId?], [MessageId]) in
++            ChatModsSendTrace.mark("Postbox start")
++            defer { ChatModsSendTrace.mark("Postbox body done") }
+             var resultIds = Array<MessageId?>(repeating: nil, count: messages.count)
+             var ephemeralMessageIds: [MessageId] = []
+             var normalMessages: [(Bool, EnqueueMessage)] = []
+@@ -817,6 +821,7 @@ public func enqueueMessages(account: Account, peerId: PeerId, messages: [Enqueue
+             return (resultIds, ephemeralMessageIds)
+         }
+         |> map { resultIds, ephemeralMessageIds -> [MessageId?] in
++            ChatModsSendTrace.mark("Postbox result")
+             for messageId in ephemeralMessageIds {
+                 let _ = _internal_sendEphemeralOutgoingMessage(account: account, messageId: messageId).startStandalone()
+             }
+@@ -915,11 +920,35 @@ public func resendMessages(account: Account, messageIds: [MessageId]) -> Signal<
  }
  
  func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId, messages: [(Bool, EnqueueMessage)], disableAutoremove: Bool = false, transformGroupingKeysWithPeerId: Bool = false) -> [MessageId?] {
@@ -12921,7 +13003,7 @@ index 3c5082c5..b331f507 100644
          let namespace: MessageId.Namespace
          if peerId.namespace == Namespaces.Peer.SecretChat {
              namespace = Namespaces.Message.SecretIncoming
-@@ -1052,7 +1076,24 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
+@@ -1052,7 +1081,26 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
              if case let .message(_, _, _, mediaReference, _, _, _, _, _, _) = message {
                  partialReference = mediaReference?.partial
              }
@@ -12936,6 +13018,8 @@ index 3c5082c5..b331f507 100644
 +            // A plain group reply can have a synthetic thread, so only use its
 +            // explicit destination outside forums. Never guess a default topic.
 +            func captureReadBoundary(namespace: MessageId.Namespace, thread: Int64?) {
++                ChatModsSendTrace.mark("read boundary")
++                defer { ChatModsSendTrace.mark("read boundary done") }
 +                guard namespace == Namespaces.Message.Local, ghost.readsOnAction(isSecretChat: secret),
 +                      !message.attributes.contains(where: { $0 is OutgoingScheduleInfoMessageAttribute }),
 +                      let index = attributes.firstIndex(where: { $0 is OutgoingMessageInfoAttribute }),
@@ -12946,7 +13030,7 @@ index 3c5082c5..b331f507 100644
              globallyUniqueIds.append(randomId)
              
              switch message {
-@@ -1306,6 +1347,7 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
+@@ -1306,6 +1354,7 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
                          threadId = 1
                      }
                      
@@ -12954,7 +13038,7 @@ index 3c5082c5..b331f507 100644
                      storeMessages.append(StoreMessage(peerId: peerId, namespace: messageNamespace, customStableId: nil, globallyUniqueId: randomId, groupingKey: localGroupingKey, threadId: threadId, timestamp: effectiveTimestamp, flags: flags, tags: tags, globalTags: globalTags, localTags: localTags, forwardInfo: nil, authorId: authorId, text: text, attributes: attributes, media: mediaList))
                  case let .forward(source, threadId, grouping, requestedAttributes, _):
                      let sourceMessage = transaction.getMessage(source)
-@@ -1542,6 +1584,7 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
+@@ -1542,6 +1591,7 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
                              threadId = 1
                          }
                                                  
@@ -12962,6 +13046,54 @@ index 3c5082c5..b331f507 100644
                          storeMessages.append(StoreMessage(peerId: peerId, namespace: messageNamespace, customStableId: nil, globallyUniqueId: randomId, groupingKey: localGroupingKey, threadId: threadId, timestamp: effectiveTimestamp, flags: flags, tags: tags, globalTags: globalTags, localTags: [], forwardInfo: forwardInfo, authorId: authorId, text: messageText, attributes: attributes, media: augmentedMediaList))
                      }
              }
+@@ -1580,3 +1630,47 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
+         return []
+     }
+ }
++
++// Process-local, bounded diagnostics. Never include message or account data.
++public enum ChatModsSendTrace {
++    private static let lock = NSLock()
++    private static var start: TimeInterval = -1000
++    private static var lines: [String] = []
++
++    public static func begin() {
++        let now = ProcessInfo.processInfo.systemUptime
++        lock.lock()
++        start = now
++        lines = ["0 ms send"]
++        lock.unlock()
++        pulse(now, now)
++    }
++
++    private static func pulse(_ session: TimeInterval, _ last: TimeInterval) {
++        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
++            let now = ProcessInfo.processInfo.systemUptime
++            lock.lock()
++            let active = session == start && now - session < 60
++            lock.unlock()
++            guard active else { return }
++            if now - last > 0.45 {
++                mark("UI delay " + String(Int((now - last - 0.2) * 1000)) + " ms")
++            }
++            pulse(session, now)
++        }
++    }
++
++    public static func mark(_ stage: String) {
++        lock.lock()
++        defer { lock.unlock() }
++        let elapsed = ProcessInfo.processInfo.systemUptime - start
++        guard elapsed < 60, lines.count < 100 else { return }
++        lines.append(String(Int(elapsed * 1000)) + (Thread.isMainThread ? " ms UI " : " ms BG ") + stage)
++    }
++
++    public static func report() -> String {
++        lock.lock()
++        defer { lock.unlock() }
++        return lines.isEmpty ? "Сначала отправьте фото" : lines.joined(separator: "\n")
++    }
++}
 diff --git a/submodules/TelegramCore/Sources/PendingMessages/RequestEditMessage.swift b/submodules/TelegramCore/Sources/PendingMessages/RequestEditMessage.swift
 index 5d933383..b468b4ca 100644
 --- a/submodules/TelegramCore/Sources/PendingMessages/RequestEditMessage.swift
@@ -22856,7 +22988,7 @@ index 00000000..965732fe
 +    }
 +}
 diff --git a/submodules/TelegramUI/Sources/ChatController.swift b/submodules/TelegramUI/Sources/ChatController.swift
-index 51ea8df4..dd6ad209 100644
+index 51ea8df4..471c822e 100644
 --- a/submodules/TelegramUI/Sources/ChatController.swift
 +++ b/submodules/TelegramUI/Sources/ChatController.swift
 @@ -6049,6 +6049,58 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
@@ -22967,6 +23099,37 @@ index 51ea8df4..dd6ad209 100644
          |> distinctUntilChanged
      
          let uploadingChatWallpaper: Signal<TelegramWallpaper?, NoError>
+@@ -9206,6 +9293,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+             customChatContents.enqueueMessages(messages: messages)
+             return
+         }
++        if media { ChatModsSendTrace.mark("sendMessages") }
+         self.companionNoteOutgoing(messages)
+         
+         guard let peerId = self.chatLocation.peerId else {
+@@ -9332,12 +9420,14 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+             }
+         }
+         
++        ChatModsSendTrace.mark("await media")
+         self.enqueueMediaMessageDisposable.set((messages
+         |> deliverOnMainQueue).startStrict(next: { [weak self] items in
+             guard let strongSelf = self else {
+                 return
+             }
+             
++            ChatModsSendTrace.mark("media ready")
+             let _ = (strongSelf.shouldDivertMessagesToScheduled(messages: items.map(\.message))
+             |> deliverOnMainQueue).startStandalone(next: { shouldDivert in
+                 guard let strongSelf = self else {
+@@ -9529,6 +9619,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+                         completionImpl?()
+                     }, usedCorrelationId)
+ 
++                    ChatModsSendTrace.mark("transition setup")
+                     addTransitionNodes()
+                     strongSelf.sendMessages(messages.map { $0.withUpdatedReplyToMessageId(replyMessageSubject?.subjectModel) }, media: true, presentSchedulePickerInOverlay: presentSchedulePickerInOverlay)
+                 }
 diff --git a/submodules/TelegramUI/Sources/ChatControllerNode.swift b/submodules/TelegramUI/Sources/ChatControllerNode.swift
 index ea9b3ab6..f3eef160 100644
 --- a/submodules/TelegramUI/Sources/ChatControllerNode.swift
@@ -23463,7 +23626,7 @@ index 0a9ca111..effc12a0 100644
          return (entries.reversed(), currentState)
      } else {
 diff --git a/submodules/TelegramUI/Sources/ChatHistoryListNode.swift b/submodules/TelegramUI/Sources/ChatHistoryListNode.swift
-index 8ca5944c..fb9a9f39 100644
+index 8ca5944c..3cce816d 100644
 --- a/submodules/TelegramUI/Sources/ChatHistoryListNode.swift
 +++ b/submodules/TelegramUI/Sources/ChatHistoryListNode.swift
 @@ -278,6 +278,8 @@ private func mappedInsertEntries(context: AccountContext, chatLocation: ChatLoca
@@ -23570,6 +23733,17 @@ index 8ca5944c..fb9a9f39 100644
                  var hasReachedLimits = false
                  if case let .customChatContents(customChatContents) = strongSelf.subject, let messageLimit = customChatContents.messageLimit {
                      hasReachedLimits = transition.historyView.originalView.entries.count >= messageLimit
+@@ -5225,8 +5255,10 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
+ 
+             if foundCorrelationMessage {
+                 self.layoutActionOnViewTransition = nil
++                ChatModsSendTrace.mark("history layout")
+                 let (mappedTransition, updateSizeAndInsets) = layoutActionOnViewTransition(transition)
+                 self.listView.chatHistoryTransaction(deleteIndices: mappedTransition.deleteItems, insertIndicesAndItems: transition.insertItems, updateIndicesAndItems: transition.updateItems, options: mappedTransition.options.union(.Synchronous), scrollToItem: mappedTransition.scrollToItem, updateSizeAndInsets: updateSizeAndInsets, stationaryItemRange: mappedTransition.stationaryItemRange, updateOpaqueState: ChatHistoryTransactionOpaqueState(historyView: transition.historyView), completion: { result in
++                    ChatModsSendTrace.mark("history applied")
+                     completion(true, result)
+                 })
+             } else {
 diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
 index 43adb0dd..e85a0f18 100644
 --- a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
