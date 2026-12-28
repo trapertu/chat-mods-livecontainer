@@ -4470,7 +4470,7 @@ index 9e230a90..879ad75d 100644
              return ""
          }
 diff --git a/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift b/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
-index 9b8d11dc..2ef2de7a 100644
+index 9b8d11dc..5de6094c 100644
 --- a/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
 +++ b/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
 @@ -39,6 +39,19 @@ import MultilineTextComponent
@@ -4493,7 +4493,36 @@ index 9b8d11dc..2ef2de7a 100644
  final class MediaPickerInteraction {
      let downloadManager: AssetDownloadManager
      let openMedia: (PHFetchResult<PHAsset>, Int, UIImage?) -> Void
-@@ -363,6 +376,29 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+@@ -187,6 +200,28 @@ private func selectedButtonMinX(layout: ContainerViewLayout) -> CGFloat {
+     return stripLeftInset + 16.0 + 44.0 + 12.0
+ }
+ 
++// A confirmation sheet may drop its callback on cancel. Release the picker
++// only when that callback is abandoned, never just because time elapsed.
++private final class ChatModsPickerCommit {
++    private var cancel: (() -> Void)?
++
++    init(_ cancel: @escaping () -> Void) {
++        self.cancel = cancel
++    }
++
++    func finish() -> Bool {
++        guard self.cancel != nil else { return false }
++        self.cancel = nil
++        return true
++    }
++
++    deinit {
++        if let cancel = self.cancel {
++            Queue.mainQueue().async { cancel() }
++        }
++    }
++}
++
+ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, AttachmentContainable {
+     fileprivate static let darkTopEdgeGradient: [EdgeEffectView.GradientStop] = [
+         EdgeEffectView.GradientStop(location: 0.0, alpha: 1.0),
+@@ -363,6 +398,29 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
      
      public var openCamera: ((Any?) -> Void)?
      public var opensChatCameraWithHolder = false
@@ -4523,7 +4552,7 @@ index 9b8d11dc..2ef2de7a 100644
      public var presentSchedulePicker: (Bool, @escaping (Int32, Bool) -> Void) -> Void = { _, _ in }
      public var presentTimerPicker: (@escaping (Int32) -> Void) -> Void = { _ in }
      public var getCaptionPanelView: () -> TGCaptionPanelView? = { return nil }
-@@ -525,6 +561,13 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+@@ -525,6 +583,13 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
          
          fileprivate var isSuspended = false
          fileprivate var hasGallery = false
@@ -4537,7 +4566,7 @@ index 9b8d11dc..2ef2de7a 100644
          private var isCameraPreviewVisible = true
          
          private var validLayout: (ContainerViewLayout, CGFloat)?
-@@ -1959,6 +2002,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+@@ -1959,6 +2024,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
              guard let controller = self.controller, !controller.completed else {
                  return
              }
@@ -4545,7 +4574,7 @@ index 9b8d11dc..2ef2de7a 100644
              controller.dismissAllTooltips()
              
              var parameters = parameters
-@@ -1993,6 +2037,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+@@ -1993,6 +2059,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
              }
              
              let proceed: (Bool) -> Void = { [weak self] convertToJpeg in
@@ -4553,15 +4582,38 @@ index 9b8d11dc..2ef2de7a 100644
                  let signals: [Any]!
                  switch controller.subject {
                  case .assets:
-@@ -2004,6 +2049,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+@@ -2000,21 +2067,24 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+                 case .media:
+                     signals = TGMediaAssetsController.pasteboardResultSignals(for: controller.interaction?.selectionState, editingContext: controller.interaction?.editingState, intent: asFile ? TGMediaAssetsControllerSendFileIntent : TGMediaAssetsControllerSendMediaIntent, currentItem: nil, descriptionGenerator: legacyAssetPickerItemGenerator())
+                 }
+-                guard let signals = signals else {
++                guard let signals = signals, !signals.isEmpty else {
++                    controller.isDismissing = false
                      return
                  }
++                guard !controller.completed else { return }
                  controller.completed = true
++                let pending = ChatModsPickerCommit { [weak controller] in
++                    controller?.isDismissing = false
++                    controller?.completed = false
++                }
 +                ChatModsSendTrace.mark("legacy signals")
                  controller.legacyCompletion(fromGallery, signals, silently, scheduleTime, parameters, { [weak self] identifier in
                      return !asFile ? self?.getItemSnapshot(identifier) : nil
                  }, { [weak self] in
-@@ -2112,13 +2158,16 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
++                    guard pending.finish() else { return }
+                     completion()
+                     self?.controller?.dismiss(animated: animated)
+                 })
+-                
+-                Queue.mainQueue().after(1.5) {
+-                    controller.isDismissing = false
+-                    controller.completed = false
+-                }
+             }
+             
+             if mediaPickerAsksHeicConversion(asFile: asFile, hasHeic: hasHeic, isFilesMode: controller.subject.isFilesMode) {
+@@ -2112,13 +2182,16 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
              }
              
              
@@ -4578,7 +4630,7 @@ index 9b8d11dc..2ef2de7a 100644
                  return chatMediaSendMessages(context: context, items: items, global: global, renderer: ChatMediaSendDefaultRenderer(context: context))
              }
              
-@@ -2131,6 +2180,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+@@ -2131,6 +2204,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                      chatMediaSendDiscardCameraRollImages(outcome.cameraRollImagePaths)
                      return
                  }
@@ -4586,7 +4638,25 @@ index 9b8d11dc..2ef2de7a 100644
                  isFinished = true
                  guard let self, let controller = self.controller else {
                      chatMediaSendDiscardCameraRollImages(outcome.cameraRollImagePaths)
-@@ -2453,6 +2503,33 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+@@ -2142,15 +2216,14 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+                         return
+                     }
+                     chatMediaSendSaveToCameraRoll(paths: outcome.cameraRollImagePaths)
++                    let pending = ChatModsPickerCommit(reset)
+                     preparedCompletion(fromGallery, .single(outcome.messages), Int32(outcome.messages.count), silently, scheduleTime, parameters, { [weak self] identifier in
+                         return self?.getItemSnapshot(identifier)
+                     }, { [weak self] in
++                        guard pending.finish() else { return }
+                         completion()
+                         self?.controller?.dismiss(animated: animated)
+                     })
+-                    Queue.mainQueue().after(1.5) {
+-                        reset()
+-                    }
+                 }
+                 if outcome.droppedUniqueIds.isEmpty {
+                     commit()
+@@ -2453,6 +2526,33 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                  cameraRect = nil
              }
                          
@@ -4620,7 +4690,7 @@ index 9b8d11dc..2ef2de7a 100644
              let cleanGridInsets = UIEdgeInsets(top: insets.top, left: layout.safeInsets.left, bottom: layout.intrinsicInsets.bottom, right: layout.safeInsets.right)
              let gridInsets = UIEdgeInsets(top: insets.top + manageHeight, left: layout.safeInsets.left, bottom: layout.intrinsicInsets.bottom, right: layout.safeInsets.right)
              transition.updateFrame(node: self.gridContainerNode, frame: innerBounds)
-@@ -3029,7 +3106,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+@@ -3029,7 +3129,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
          }
          self.interaction?.displayLivePhotoIcon = displayLivePhotoIcon
          
@@ -22988,7 +23058,7 @@ index 00000000..965732fe
 +    }
 +}
 diff --git a/submodules/TelegramUI/Sources/ChatController.swift b/submodules/TelegramUI/Sources/ChatController.swift
-index 51ea8df4..471c822e 100644
+index 51ea8df4..fbc9b61f 100644
 --- a/submodules/TelegramUI/Sources/ChatController.swift
 +++ b/submodules/TelegramUI/Sources/ChatController.swift
 @@ -6049,6 +6049,58 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
@@ -23107,12 +23177,13 @@ index 51ea8df4..471c822e 100644
          self.companionNoteOutgoing(messages)
          
          guard let peerId = self.chatLocation.peerId else {
-@@ -9332,12 +9420,14 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -9332,12 +9420,15 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
              }
          }
          
 +        ChatModsSendTrace.mark("await media")
          self.enqueueMediaMessageDisposable.set((messages
++        |> take(1)
          |> deliverOnMainQueue).startStrict(next: { [weak self] items in
              guard let strongSelf = self else {
                  return
@@ -23122,7 +23193,7 @@ index 51ea8df4..471c822e 100644
              let _ = (strongSelf.shouldDivertMessagesToScheduled(messages: items.map(\.message))
              |> deliverOnMainQueue).startStandalone(next: { shouldDivert in
                  guard let strongSelf = self else {
-@@ -9529,6 +9619,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -9529,6 +9620,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                          completionImpl?()
                      }, usedCorrelationId)
  
