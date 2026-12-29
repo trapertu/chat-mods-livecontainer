@@ -5277,10 +5277,10 @@ index 026ef03b..9b410a9e 100644
          "//submodules/TelegramPresentationData:TelegramPresentationData",
 diff --git a/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift
 new file mode 100644
-index 00000000..d79ac054
+index 00000000..e187bdb4
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift
-@@ -0,0 +1,337 @@
+@@ -0,0 +1,335 @@
 +import Foundation
 +import AccountContext
 +import Display
@@ -5540,9 +5540,7 @@ index 00000000..d79ac054
 +            help += "\n\nПосле действия и подтверждения прочтения клиент запрашивает офлайн. Собеседник может видеть активность ещё около 30 секунд."
 +        }
 +        if ghost.autoReadChannels {
-+            help = (ghost.canAutoReadChannels
-+                ? "При получении нового поста канал отмечается прочитанным до этого поста включительно. Отметка синхронизируется с другими устройствами. Группы и личные чаты не затрагиваются."
-+                : "Автопрочтение каналов приостановлено, пока действует «Не отмечать прочитанным».") + "\n\n" + help
++            help = "При получении нового поста канал отмечается прочитанным до этого поста включительно, даже если включено «Не отмечать прочитанным». Отметка синхронизируется с другими устройствами. Это исключение не касается групп и личных чатов.\n\n" + help
 +        }
 +        entries.append(.ghostHelp(help))
 +        entries += [
@@ -13680,7 +13678,7 @@ index 5244f7b5..b0a0641d 100644
                  var current = current
                  current[value.0] = value.1
 diff --git a/submodules/TelegramCore/Sources/State/Sync/StateReplay.swift b/submodules/TelegramCore/Sources/State/Sync/StateReplay.swift
-index dba5b155..481605d5 100644
+index dba5b155..d36026d9 100644
 --- a/submodules/TelegramCore/Sources/State/Sync/StateReplay.swift
 +++ b/submodules/TelegramCore/Sources/State/Sync/StateReplay.swift
 @@ -258,6 +258,8 @@ final class ReplayContext {
@@ -13700,7 +13698,7 @@ index dba5b155..481605d5 100644
 +    // submit a separate Postbox transaction per post during a catch-up.
 +    private func chatModsAutoReadChannels() {
 +        guard self.addedIncomingMessageIds.contains(where: { $0.peerId.namespace == Namespaces.Peer.CloudChannel }),
-+              ChatModsGhostSettings.read(transaction: self.transaction).canAutoReadChannels else { return }
++              ChatModsGhostSettings.read(transaction: self.transaction).autoReadChannels else { return }
 +        var latest: [PeerId: MessageId] = [:]
 +        for id in self.addedIncomingMessageIds where id.peerId.namespace == Namespaces.Peer.CloudChannel && id.namespace == Namespaces.Message.Cloud && id.id > 0 {
 +            if let current = latest[id.peerId], current.id >= id.id { continue }
@@ -14253,10 +14251,10 @@ index 968c665a..787f3e5e 100644
          }
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsGhostSettings.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsGhostSettings.swift
 new file mode 100644
-index 00000000..2d2495e2
+index 00000000..0af8a3b1
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsGhostSettings.swift
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,159 @@
 +// Each account keeps its own preset. Pausing Ghost Mode never clears it.
 +public struct ChatModsGhostSettings: Codable, Equatable {
 +    public enum Option: Int32 {
@@ -14277,9 +14275,6 @@ index 00000000..2d2495e2
 +    public private(set) var schedule = false
 +    public private(set) var offlineAfterAction = false
 +    public private(set) var autoReadChannels = false
-+    public var canAutoReadChannels: Bool {
-+        return self.autoReadChannels && !self.hidesReads(isSecretChat: false)
-+    }
 +    public private(set) var askBeforeStories = false
 +    public internal(set) var silence: Silence = .never
 +    // A pin keeps one privacy setting active when the main switch is off.
