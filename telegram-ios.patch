@@ -5277,7 +5277,7 @@ index 026ef03b..9b410a9e 100644
          "//submodules/TelegramPresentationData:TelegramPresentationData",
 diff --git a/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift
 new file mode 100644
-index 00000000..e187bdb4
+index 00000000..a988fbc8
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift
 @@ -0,0 +1,335 @@
@@ -5512,7 +5512,7 @@ index 00000000..e187bdb4
 +            entries.append(.ghost(.readOnAction, "Читать при действиях", ghost.readOnAction))
 +        }
 +        entries.append(.ghost(.askBeforeStories, "Спрашивать перед историями", ghost.askBeforeStories))
-+        entries.append(.ghost(.autoReadChannels, "Автопрочтение каналов", ghost.autoReadChannels))
++        entries.append(.ghost(.autoReadChannels, "Читать каналы при просмотре", ghost.autoReadChannels))
 +        entries.append(.ghostPins("Закреплённые настройки", ghost.pinnedCount == 0 ? "" : String(ghost.pinnedCount)))
 +        entries.append(.ghostSilence("Без звука", silenceTitle(ghost.silence)))
 +        var help = "Действует в этом клиенте для выбранного аккаунта. Другие сеансы и отправка сообщений могут выдать активность. Telegram запрещает режим призрака в правилах API."
@@ -5524,7 +5524,7 @@ index 00000000..e187bdb4
 +                help = chatModsReadReportText(report) + "\n\n" + help
 +            }
 +            if ghost.readOnAction {
-+                help += "\n\nПосле успешной отправки сообщения прочитанными отмечаются сообщения, которые уже были в чате к моменту отправки. Реакция, голосование и кнопка бота отмечают чат до выбранного сообщения включительно. Обычный просмотр не отправляет отметку."
++                help += "\n\nПосле успешной отправки сообщения прочитанными отмечаются сообщения, которые уже были в чате к моменту отправки. Реакция, голосование и кнопка бота отмечают чат до выбранного сообщения включительно. В личных чатах и группах обычный просмотр не отправляет отметку."
 +            } else {
 +                help += "\n\n«Читать при действиях» выключено. Ответы и реакции не отправляют отметку о прочтении."
 +            }
@@ -5540,7 +5540,7 @@ index 00000000..e187bdb4
 +            help += "\n\nПосле действия и подтверждения прочтения клиент запрашивает офлайн. Собеседник может видеть активность ещё около 30 секунд."
 +        }
 +        if ghost.autoReadChannels {
-+            help = "При получении нового поста канал отмечается прочитанным до этого поста включительно, даже если включено «Не отмечать прочитанным». Отметка синхронизируется с другими устройствами. Это исключение не касается групп и личных чатов.\n\n" + help
++            help = "Даже с настройкой «Не отмечать прочитанным» канал отмечается прочитанным до последнего поста на экране. Новые посты в фоне остаются непрочитанными. Исключение не действует в группах, комментариях и личных чатах.\n\n" + help
 +        }
 +        entries.append(.ghostHelp(help))
 +        entries += [
@@ -13678,7 +13678,7 @@ index 5244f7b5..b0a0641d 100644
                  var current = current
                  current[value.0] = value.1
 diff --git a/submodules/TelegramCore/Sources/State/Sync/StateReplay.swift b/submodules/TelegramCore/Sources/State/Sync/StateReplay.swift
-index dba5b155..d36026d9 100644
+index dba5b155..616c67f8 100644
 --- a/submodules/TelegramCore/Sources/State/Sync/StateReplay.swift
 +++ b/submodules/TelegramCore/Sources/State/Sync/StateReplay.swift
 @@ -258,6 +258,8 @@ final class ReplayContext {
@@ -13690,33 +13690,7 @@ index dba5b155..d36026d9 100644
      /// Event.
      var updateConfig = false
      /// Event.
-@@ -610,6 +612,25 @@ final class ReplayContext {
-         }
-     }
- 
-+    // Use only newly received cloud messages. Never sweep the chat list or
-+    // submit a separate Postbox transaction per post during a catch-up.
-+    private func chatModsAutoReadChannels() {
-+        guard self.addedIncomingMessageIds.contains(where: { $0.peerId.namespace == Namespaces.Peer.CloudChannel }),
-+              ChatModsGhostSettings.read(transaction: self.transaction).autoReadChannels else { return }
-+        var latest: [PeerId: MessageId] = [:]
-+        for id in self.addedIncomingMessageIds where id.peerId.namespace == Namespaces.Peer.CloudChannel && id.namespace == Namespaces.Message.Cloud && id.id > 0 {
-+            if let current = latest[id.peerId], current.id >= id.id { continue }
-+            latest[id.peerId] = id
-+        }
-+        for (peerId, id) in latest {
-+            guard let channel = self.transaction.getPeer(peerId) as? TelegramChannel,
-+                  case .broadcast = channel.info, channel.participationStatus == .member,
-+                  !channel.isForumOrMonoForum,
-+                  let message = self.transaction.getMessage(id), message.flags.contains(.Incoming) else { continue }
-+            _ = self.transaction.applyInteractiveReadMaxIndex(message.index)
-+        }
-+    }
-+
-     /// The steps after every operation, in the order they ran as the tail of `replayFinalState`; each is a method in
-     /// `StateReplay+Finalize.swift`.
-     ///
-@@ -623,6 +644,7 @@ final class ReplayContext {
+@@ -623,6 +625,7 @@ final class ReplayContext {
      /// `applyUpdateSecretChat` (a discarded chat whose history is removed) and, here, by `processAddedSecretMessages`
      /// (a decrypted deletion or history clear).
      func finalize() {
@@ -13724,14 +13698,6 @@ index dba5b155..d36026d9 100644
          // A counter key cleared moments ago that this batch moved is forgotten (an update made before the clear cannot be
          // told from a newer one; confirmed means exact).
          forgetMessageCountersMovedAfterClears(transaction: transaction)
-@@ -654,6 +676,7 @@ final class ReplayContext {
-         self.requestChatListFiltersSyncIfNeeded()
-         self.synchronizeStoriesOfFeedPeers()
-         self.applyStarsReactionsDefaultPrivacy()
-+        self.chatModsAutoReadChannels()
-         self.applyLiveTypingDraftUpdates()
-     }
- 
 diff --git a/submodules/TelegramCore/Sources/State/SynchronizeRecentlyUsedMediaOperations.swift b/submodules/TelegramCore/Sources/State/SynchronizeRecentlyUsedMediaOperations.swift
 index fe1b5734..9b71ce77 100644
 --- a/submodules/TelegramCore/Sources/State/SynchronizeRecentlyUsedMediaOperations.swift
@@ -14251,10 +14217,10 @@ index 968c665a..787f3e5e 100644
          }
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsGhostSettings.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsGhostSettings.swift
 new file mode 100644
-index 00000000..0af8a3b1
+index 00000000..e528086a
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/ChatModsGhostSettings.swift
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,165 @@
 +// Each account keeps its own preset. Pausing Ghost Mode never clears it.
 +public struct ChatModsGhostSettings: Codable, Equatable {
 +    public enum Option: Int32 {
@@ -14366,6 +14332,12 @@ index 00000000..0af8a3b1
 +
 +    public func hidesReads(isSecretChat: Bool) -> Bool {
 +        return !isSecretChat && self.applies(.reads) && self.reads
++    }
++
++    // This exception is only for the visible history cursor. The live
++    // message observer must continue to respect the regular read gate.
++    public func allowsVisibleChannelRead(isVisible: Bool, isBroadcast: Bool) -> Bool {
++        return self.autoReadChannels && isVisible && isBroadcast
 +    }
 +
 +    func hidesPlayback(isSecretChat: Bool, hasTimer: Bool) -> Bool {
@@ -23841,7 +23813,7 @@ index 0a9ca111..b9d1e8c8 100644
          return (entries.reversed(), currentState)
      } else {
 diff --git a/submodules/TelegramUI/Sources/ChatHistoryListNode.swift b/submodules/TelegramUI/Sources/ChatHistoryListNode.swift
-index 8ca5944c..3cce816d 100644
+index 8ca5944c..f821edce 100644
 --- a/submodules/TelegramUI/Sources/ChatHistoryListNode.swift
 +++ b/submodules/TelegramUI/Sources/ChatHistoryListNode.swift
 @@ -278,6 +278,8 @@ private func mappedInsertEntries(context: AccountContext, chatLocation: ChatLoca
@@ -23900,22 +23872,53 @@ index 8ca5944c..3cce816d 100644
                      currentState: previousChatHistoryEntriesForViewState,
                      context: context,
                      location: chatLocation,
-@@ -2869,7 +2887,13 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
+@@ -2869,16 +2887,38 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
      
      private func beginReadHistoryManagement() {
          let previousMaxIncomingMessageIndexByNamespace = Atomic<[MessageId.Namespace: MessageIndex]>(value: [:])
 -        let readHistory = combineLatest(self.maxVisibleIncomingMessageIndex.get(), self.canReadHistory.get())
-+        // Gate both visible history and live arrivals. Don't advance the local
-+        // cursor or queue a server read to be replayed after leaving the chat.
+-        
+-        self.readHistoryDisposable.set((readHistory |> deliverOnMainQueue).startStrict(next: { [weak self] messageIndex, canRead in
+-            guard let strongSelf = self else {
+-                return
 +        let secret = self.chatLocation.peerId?.namespace == Namespaces.Peer.SecretChat
-+        let canRead = combineLatest(self.canReadHistory.get(), self.context.engine.messages.chatModsGhostSettings())
++        let permissions = combineLatest(self.canReadHistory.get(), self.context.engine.messages.chatModsGhostSettings())
++        // Keep the store observer, reactions and mentions under the normal privacy gate.
++        let canRead = permissions
 +        |> map { visible, ghost in visible && !ghost.hidesReads(isSecretChat: secret) }
 +        |> distinctUntilChanged
-+        let readHistory = combineLatest(self.maxVisibleIncomingMessageIndex.get(), canRead)
-         
-         self.readHistoryDisposable.set((readHistory |> deliverOnMainQueue).startStrict(next: { [weak self] messageIndex, canRead in
-             guard let strongSelf = self else {
-@@ -2903,7 +2927,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
++
++        // Groups share CloudChannel ids. Only a joined broadcast's main timeline
++        // can use the exception, never a discussion, topic or channel DM.
++        let isBroadcast: Signal<Bool, NoError>
++        if case let .peer(peerId) = self.chatLocation, peerId.namespace == Namespaces.Peer.CloudChannel {
++            isBroadcast = self.context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
++            |> map { peer -> Bool in
++                guard case let .channel(channel) = peer, case .broadcast = channel.info else { return false }
++                return channel.participationStatus == .member && !channel.flags.contains(.isMonoforum) && !channel.flags.contains(.isForum)
+             }
+-            if !canRead {
++            |> distinctUntilChanged
++        } else {
++            isBroadcast = .single(false)
++        }
++        let readHistory = combineLatest(self.maxVisibleIncomingMessageIndex.get(), permissions, isBroadcast)
++        self.readHistoryDisposable.set((readHistory |> deliverOnMainQueue).startStrict(next: { [weak self] messageIndex, permission, broadcast in
++            guard let strongSelf = self, permission.0 else {
+                 return
+             }
+-            
++            let ghost = permission.1
++            if ghost.hidesReads(isSecretChat: secret) {
++                guard ghost.allowsVisibleChannelRead(isVisible: !strongSelf.isCoveredByAnotherScreen, isBroadcast: broadcast),
++                      case let .peer(peerId) = strongSelf.chatLocation, messageIndex.id.peerId == peerId,
++                      messageIndex.id.namespace == Namespaces.Message.Cloud else { return }
++            }
++
+             var apply = false
+             let _ = previousMaxIncomingMessageIndexByNamespace.modify { dict in
+                 let previousIndex = dict[messageIndex.id.namespace]
+@@ -2903,7 +2943,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
          }).strict())
          
          self.canReadHistoryDisposable?.dispose()
@@ -23924,7 +23927,7 @@ index 8ca5944c..3cce816d 100644
              if let strongSelf = self {
                  if strongSelf.canReadHistoryValue != value {
                      strongSelf.canReadHistoryValue = value
-@@ -4514,7 +4538,10 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
+@@ -4514,7 +4554,10 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                  }
              }
              
@@ -23936,7 +23939,7 @@ index 8ca5944c..3cce816d 100644
              
              var hasReachedLimits = false
              if case let .customChatContents(customChatContents) = self.subject, let messageLimit = customChatContents.messageLimit {
-@@ -5043,7 +5070,10 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
+@@ -5043,7 +5086,10 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                      strongSelf._initialData.set(.single(ChatHistoryCombinedInitialData(initialData: transition.initialData, buttonKeyboardMessage: transition.keyboardButtonsMessage, cachedData: transition.cachedData, cachedDataMessages: transition.cachedDataMessages, readStateData: transition.readStateData)))
                  }
                  strongSelf._cachedPeerDataAndMessages.set(.single((transition.cachedData, transition.cachedDataMessages)))
@@ -23948,7 +23951,7 @@ index 8ca5944c..3cce816d 100644
                  var hasReachedLimits = false
                  if case let .customChatContents(customChatContents) = strongSelf.subject, let messageLimit = customChatContents.messageLimit {
                      hasReachedLimits = transition.historyView.originalView.entries.count >= messageLimit
-@@ -5225,8 +5255,10 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
+@@ -5225,8 +5271,10 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
  
              if foundCorrelationMessage {
                  self.layoutActionOnViewTransition = nil

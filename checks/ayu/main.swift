@@ -143,3 +143,19 @@ do {
     precondition(!channels.autoReadChannels)
 }
 print("Ayu channel auto-read defaults, account persistence and read protection passed")
+
+for pinned in [false, true] {
+    for enabled in [false, true] {
+        var settings = fresh
+        settings.set(.enabled, !pinned)
+        settings.setPinned(.reads, pinned)
+        settings.set(.autoReadChannels, enabled)
+        precondition(settings.hidesReads(isSecretChat: false))
+        for visible in [false, true] {
+            for broadcast in [false, true] {
+                precondition(settings.allowsVisibleChannelRead(isVisible: visible, isBroadcast: broadcast) == (enabled && visible && broadcast))
+            }
+        }
+    }
+}
+print("Visible channel exception passed with active and pinned read protection")
