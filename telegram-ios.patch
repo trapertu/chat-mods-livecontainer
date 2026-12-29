@@ -5277,7 +5277,7 @@ index 026ef03b..9b410a9e 100644
          "//submodules/TelegramPresentationData:TelegramPresentationData",
 diff --git a/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift b/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift
 new file mode 100644
-index 00000000..375e175a
+index 00000000..d79ac054
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/ChatModsAyuSettingsController.swift
 @@ -0,0 +1,337 @@
@@ -5407,11 +5407,6 @@ index 00000000..375e175a
 +            entries.append(.ghostPin(option, chatModsGhostProtectionTitle(option), ghost.isPinned(option)))
 +        }
 +        let help = "Эти настройки продолжат работать, даже если выключить режим призрака. Снятие закрепления сохраняет выбор для следующего включения режима. В основном списке отключение функции снимает и закрепление."
-+        if ghost.autoReadChannels {
-+            help = (ghost.canAutoReadChannels
-+                ? "При получении нового поста канал отмечается прочитанным до этого поста включительно. Отметка синхронизируется с другими устройствами. Группы и личные чаты не затрагиваются."
-+                : "Автопрочтение каналов приостановлено, пока действует «Не отмечать прочитанным».") + "\n\n" + help
-+        }
 +        entries.append(.ghostHelp(help))
 +        let presentation = ItemListPresentationData(presentationData)
 +        let state = ItemListControllerState(presentationData: presentation, title: .text(title), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
@@ -5543,6 +5538,11 @@ index 00000000..375e175a
 +        if ghost.restoresOffline {
 +            help = chatModsOfflineReportText(offline) + "\n\n" + help
 +            help += "\n\nПосле действия и подтверждения прочтения клиент запрашивает офлайн. Собеседник может видеть активность ещё около 30 секунд."
++        }
++        if ghost.autoReadChannels {
++            help = (ghost.canAutoReadChannels
++                ? "При получении нового поста канал отмечается прочитанным до этого поста включительно. Отметка синхронизируется с другими устройствами. Группы и личные чаты не затрагиваются."
++                : "Автопрочтение каналов приостановлено, пока действует «Не отмечать прочитанным».") + "\n\n" + help
 +        }
 +        entries.append(.ghostHelp(help))
 +        entries += [
